@@ -1,3 +1,4 @@
+import { reveal } from '../industrial/motion';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
@@ -34,7 +35,11 @@ function ReportDialog({ projects, users, draft, onCancel, onSaved }: Pick<Team, 
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
-    return () => node.close();
+    const cleanup = reveal(node, 'sheet');
+    return () => {
+      cleanup();
+      node.close();
+    };
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {

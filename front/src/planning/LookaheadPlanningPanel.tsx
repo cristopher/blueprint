@@ -1,6 +1,9 @@
+import { FilterField, matchesQuery } from '../industrial/FilterField';
 import { canReportHse, openHseReport } from '../lib/hse';
 import type { AuthUser, LookaheadTask } from '../lib/api';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { reveal } from '../industrial/motion';
+import { Jump, jumpTo } from './PlanNavigation';
 import {
   AlertTriangle,
   Bot,
@@ -8,11 +11,15 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChartGantt,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Compass,
   Database,
   HardHat,
   Layers,
+  List,
   Loader2,
   MessageSquare,
   Package,
@@ -133,12 +140,22 @@ function state(task: LookaheadTask) {
 }
 const responsible = (task: LookaheadTask) => task.owner || (task.executionMode === 'SUBCONTRATISTA' ? 'Subcontratista' : 'Jefatura de obra');
 
+interface ConstraintDraft {
+  open: boolean;
+  category: LookaheadConstraintCategory;
+  title: string;
+  detail: string;
+  saveToTemplate: boolean;
+}
+const emptyDraft: ConstraintDraft = { open: false, category: 'ARQUITECTURA', title: '', detail: '', saveToTemplate: false };
+
 export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPanelProps) {
   const params = new URLSearchParams(window.location.search);
   const [projectId, setProjectId] = useState(projects.find(p => p.id === params.get('projectId'))?.id || projects[0]?.id || '');
   const [week, setWeek] = useState('');
   const [status, setStatus] = useState('');
   const [owner, setOwner] = useState('');
+  const [query, setQuery] = useState('');
   const generation = useRef(0);
   const [plan, setPlan] = useState<LookaheadPlanRecord | null>(null);
   const [templates, setTemplates] = useState<LookaheadChecklistTemplate[]>([]);
@@ -148,12 +165,14 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
-  // Manual constraint form state
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [newCategory, setNewCategory] = useState<LookaheadConstraintCategory>('ARQUITECTURA');
-  const [newTitle, setNewTitle] = useState('');
-  const [newDetail, setNewDetail] = useState('');
-  const [newSaveToTemplate, setNewSaveToTemplate] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, ConstraintDraft>>({});
+
+  function clearFilters() {
+    setQuery('');
+    setWeek('');
+    setStatus('');
+    setOwner('');
+  }
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -200,8 +219,39 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   }, [projectId, loadData]);
 
   const visibleTasks = (plan?.tasks ?? []).filter(t =>
-    (!week || t.weekNumber === Number(week)) && (!status || state(t) === status) && (!owner || responsible(t) === owner));
+    (!week || t.weekNumber === Number(week)) && (!status || state(t) === status) && (!owner || responsible(t) === owner)
+    && matchesQuery(query, [t.wbsCode, t.name, t.zone, responsible(t)]))
+    .sort((a, b) => a.weekNumber - b.weekNumber);
   const selectedTask = visibleTasks.find(t => t.id === selectedTaskId) || visibleTasks[0] || null;
+  const taskIndex = selectedTask ? visibleTasks.indexOf(selectedTask) : -1;
+
+  // Search, filtering and stepping between tasks must never carry a draft to a different task.
+  const draft = selectedTask ? drafts[selectedTask.id] ?? emptyDraft : emptyDraft;
+  function updateDraft(changes: Partial<ConstraintDraft>) {
+    if (!selectedTask) return;
+    setDrafts(previous => ({
+      ...previous,
+      [selectedTask.id]: { ...(previous[selectedTask.id] ?? emptyDraft), ...changes },
+    }));
+  }
+
+  const checklist = useRef<HTMLDivElement>(null);
+  const currentRow = useRef<HTMLButtonElement>(null);
+  const taskNavigation = useRef<'row' | 'step' | null>(null);
+  function openChecklist(task: LookaheadTask, source: 'row' | 'step') {
+    if (task.id === selectedTask?.id) {
+      jumpTo(checklist.current);
+      return;
+    }
+    taskNavigation.current = source;
+    setSelectedTaskId(task.id);
+  }
+  useLayoutEffect(() => {
+    if (!taskNavigation.current) return;
+    if (taskNavigation.current === 'row') jumpTo(checklist.current);
+    taskNavigation.current = null;
+    return reveal(checklist.current);
+  }, [selectedTask?.id]);
   useEffect(() => {
     if (!loading && window.location.hash === '#checklist') document.getElementById('checklist')?.scrollIntoView();
   }, [loading]);
@@ -251,6 +301,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     setBanner(null);
     try {
       const created = await api.createBathroomDemoPlan(projectId);
+      clearFilters();
+      setDrafts({});
       setPlan(created);
       setSelectedTaskId(created.tasks[0]?.id || '');
       const tpls = await api.listLookaheadTemplates();
@@ -272,6 +324,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     setBanner(null);
     try {
       const created = await api.uploadLookaheadPlan(projectId, file);
+      clearFilters();
+      setDrafts({});
       setPlan(created);
       setSelectedTaskId(created.tasks[0]?.id || '');
       const tpls = await api.listLookaheadTemplates();
@@ -353,24 +407,22 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
   async function handleAddConstraint(e: React.FormEvent) {
     e.preventDefault();
-    if (!plan || !selectedTask || !newTitle.trim()) return;
+    if (!plan || !selectedTask || !draft.title.trim()) return;
     setBusyKey('add-manual');
     setError(null);
     try {
       const updated = await api.addLookaheadConstraint(plan.id, selectedTask.id, {
-        category: newCategory,
-        title: newTitle.trim(),
-        detail: newDetail.trim() || undefined,
-        saveToTemplate: newSaveToTemplate,
+        category: draft.category,
+        title: draft.title.trim(),
+        detail: draft.detail.trim() || undefined,
+        saveToTemplate: draft.saveToTemplate,
       });
       setPlan(updated);
       const tpls = await api.listLookaheadTemplates();
       setTemplates(tpls);
-      setNewTitle('');
-      setNewDetail('');
-      setShowAddForm(false);
+      updateDraft({ title: '', detail: '', open: false });
       setBanner(
-        newSaveToTemplate
+        draft.saveToTemplate
           ? 'Restricción agregada al checklist y aprendida en la plantilla base.'
           : 'Restricción agregada al checklist.',
       );
@@ -412,7 +464,11 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   );
 
   return (
-    <div className="space-y-6 min-w-0 [overflow-wrap:break-word]">
+    <div id="plan-tres-semanas" tabIndex={-1} className="space-y-6 min-w-0 [overflow-wrap:break-word]">
+      <div className="dx-jumps md:w-fit" role="group" aria-label="Ir a una sección de planificación">
+        {plan && !loading && <Jump id="partidas"><List size={17} /> Partidas ({plan.tasks.length})</Jump>}
+        <Jump id="portafolio-obras"><ChartGantt size={17} /> Gantt y presupuesto</Jump>
+      </div>
       {/* Header & Controls Bar */}
       <div className="dx-lookahead bg-white border border-[#E2E0D8] rounded-[10px] p-4 lg:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -425,8 +481,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               Planificación a corto plazo y chequeo de restricciones
             </h2>
             <p className="text-[13.5px] text-[#4B525E] mt-0.5 max-w-[740px]">
-              Sube tu planificación de 3 semanas. Destraba genera el checklist desde plantillas
-              base y cruza los materiales con bodega. Las restricciones del checklist quedan fuera del cálculo CPM hasta vincularlas con partidas de la Gantt.
+              Al subir el plan, dextraba genera el checklist y compara los materiales con bodega.
+              Las restricciones afectan el cálculo CPM al vincularlas con partidas de la Gantt.
             </p>
           </div>
 
@@ -466,8 +522,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               value={projectId}
               disabled={!!busyKey}
               onChange={(e) => {
-                setPlan(null); setProjectId(e.target.value); setShowAddForm(false); setNewTitle(''); setNewDetail('');
-                setOwner(''); setWeek(''); setStatus(''); setBanner(null);
+                setPlan(null); setProjectId(e.target.value); setDrafts({});
+                clearFilters(); setBanner(null);
               }}
               className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
             >
@@ -534,19 +590,19 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
-          <button type="button" onClick={() => setError(null)}>
+          <button type="button" aria-label="Cerrar error" className="dx-icon" onClick={() => setError(null)}>
             <X className="w-4 h-4" />
           </button>
         </div>
       ) : null}
 
       {banner ? (
-        <div className="px-4 py-2.5 rounded-[8px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[13px] flex items-center justify-between gap-3">
+        <div role="status" className="px-4 py-2.5 rounded-[8px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[13px] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{banner}</span>
           </div>
-          <button type="button" onClick={() => setBanner(null)}>
+          <button type="button" aria-label="Cerrar aviso" className="dx-icon" onClick={() => setBanner(null)}>
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -571,45 +627,14 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               Semana 3 Grifería, Sifón y Espejo).
             </p>
           </div>
-          <div className="flex items-center justify-center gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => void handleLoadBathroomDemo()}
-              disabled={busyKey !== null}
-              className="h-10 px-5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13.5px] font-semibold inline-flex items-center gap-2"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>Cargar demo: Baño (3 semanas)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={busyKey !== null}
-              className="h-10 px-4 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#17191C] text-[13.5px] font-medium inline-flex items-center gap-2"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Subir archivo</span>
-            </button>
-          </div>
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap gap-3 items-center text-sm">
-            <span className="basis-full">{plan.projectName} · v{plan.version} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
-            <select aria-label="Semana" className="max-w-full min-h-11 rounded border bg-white px-2" value={week} onChange={e => setWeek(e.target.value)}>
-              <option value="">Todas las semanas</option>
-              {[1,2,3].map(n => <option key={n} value={n}>Semana {n}</option>)}
-            </select>
-            <select aria-label="Estado de partida" className="max-w-full min-h-11 rounded border bg-white px-2" value={status} onChange={e => setStatus(e.target.value)}>
-              <option value="">Todos los estados</option>
-              {['Lista','Pendiente','Bloqueada'].map(v => <option key={v}>{v}</option>)}
-            </select>
-            <select aria-label="Responsable de partida" className="max-w-full min-h-11 rounded border bg-white px-2" value={owner} onChange={e => setOwner(e.target.value)}>
-              <option value="">Todos los responsables</option>
-              {[...new Set(plan.tasks.map(responsible))].map(v => <option key={v}>{v}</option>)}
-            </select>
-            <button className="min-h-11 whitespace-nowrap px-3 border rounded" disabled={!!busyKey} onClick={() => void loadData(projectId)}>Actualizar Lookahead</button>
-            {!visibleTasks.length && <p>Sin partidas para estos filtros.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+            <span>{plan.projectName} · v{plan.version} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
+            <button type="button" className="dx-plan-jump" disabled={!!busyKey} onClick={() => void loadData(projectId)}>
+              <RefreshCw size={16} /> Actualizar Lookahead
+            </button>
           </div>
           {/* KPI Summary Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -664,6 +689,33 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             </div>
           </div>
 
+          <div id="partidas" tabIndex={-1} className="space-y-2">
+            <div className="flex min-h-11 flex-wrap justify-between items-center gap-2">
+              <h2 aria-live="polite">Partidas ({visibleTasks.length} de {plan.tasks.length})</h2>
+              {(week || status || owner || query) && (
+                <button type="button" className="dx-plan-jump" onClick={clearFilters}>
+                  <X size={16} /> Limpiar filtros
+                </button>
+              )}
+            </div>
+            <div className="dx-plan-filters">
+              <FilterField label="Buscar partida, zona o código" value={query} onChange={setQuery} />
+              <select aria-label="Semana" className="max-w-full min-h-11 rounded border bg-white px-2" value={week} onChange={e => setWeek(e.target.value)}>
+                <option value="">Todas las semanas</option>
+                {[1,2,3].map(n => <option key={n} value={n}>Semana {n}</option>)}
+              </select>
+              <select aria-label="Estado de partida" className="max-w-full min-h-11 rounded border bg-white px-2" value={status} onChange={e => setStatus(e.target.value)}>
+                <option value="">Todos los estados</option>
+                {['Lista','Pendiente','Bloqueada'].map(v => <option key={v}>{v}</option>)}
+              </select>
+              <select aria-label="Responsable de partida" className="max-w-full min-h-11 rounded border bg-white px-2" value={owner} onChange={e => setOwner(e.target.value)}>
+                <option value="">Todos los responsables</option>
+                {[...new Set(plan.tasks.map(responsible))].map(v => <option key={v}>{v}</option>)}
+              </select>
+            </div>
+            {!visibleTasks.length && <p>Sin partidas para estos filtros.</p>}
+          </div>
+
           {/* Main 2-column workspace */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left column: 3-Week Lookahead Tasks */}
@@ -713,7 +765,10 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                           <button
                             key={task.id}
                             type="button"
-                            onClick={() => setSelectedTaskId(task.id)}
+                            ref={isSelected ? currentRow : null}
+                            aria-pressed={isSelected}
+                            aria-controls="checklist"
+                            onClick={() => openChecklist(task, 'row')}
                             className={`w-full text-left p-4 transition-colors ${
                               isSelected
                                 ? 'bg-[#EEF2FF]/70 border-l-4 border-l-[#132347]'
@@ -724,6 +779,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                               <div>
                                 <div className="text-[11px] font-semibold text-[#6B7280]">
                                   {task.wbsCode} · {task.zone}
+                                  {drafts[task.id]?.title && <span className="ml-2 text-amber-800">Borrador</span>}
                                 </div>
                                 <div className="text-[14px] font-semibold text-[#132347] mt-0.5">
                                   {task.name}
@@ -743,7 +799,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                               </span>
                             </div>
 
-                            <div className="mt-2 flex items-center justify-between text-[12px] text-[#4B525E]">
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[12px] text-[#4B525E]">
                               <span>
                                 {task.plannedStart} → {task.plannedEnd}
                               </span>
@@ -761,7 +817,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                               />
                             </div>
 
-                            <div className="mt-2 flex flex-wrap gap-1.5">
+                            <div className="mt-2 flex flex-wrap gap-1.5 items-center">
                               {blocked > 0 ? (
                                 <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#991B1B] text-[11px] font-medium">
                                   {blocked} bloqueada{blocked > 1 ? 's' : ''}
@@ -773,6 +829,9 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                                   {pendingAi} sugerencia{pendingAi > 1 ? 's' : ''} IA
                                 </span>
                               ) : null}
+                              <span className="inline-flex items-center ml-auto text-xs font-semibold text-[#255776]">
+                                Ver checklist <ChevronRight size={15} />
+                              </span>
                             </div>
                           </button>
                         );
@@ -785,7 +844,21 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
             {/* Right column: Selected Task Restrictions Checklist */}
             {selectedTask ? (
-              <div id="checklist" className="lg:col-span-8 min-w-0 space-y-4">
+              <div id="checklist" ref={checklist} tabIndex={-1} className="lg:col-span-8 min-w-0 space-y-4">
+                <div className="dx-task-stepper" role="group" aria-label="Recorrer partidas">
+                  <button type="button" className="dx-plan-jump" onClick={() => jumpTo(currentRow.current)}>
+                    <List size={16} /> Volver a partidas
+                  </button>
+                  <button type="button" className="dx-icon" aria-label="Partida anterior" disabled={taskIndex === 0}
+                    onClick={() => openChecklist(visibleTasks[taskIndex - 1], 'step')}>
+                    <ChevronLeft />
+                  </button>
+                  <span>{taskIndex + 1} / {visibleTasks.length}</span>
+                  <button type="button" className="dx-icon" aria-label="Partida siguiente" disabled={taskIndex === visibleTasks.length - 1}
+                    onClick={() => openChecklist(visibleTasks[taskIndex + 1], 'step')}>
+                    <ChevronRight />
+                  </button>
+                </div>
                 <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 space-y-4">
                   {/* Task header */}
                   <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#ECEAE2]">
@@ -802,7 +875,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                           {selectedTask.plannedStart} al {selectedTask.plannedEnd}
                         </span>
                       </div>
-                      <h3 className="text-[19px] font-semibold text-[#132347] mt-1.5">
+                      <h3 aria-live="polite" className="text-[19px] font-semibold text-[#132347] mt-1.5">
                         {selectedTask.name}
                       </h3>
                     </div>
@@ -815,6 +888,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                       <div className="inline-flex rounded-[6px] border border-[#D4D2C9] p-0.5 bg-[#FAF9F6]">
                         <button
                           type="button"
+                          aria-pressed={selectedTask.executionMode === 'POR_LA_CASA'}
                           disabled={busyKey !== null}
                           onClick={() => void handleModeChange('POR_LA_CASA')}
                           className={`px-3 py-1 rounded-[5px] text-[12.5px] font-medium transition-colors ${
@@ -827,6 +901,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                         </button>
                         <button
                           type="button"
+                          aria-pressed={selectedTask.executionMode === 'SUBCONTRATISTA'}
                           disabled={busyKey !== null}
                           onClick={() => void handleModeChange('SUBCONTRATISTA')}
                           className={`px-3 py-1 rounded-[5px] text-[12.5px] font-medium transition-colors ${
@@ -852,7 +927,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         disabled={busyKey !== null}
@@ -869,7 +944,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
                       <button
                         type="button"
-                        onClick={() => setShowAddForm((v) => !v)}
+                        aria-expanded={draft.open}
+                        onClick={() => updateDraft({ open: !draft.open })}
                         className="h-8 px-3 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#132347] text-[12.5px] font-medium inline-flex items-center gap-1.5"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -879,7 +955,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                   </div>
 
                   {/* Add Manual Constraint Form */}
-                  {showAddForm ? (
+                  {draft.open ? (
                     <form
                       onSubmit={handleAddConstraint}
                       className="p-4 rounded-[8px] bg-[#FAF9F6] border border-[#D4D2C9] space-y-3"
@@ -889,9 +965,10 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <select
-                          value={newCategory}
+                          aria-label="Categoría de la restricción"
+                          value={draft.category}
                           onChange={(e) =>
-                            setNewCategory(e.target.value as LookaheadConstraintCategory)
+                            updateDraft({ category: e.target.value as LookaheadConstraintCategory })
                           }
                           className="min-h-11 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px]"
                         >
@@ -905,24 +982,26 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                           type="text"
                           required
                           placeholder="Ej: Confirmar color de fragüe con arquitecto"
-                          value={newTitle}
-                          onChange={(e) => setNewTitle(e.target.value)}
+                          aria-label="Título de la restricción"
+                          value={draft.title}
+                          onChange={(e) => updateDraft({ title: e.target.value })}
                           className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] sm:col-span-2"
                         />
                       </div>
                       <input
                         type="text"
                         placeholder="Detalle o criterio de verificación (opcional)"
-                        value={newDetail}
-                        onChange={(e) => setNewDetail(e.target.value)}
+                        aria-label="Detalle de la restricción"
+                        value={draft.detail}
+                        onChange={(e) => updateDraft({ detail: e.target.value })}
                         className="w-full h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px]"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="inline-flex items-center gap-2 text-[12.5px] text-[#374151] cursor-pointer">
                           <input
                             type="checkbox"
-                            checked={newSaveToTemplate}
-                            onChange={(e) => setNewSaveToTemplate(e.target.checked)}
+                            checked={draft.saveToTemplate}
+                            onChange={(e) => updateDraft({ saveToTemplate: e.target.checked })}
                             className="rounded border-[#D4D2C9]"
                           />
                           <span>
@@ -932,14 +1011,14 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setShowAddForm(false)}
+                            onClick={() => updateDraft({ open: false })}
                             className="h-8 px-3 rounded-[6px] text-[12.5px] text-[#4B525E] hover:bg-[#ECEAE2]"
                           >
                             Cancelar
                           </button>
                           <button
                             type="submit"
-                            disabled={busyKey === 'add-manual'}
+                            disabled={busyKey !== null}
                             className="h-8 px-3.5 rounded-[6px] bg-[#132347] text-white text-[12.5px] font-medium"
                           >
                             Guardar restricción

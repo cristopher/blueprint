@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { reveal, prefersReducedMotion } from '../industrial/motion';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowUpRight, CheckCircle2, AlertTriangle, Send, ClipboardList } from 'lucide-react';
 import { api } from '../lib/api';
 
@@ -45,6 +46,23 @@ function renderFormattedAnswer(text: string) {
   });
 }
 
+function submitShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
+}
+
+function showResult(node: HTMLElement | null) {
+  if (!node) return;
+  const top = node.getBoundingClientRect().top;
+  // Avoid pulling the reader back if they have moved on while waiting.
+  if (top > window.innerHeight - 180 && top < window.innerHeight + 300) {
+    node.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
+  }
+  return reveal(node);
+}
+
 export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: AssistantPanelProps) {
   const [status, setStatus] = useState<{ configured: boolean; model: string } | null>(null);
   const [question, setQuestion] = useState(
@@ -78,7 +96,17 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
       .catch(() => setStatus(null));
   }, []);
 
+  const response = useRef<HTMLDivElement>(null);
+  const report = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (answer) return showResult(response.current);
+  }, [answer]);
+  useLayoutEffect(() => {
+    if (classification) return showResult(report.current);
+  }, [classification]);
+
   async function runAsk(q: string) {
+    if (asking) return;
     setAsking(true);
     setAskError(null);
     setAnswer(null);
@@ -101,6 +129,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
 
   async function handleClassify(e: React.FormEvent) {
     e.preventDefault();
+    if (classifying) return;
     setClassifying(true);
     setClassifyError(null);
     setClassification(null);
@@ -166,6 +195,9 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
             <textarea
               required
               rows={3}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              onKeyDown={submitShortcut}
+              aria-label="Pregunta sobre la constructora"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               className="w-full p-3 rounded-[6px] border border-[#C8C5BA] text-[14px]"
@@ -188,7 +220,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
 
           {answer && (
             <div className="space-y-3">
-              <div data-testid="assistant-answer" className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] text-[14px] text-[#17191C] leading-relaxed space-y-1">
+              <div role="status" ref={response} data-testid="assistant-answer" className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] text-[14px] text-[#17191C] leading-relaxed space-y-1">
                 {renderFormattedAnswer(answer)}
               </div>
               {citations.length > 0 && (
@@ -222,13 +254,16 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
           <div className="flex items-center gap-2">
             <ClipboardList className="w-4 h-4 text-[#1C3D8C]" strokeWidth={1.75} />
             <h3 className="text-[15px] font-semibold text-[#17191C]">
-              Probar ordenamiento de aviso de terreno
+              Clasificar un aviso de terreno
             </h3>
           </div>
           <form onSubmit={handleClassify} className="space-y-3">
             <textarea
               required
               rows={3}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              onKeyDown={submitShortcut}
+              aria-label="Aviso de terreno"
               value={sampleReport}
               onChange={(e) => setSampleReport(e.target.value)}
               className="w-full p-3 rounded-[6px] border border-[#C8C5BA] text-[14px]"
@@ -252,7 +287,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
           )}
 
           {classification && (
-            <div className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] space-y-2 text-[14px]">
+            <div ref={report} role="status" className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] space-y-2 text-[14px]">
               <div className="flex flex-wrap gap-2">
                 <span className="px-2.5 py-0.5 rounded-[4px] bg-[#EBF0FA] border border-[#C5D4F2] text-[#1C3D8C] text-[12px] font-medium">
                   {CATEGORY_LABELS[classification.category4m] || classification.category4m}

@@ -1,9 +1,15 @@
-import { memo, useId, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ProjectItem } from '../lib/api';
+import { reveal } from './motion';
 
 type Building = ProjectItem['buildings'][number];
-type Props = { buildings: Building[]; onSelect: (building: Building) => void };
+type Props = {
+  buildings: Building[];
+  highlighted?: string;
+  onHighlight: (id?: string) => void;
+  onSelect: (building: Building) => void;
+};
 
 const seq = (n: number) => Array.from({ length: n }, (_, i) => i);
 const Tower = memo(function Tower({ id, levels }: { id: string; levels: number }) {
@@ -81,7 +87,7 @@ const Tower = memo(function Tower({ id, levels }: { id: string; levels: number }
   );
 });
 // Reuse the isometric floor module and fit each elevation into the same drawing area.
-function Drawing({ buildings, onSelect }: Props) {
+function Drawing({ buildings, onSelect, highlighted, onHighlight }: Props) {
   const id = 'plan-' + useId().replace(/[^a-z0-9]/gi, '');
   const single = buildings.length === 1;
   return (
@@ -89,7 +95,8 @@ function Drawing({ buildings, onSelect }: Props) {
       viewBox={single ? '106 0 308 267' : '0 0 520 267'}
       className="dx-drawing"
       fill="none"
-      aria-hidden="true"
+      role="group"
+      aria-label="Plano de edificios"
     >
       <defs>
         <pattern
@@ -135,6 +142,20 @@ function Drawing({ buildings, onSelect }: Props) {
             <g
               className="dx-tower"
               transform={`translate(${x} ${baseline - height})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`Ver ficha de ${building.name}, ${building.floors} pisos`}
+              data-highlight={highlighted === building.id}
+              onFocus={() => onHighlight(building.id)}
+              onBlur={() => onHighlight()}
+              onMouseEnter={() => onHighlight(building.id)}
+              onMouseLeave={() => onHighlight()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  if (!event.repeat) onSelect(building);
+                }
+              }}
               onClick={() => onSelect(building)}
             >
               <title>
@@ -165,11 +186,34 @@ function Drawing({ buildings, onSelect }: Props) {
   );
 }
 
-export function BuildingPlan({ buildings, onSelect }: Props) {
+export function BuildingPlan({ buildings, onSelect, highlighted, onHighlight }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const center = useRef({ x: 0.5, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [expanded, setExpanded] = useState(false);
   const pairs = seq(Math.ceil(buildings.length / 2)).map((i) => buildings.slice(2 * i, 2 * i + 2));
+  useLayoutEffect(() => {
+    if (expanded) return reveal(dialog.current, 'sheet');
+  }, [expanded]);
+
+  // Preserve the point under the centre of the viewport, even after panning.
+  function zoomTo(next: number) {
+    const node = viewport.current;
+    if (!node) return;
+    center.current = {
+      x: (node.scrollLeft + node.clientWidth / 2) / node.scrollWidth,
+      y: (node.scrollTop + node.clientHeight / 2) / node.scrollHeight,
+    };
+    setZoom(next);
+  }
+  useLayoutEffect(() => {
+    const node = viewport.current;
+    if (!node) return;
+    node.scrollLeft = center.current.x * node.scrollWidth - node.clientWidth / 2;
+    node.scrollTop = center.current.y * node.scrollHeight - node.clientHeight / 2;
+  }, [expanded, zoom]);
+
   function plan(large: boolean) {
     return (
       <div className="dx-blueprint" style={{ width: (large ? zoom : 1) * 100 + '%' }}>
@@ -177,6 +221,8 @@ export function BuildingPlan({ buildings, onSelect }: Props) {
           <Drawing
             key={pair[0].id}
             buildings={pair}
+            highlighted={highlighted}
+            onHighlight={onHighlight}
             onSelect={(b) => {
               dialog.current?.close();
               onSelect(b);
@@ -194,6 +240,7 @@ export function BuildingPlan({ buildings, onSelect }: Props) {
         aria-label="Ampliar plano"
         className="dx-icon dx-expand"
         onClick={() => {
+          center.current = { x: 0.5, y: 0 };
           setZoom(window.matchMedia('(max-width: 730px)').matches ? 1.5 : 1);
           setExpanded(true);
           dialog.current?.showModal();
@@ -222,26 +269,30 @@ export function BuildingPlan({ buildings, onSelect }: Props) {
               <X />
             </button>
           </div>
-          {expanded && <div className="dx-scroll">{plan(true)}</div>}
+          <p>Selecciona un edificio para ver su ficha.</p>
+          {expanded && <div className="dx-scroll" ref={viewport}>{plan(true)}</div>}
           <div className="dx-zoom">
             <button
               type="button"
               className="dx-icon"
               aria-label="Alejar"
               disabled={zoom <= 1}
-              onClick={() => setZoom(zoom - 0.5)}
+              onClick={() => zoomTo(zoom - 0.5)}
             >
               <ZoomOut />
             </button>
-            <code>{zoom * 100}%</code>
+            <code aria-live="polite">{zoom * 100}%</code>
             <button
               type="button"
               className="dx-icon"
               aria-label="Acercar"
               disabled={zoom >= 2.5}
-              onClick={() => setZoom(zoom + 0.5)}
+              onClick={() => zoomTo(zoom + 0.5)}
             >
               <ZoomIn />
+            </button>
+            <button type="button" className="dx-reset-zoom" disabled={zoom === 1} onClick={() => zoomTo(1)}>
+              Ajustar
             </button>
           </div>
         </div>

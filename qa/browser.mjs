@@ -11,7 +11,11 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   const tag = randomUUID().slice(0, 8);
   const button = (name, p = page) => p.getByRole('button', { name, exact: true });
   const click = name => button(name).click();
-  const navigate = name => page.getByRole('link', { name, exact: true }).click();
+  const navigate = async name => {
+    const link = page.getByRole('link', { name, exact: true });
+    if (page.viewportSize().width <= 950 && !(await link.count())) await click('Más');
+    await link.click();
+  };
   const see = text => page.getByText(text, { exact: false }).first().waitFor();
   const fields = page.locator('form input');
   const fill = async (...values) => {
@@ -135,6 +139,19 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   }
 
   async function projectNavigation() {
+    const dock = page.getByRole('navigation', { name: 'Navegación móvil' });
+    await dock.waitFor();
+    assert.equal(await dock.getByRole('link').count(), 4);
+    assert.ok(await dock.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('combobox', { name: 'Buscar obra o sección' });
+    await search.fill('planificacion');
+    await page.getByRole('option', { name: 'Planificación' }).waitFor();
+    await search.fill('poniente');
+    await search.press('Enter');
+    await page.getByRole('button', { name: /PON-02/, pressed: true }).waitFor();
+    await page.getByRole('button', { name: /CORD-01/ }).click();
+    await page.getByRole('button', { name: /CORD-01/, pressed: true }).waitFor();
     await button('Ampliar plano').first().click();
     const map = page.getByRole('dialog', { name: 'Vista de edificios' });
     await map.getByRole('button', { name: 'Acercar' }).click();
@@ -159,6 +176,19 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     assert.ok(await page.getByRole('heading', { name: 'Obra Poniente', exact: true })
       .evaluate(node => node.getBoundingClientRect().bottom <= innerHeight));
     await page.setViewportSize({ width: 390, height: 844 });
+    await navigate('WhatsApp');
+    const conversation = page.locator('aside button').filter({ hasText: 'qa-inbound DM' });
+    await conversation.click();
+    const draftMessage = page.getByPlaceholder(/^Escribir a/);
+    await draftMessage.fill('Borrador local sin enviar');
+    await click('Volver a chats');
+    await conversation.getByText(/Borrador/).waitFor();
+    await conversation.click();
+    assert.equal(await draftMessage.inputValue(), 'Borrador local sin enviar');
+    await page.goBack();
+    await conversation.waitFor();
+    await navigate('Obras y Edificios');
+    await page.locator('.dx-project').first().waitFor();
   }
 
   async function register() {
@@ -349,11 +379,11 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
 
     await click('Editar Torre QA');
     const tower = siteUrl + '/buildings/' + (await site()).buildings[0].id;
-    await page.getByLabel('Pisos').fill('12');
+    await page.getByRole('spinbutton', { name: 'Pisos', exact: true }).fill('12');
     await conflict(tower, { floors: 13 }, 'Guardar cambios');
-    assert.equal(await page.getByLabel('Pisos').inputValue(), '13');
+    assert.equal(await page.getByRole('spinbutton', { name: 'Pisos', exact: true }).inputValue(), '13');
     await page.getByLabel('Nombre edificio').fill('Torre renovada');
-    await page.getByLabel('Pisos').fill('12');
+    await page.getByRole('spinbutton', { name: 'Pisos', exact: true }).fill('12');
     await click('Guardar cambios');
     await page.locator('summary').filter({ hasText: 'Torre renovada' }).getByText('12 pisos').waitFor();
     await click('Eliminar Torre renovada');

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Bot,
+  Paperclip,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -131,7 +131,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
         className="bg-white border border-[#E2E0D8] rounded-[8px] px-4 py-3 flex flex-wrap items-center gap-3"
       >
         <div className="flex items-center gap-2 text-[13px] font-semibold text-[#132347] mr-1">
-          <Bot className="w-4 h-4 text-[#1C3D8C]" />
+          <CalendarDays className="w-4 h-4 text-[#1C3D8C]" />
           <span>Plan semanal</span>
         </div>
 
@@ -149,16 +149,29 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
           ))}
         </select>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          disabled={busy}
-          accept=".xlsx,.xls,.csv"
-          required
-          aria-label="Archivo de planificación semanal"
-          onChange={(e) => setFile(e.target.files?.[0] || null)}
-          className="min-h-11 flex-1 min-w-0 max-w-full basis-[200px] px-2 py-1 rounded-[6px] border border-[#D4D2C9] bg-[#FAF9F6] text-[12.5px]"
-        />
+        <div className="flex min-w-0 flex-1 basis-[224px] items-center gap-1">
+          <label className="relative flex items-center gap-2 min-w-0 flex-1 min-h-11 rounded-md border border-dashed border-slate-400 px-3 text-sm focus-within:outline-2 focus-within:outline-sky-700">
+            <Paperclip size={16} className="shrink-0" />
+            <span className="truncate">{file?.name ?? 'Adjuntar Excel o CSV'}</span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              disabled={busy}
+              accept=".xlsx,.xls,.csv"
+              required
+              aria-label="Archivo de planificación semanal"
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            />
+          </label>
+          {file && <button type="button" className="dx-icon" aria-label="Quitar archivo" disabled={busy}
+            onClick={() => {
+              setFile(null);
+              if (fileInputRef.current) fileInputRef.current.value = '';
+            }}>
+            <X size={17} />
+          </button>}
+        </div>
 
         <button
           type="submit"

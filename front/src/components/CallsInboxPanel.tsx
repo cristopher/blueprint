@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useInboxDetail } from '../industrial/useInboxDetail';
+import { reveal } from '../industrial/motion';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { useRef, useLayoutEffect, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   PhoneCall,
   PhoneIncoming,
@@ -30,6 +33,9 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
   const [status, setStatus] = useState<VoiceStatusData | null>(null);
   const [trialKey, setTrialKey] = useState('');
   const [selectedId, setSelectedId] = useState<string>('');
+  const inbox = useInboxDetail(selectedId);
+  const dialer = useRef<HTMLFormElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
   const [showDialer, setShowDialer] = useState(false);
   const [to, setTo] = useState('');
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
@@ -81,6 +87,15 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
     setSelectedId(id);
   }, []);
 
+  useLayoutEffect(() => {
+    if (!showDialer) return;
+    dialer.current?.querySelector<HTMLElement>('select, input')?.focus({preventScroll:true});
+    return reveal(dialer.current);
+  }, [showDialer]);
+  useLayoutEffect(() => {
+    transcript.current?.scrollTo(0, 0);
+  }, [activeCall?.id]);
+
   function resolveContactLabel(call: VoiceCallItem): { title: string; subtitle: string } {
     const targetPhone = call.direction === 'inbound' ? call.from : call.to;
     const matched = userByPhone.get(normalizePhoneKey(targetPhone));
@@ -109,6 +124,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
       setShowDialer(false);
       await loadStatus();
       handleSelectCall(res.id);
+      inbox.open();
     } catch (err) {
       setError((err instanceof Error ? err.message : 'No se pudo confirmar la llamada.') + ' Revisa el historial antes de reintentar.');
       await loadStatus();
@@ -127,9 +143,9 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
   }
 
   return (
-    <div className="bg-white overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
+    <div data-detail={inbox.detail} className="dx-conversations bg-white overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
       {/* Left Sidebar - Call History */}
-      <aside className="dx-calls w-full lg:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E2E0D8] flex flex-col min-h-0 bg-white max-h-[240px] lg:max-h-none">
+      <aside className="dx-calls w-full lg:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E2E0D8] flex flex-col min-h-0 bg-white">
         <div className="h-14 px-4 dx-channel flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <PhoneCall className="w-5 h-5" />
@@ -138,11 +154,12 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              aria-expanded={showDialer}
               onClick={() => setShowDialer((v) => !v)}
               className="h-8 px-2.5 rounded-[6px] dx-submit text-[12px] font-medium inline-flex items-center gap-1"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Llamar</span>
+              {!showDialer && <Plus className="w-3.5 h-3.5" />}
+              <span>{showDialer ? 'Cerrar' : 'Llamar'}</span>
             </button>
             <button
               type="button"
@@ -166,15 +183,16 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
         {error && !showDialer && <p role="alert" className="p-2 text-sm text-red-800">{error}</p>}
         {showDialer && (
           <form
+            ref={dialer}
             onSubmit={handleStartCall}
             className="p-3.5 overflow-y-auto border-b border-[#E2E0D8] bg-[#F8F9FA] space-y-2.5"
           >
             <div>
-              <label className="block text-[11px] font-medium text-[#4B525E] mb-1">
+              <label htmlFor="call-destination" className="block text-[11px] font-medium text-[#4B525E] mb-1">
                 Contacto del equipo o número
               </label>
-              {trialKey ? <input type="tel" required placeholder="Destino autorizado (+…)"
-                className="w-full h-9 px-2 border rounded" value={to} onChange={e => setTo(e.target.value)} /> : <select
+              {trialKey ? <input id="call-destination" type="tel" required placeholder="Destino autorizado (+…)"
+                className="w-full h-9 px-2 border rounded" value={to} onChange={e => setTo(e.target.value)} /> : <select id="call-destination"
                 value={to}
                 onChange={(e) => setTo(e.target.value)}
                 required
@@ -191,8 +209,8 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
               </select>}
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-[#4B525E] mb-1">Obra</label>
-              <select
+              <label htmlFor="call-site" className="block text-[11px] font-medium text-[#4B525E] mb-1">Obra</label>
+              <select id="call-site"
                 value={effectiveProjectId}
                 onChange={(e) => setProjectId(e.target.value)}
                 className="w-full h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
@@ -206,10 +224,10 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-[#4B525E] mb-1">
+              <label htmlFor="call-objective" className="block text-[11px] font-medium text-[#4B525E] mb-1">
                 Objetivo
               </label>
-              <textarea
+              <textarea id="call-objective"
                 rows={2}
                 value={objective}
                 onChange={(e) => setObjective(e.target.value)}
@@ -240,7 +258,11 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => handleSelectCall(c.id)}
+                  aria-pressed={selected}
+                  onClick={e => {
+                    handleSelectCall(c.id);
+                    inbox.open(e.currentTarget);
+                  }}
                   className={`w-full px-3.5 py-3 flex items-start gap-3 text-left transition-colors ${
                     selected ? 'bg-[#EBF0FA]' : 'hover:bg-[#F6F5F1]'
                   }`}
@@ -285,6 +307,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                       </span>
                     </div>
                   </div>
+                  <ChevronRight size={16} className="lg:hidden text-slate-400" />
                 </button>
               );
             })
@@ -293,7 +316,11 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
       </aside>
 
       {/* Right Call Detail & Transcript */}
-      <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#F6F5F1]">
+      <section ref={inbox.pane} className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#F6F5F1]">
+        <button type="button" className="dx-inbox-back dx-calls-back" onClick={inbox.back}>
+          <ArrowLeft size={18} /> Volver a llamadas
+        </button>
+        {inbox.detail && error && <p role="alert" className="lg:hidden p-2 text-sm text-red-800">{error}</p>}
         {activeCall ? (
           <>
             <header className="px-5 py-3.5 bg-white border-b border-[#E2E0D8] flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -318,7 +345,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
               )}
             </header>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+            <div ref={transcript} className="flex-1 overflow-y-auto p-5 space-y-4">
               <p className="text-xs break-all text-gray-600">Intento {activeCall.id}</p>
               {!activeCall.summary && activeCall.endedReason && <p>{activeCall.endedReason}</p>}
               {/* AI Summary */}

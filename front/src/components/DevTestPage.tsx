@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { reveal } from '../industrial/motion';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowLeftRight, MessageSquare, PhoneCall, Terminal } from 'lucide-react';
 import { api, type AuthUser, type ProjectItem } from '../lib/api';
 import { Brand } from '../industrial/Navigation';
@@ -43,13 +44,20 @@ function TransportMode({
         title={mode && canSwitch ? action + ' · ' + name : undefined}
         onClick={() => void onChange(mode === 'real' ? 'sim' : 'real')}
       >
-        {!mode
-          ? 'Sin verificar'
-          : mode === 'sim'
-            ? 'Simulador IA (LLM)'
-            : voice
-              ? 'Real (Twilio)'
-              : 'Real (WhatsApp)'}
+        <span>
+          {!mode
+            ? 'Sin verificar'
+            : mode === 'sim'
+              ? 'Simulador IA (LLM)'
+              : voice
+                ? 'Real (Twilio)'
+                : 'Real (WhatsApp)'}
+          {canSwitch && mode && (
+            <small aria-hidden="true" className="block mt-1 font-medium">
+              {action}
+            </small>
+          )}
+        </span>
         {canSwitch && mode && <ArrowLeftRight size={15} aria-hidden="true" />}
       </button>
     </div>
@@ -87,6 +95,11 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState('');
   const canSwitch = user.tenantRole === 'TENANT_ADMIN';
+  const currentMode = channel === 'voice' ? voiceMode : waMode;
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (currentMode) return reveal(content.current);
+  }, [channel, currentMode]);
 
   useEffect(() => {
     void api
@@ -182,9 +195,11 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
             {error}
           </p>
         )}
-        {channel === 'voice'
-          ? voiceMode && <VoicePanel key={voiceMode} projects={projects} mode={voiceMode} />
-          : waMode && <WhatsappPanel key={waMode} mode={waMode} projects={projects} />}
+        <div ref={content} className="min-w-0">
+          {channel === 'voice'
+            ? voiceMode && <VoicePanel key={voiceMode} projects={projects} mode={voiceMode} />
+            : waMode && <WhatsappPanel key={waMode} mode={waMode} projects={projects} />}
+        </div>
       </main>
     </div>
   );

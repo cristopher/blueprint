@@ -174,9 +174,6 @@
   .dx-content > .dx-live {
     flex-wrap: wrap;
   }
-  .dx-inbox main > div > aside {
-    max-height: min(240px, 34dvh);
-  }
   .dx-inbox .dx-channel {
     padding-inline: 10px;
   }
@@ -280,74 +277,6 @@
   position: sticky;
   top: 0;
   z-index: 2;
-}
-@media (max-width: 1023px) {
-  .dx-filters {
-    display: flex;
-    flex-direction: column;
-    align-items: start;
-    gap: 8px;
-  }
-  .dx-filters > nav,
-  .dx-filters > div {
-    display: flex;
-    gap: 5px;
-    align-items: center;
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    margin: 0;
-    border: 0;
-    padding: 0;
-  }
-  .dx-filters > nav button,
-  .dx-filters > div button {
-    flex: none;
-    width: auto;
-    gap: 6px;
-    font-size: 12px;
-    border-radius: 6px;
-    margin: 0;
-    padding: 0 9px;
-  }
-  .dx-filters > nav button > span {
-    gap: 4px;
-  }
-  .dx-filters > div > div:first-child {
-    display: flex;
-    flex: none;
-    gap: 6px;
-    flex-direction: column;
-    padding: 0 6px;
-  }
-  .dx-filters > div > div:first-child button {
-    padding: 0;
-  }
-  .dx-filters > button {
-    align-self: start;
-    margin: 0;
-  }
-  .dx-filters > nav svg,
-  .dx-filters > div > button svg {
-    display: none;
-  }
-  .dx-filters > div > button {
-    background: white;
-    border: 1px solid var(--dx-line);
-  }
-  .dx-filters > div > button.font-semibold {
-    background: #e1edf4;
-    border-color: #88acbe;
-  }
-  .dx-inbox main > div > aside.dx-calls:has(form) {
-    max-height: 66dvh;
-  }
-  .dx-inbox main > div > aside.dx-calls:not(:has(form)) {
-    max-height: 40dvh;
-  }
-  .dx-calls .dx-channel button {
-    min-height: 40px;
-  }
 }
 @media (max-width: 767px) {
   .dx-team td:first-child {
@@ -499,10 +428,6 @@
   .dx-editor-toolbar {
     top: calc(var(--dx-header) + 30px);
   }
-  .industrial [id],
-  .industrial .dx-editor {
-    scroll-margin-top: calc(var(--dx-header) + 102px);
-  }
 }
 @media (max-width: 760px), (min-width: 1024px) and (max-width: 1230px) {
   .dx-contacts,
@@ -561,17 +486,5 @@
   }
   .dx-inbox .dx-identity {
     display: none;
-  }
-  .dx-inbox main > div > aside {
-    overflow: auto;
-  }
-  .dx-inbox main > div > aside > div {
-    flex-shrink: 0;
-  }
-  .dx-inbox main > div > section {
-    overflow: auto;
-  }
-  .dx-inbox main > div > section > div {
-    flex-shrink: 0;
   }
 }

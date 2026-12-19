@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Grid2X2, X, type Building2 } from 'lucide-react';
-import { NavLink } from 'react-router';
+import { gsap } from 'gsap';
+import { reveal, prefersReducedMotion } from './motion';
+import { NavLink, useLocation } from 'react-router';
 import type { NavTab } from '../App';
 
 export interface NavItemConfig {
@@ -12,9 +14,9 @@ export interface NavItemConfig {
 }
 
 const groups: [string, NavTab[]][] = [
-  ['', ['projects', 'planning', 'decisions', 'erp', 'automations']],
-  ['Comunicación', ['whatsapp', 'calls', 'contacts']],
-  ['Gestión', ['users', 'assistant']],
+  ['Operación', ['projects', 'planning', 'decisions', 'erp']],
+  ['Comunicación', ['whatsapp', 'calls', 'contacts', 'assistant']],
+  ['Gestión', ['automations', 'users']],
 ];
 const shortcuts: Partial<Record<NavTab, string>> = {
   projects: 'Obras',
@@ -45,6 +47,9 @@ export function Navigation({
   children: ReactNode;
 }) {
   const menu = useRef<HTMLDialogElement>(null);
+  const location = useLocation();
+  const nav = useRef<HTMLElement>(null);
+  const previous = useRef(active);
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 951px)').matches);
   useEffect(() => {
     const query = window.matchMedia('(min-width: 951px)');
@@ -52,6 +57,34 @@ export function Navigation({
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
+  useLayoutEffect(() => {
+    menu.current?.close();
+  }, [location.key]);
+
+  // Move just the orange index mark. The actual links stay still and tappable.
+  useLayoutEffect(() => {
+    const findMark = (id: NavTab) =>
+      nav.current?.querySelector<HTMLElement>(
+        '[data-section-link="' + (desktop || shortcuts[id] ? id : 'more') + '"] > i',
+      );
+    const from = findMark(previous.current);
+    const to = findMark(active);
+    previous.current = active;
+    if (!from || !to || to === from || prefersReducedMotion()) return;
+    const a = from.getBoundingClientRect();
+    const b = to.getBoundingClientRect();
+    const move = gsap.from(to, {
+      x: a.x - b.x,
+      y: a.y - b.y,
+      duration: 0.26,
+      ease: 'power3.out',
+      clearProps: 'transform',
+    });
+    return () => {
+      move.revert();
+    };
+  }, [active, desktop]);
+
   function link(id: NavTab, compact = false) {
     const item = items.find((candidate) => candidate.id === id);
     if (!item) return null;
@@ -63,10 +96,16 @@ export function Navigation({
         end={item.to === '/'}
         aria-label={item.label}
         data-active={active === id}
+        data-section-link={id}
         onMouseEnter={() => void item.preload()}
         onFocus={() => void item.preload()}
-        onClick={() => menu.current?.close()}
+        onClick={() => {
+          menu.current?.close();
+          if (item.to === location.pathname)
+            window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
+        }}
       >
+        <i aria-hidden="true" />
         <Icon size={18} strokeWidth={1.8} />
         <span>{compact ? (shortcuts[id] ?? item.label) : item.label}</span>
       </NavLink>
@@ -86,30 +125,32 @@ export function Navigation({
 
   if (desktop)
     return (
-      <nav className="dx-rail" aria-label="Secciones">
+      <nav ref={nav} className="dx-rail" aria-label="Secciones">
         {children}
         {links}
       </nav>
     );
   return (
     <>
-      <nav className="dx-dock" aria-label="Navegación móvil">
-        <div>
-          {(Object.keys(shortcuts) as NavTab[]).map((id) => link(id, true))}
-          {items.filter((item) => !shortcuts[item.id]).map((item) => link(item.id, true))}
-        </div>
+      <nav ref={nav} className="dx-dock" aria-label="Navegación móvil">
+        <div>{(Object.keys(shortcuts) as NavTab[]).map((id) => link(id, true))}</div>
         <button
           type="button"
           data-active={!shortcuts[active]}
+          data-section-link="more"
           aria-haspopup="dialog"
-          onClick={() => menu.current?.showModal()}
+          onClick={() => {
+            menu.current?.showModal();
+            reveal(menu.current, 'sheet');
+          }}
         >
+          <i aria-hidden="true" />
           <Grid2X2 size={20} /> Más
         </button>
       </nav>
       <dialog
         ref={menu}
-        className="dx-dialog"
+        className="dx-dialog dx-sections"
         aria-label="Todas las secciones"
         onClick={(event) => {
           if (event.target === event.currentTarget) menu.current?.close();

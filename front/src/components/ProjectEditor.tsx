@@ -175,6 +175,14 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
   const blocked = stale || !!order && (!preview || !!preview.recipient && !delivery);
   const deleting = editor.kind === 'delete';
   const editing = (editor.kind === 'project' && editor.project) || (editor.kind === 'building' && editor.building);
+  const title = {
+    project: editing ? 'Editar obra' : 'Nueva obra',
+    hours: 'Cambiar horario',
+    building: editing ? 'Editar edificio' : 'Agregar edificio',
+    delete: 'Eliminar edificio',
+    receipt: 'Entrada de material',
+    dispatch: 'Solicitar despacho',
+  }[editor.kind];
   const submitLabel = deleting ? 'Eliminar edificio'
     : editor.kind === 'receipt' ? 'Registrar entrada'
     : editor.kind === 'dispatch' ? (!preview || (preview.recipient && !delivery) ? 'Confirmar solicitud'
@@ -212,9 +220,10 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
   }
 
   return (
-    <form onSubmit={submit} onChange={order ? undefined : onDirty} aria-busy={busy}
+    <form onSubmit={submit} onChange={order ? undefined : onDirty} aria-busy={busy} aria-label={title}
       className={`rounded-[6px] border p-3 sm:p-3.5 text-[13px] font-medium [overflow-wrap:anywhere] ${deleting
       ? 'border-red-200 bg-red-50' : 'border-[#E2E0D8] bg-[#F6F5F1]'}`}>
+      {!order && <h2 className="mb-3">{title}</h2>}
       <fieldset disabled={busy} className="flex min-w-0 flex-wrap items-end gap-3 disabled:opacity-60 [&>label]:min-w-0">
         {editor.kind === 'project' && (
           <>
@@ -236,7 +245,7 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
         {editor.kind === 'receipt' && <ReceiptFields project={editor.project} />}
         {editor.kind === 'dispatch' && (
           <div className="w-full space-y-1 [overflow-wrap:anywhere]">
-            <p>Solicitar despacho de {editor.order.poNumber} · {editor.project.name}</p>
+            <h2>Solicitar despacho de {editor.order.poNumber} · {editor.project.name}</h2>
             <p>{editor.order.supplierName} · {editor.order.resource.name} · {formatQuantity(editor.order.remainingQty, editor.order.resource.unit)}</p>
             {!preview && !error && <p role="status">Consultando contacto y conexión de WhatsApp…</p>}
             {preview?.reason && <p className="text-amber-800">{preview.reason}</p>}
@@ -316,10 +325,10 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
             <p className="font-normal">Esta acción no se puede deshacer. La bodega y el presupuesto de la obra se conservan.</p>
           </div>
         )}
-        <div className="flex min-w-0 flex-wrap gap-2">
+        <div className="dx-form-actions flex min-w-0 flex-wrap gap-2">
           <button type="submit" disabled={busy || blocked} className={`min-h-11 px-3 rounded-[6px] disabled:opacity-50 text-white ${deleting
             ? 'bg-red-700 hover:bg-red-800' : 'bg-[#1C3D8C] hover:bg-[#153070]'}`}>
-            {submitLabel}
+            {busy ? (deleting ? 'Eliminando…' : 'Guardando…') : submitLabel}
           </button>
           <button type="button" onClick={onCancel} className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white">
             Cancelar

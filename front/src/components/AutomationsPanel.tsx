@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { matchesQuery } from '../industrial/FilterField';
+import { WorkspaceDialog } from '../industrial/WorkspaceDialog';
+import { reveal } from '../industrial/motion';
+import '../industrial/automation.css';
+import { useCallback, useEffect, useMemo, useState, useRef, useLayoutEffect } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -361,6 +365,31 @@ export function AutomationsPanel({
   const [hubTab, setHubTab] = useState<HubTab>('rules');
   const [catalogTab, setCatalogTab] = useState<CatalogTab>('actions');
   const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [sideBySide, setSideBySide] = useState(() => window.matchMedia('(min-width: 80rem)').matches);
+  const catalogInput = useRef<HTMLInputElement>(null);
+  const insertedStep = useRef<string | null>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const flow = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 80rem)');
+    function sync() {
+      setSideBySide(query.matches);
+      setCatalogOpen(false);
+    }
+    query.addEventListener('change', sync);
+    return () => query.removeEventListener('change', sync);
+  }, []);
+
+  function browse(tab: CatalogTab) {
+    setCatalogSearch('');
+    setCatalogTab(tab);
+    if (sideBySide) {
+      catalogInput.current?.focus({ preventScroll: true });
+      catalogInput.current?.scrollIntoView({ block: 'nearest' });
+    } else setCatalogOpen(true);
+  }
 
   const [catalog, setCatalog] = useState<AutomationCatalogResponse | null>(null);
   const [rules, setRules] = useState<AutomationRuleItem[]>([]);
@@ -386,6 +415,28 @@ export function AutomationsPanel({
   const [banner, setBanner] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(
     null,
   );
+
+  useLayoutEffect(() => {
+    const node = toolbar.current;
+    const container = node?.parentElement;
+    if (!node || !container) return;
+    const resize = () => container.style.setProperty('--toolbar-height', node.offsetHeight + 'px');
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [viewMode, loading]);
+
+  useLayoutEffect(() => {
+    if (!insertedStep.current) return;
+    const step = [...flow.current?.querySelectorAll<HTMLElement>('[data-step]') ?? []]
+      .find(node => node.dataset.step === insertedStep.current);
+    insertedStep.current = null;
+    if (!step) return;
+    step.focus({ preventScroll: true });
+    step.scrollIntoView({ block: 'nearest' });
+    return reveal(step);
+  }, [draft]);
 
   const canWriteGlobal = currentUser.tenantRole === 'TENANT_ADMIN' ||
     currentUser.tenantRole === 'OPERATIONS_MANAGER';
@@ -790,7 +841,8 @@ export function AutomationsPanel({
   }
 
   function handleAddFromCatalog(block: CatalogBlockItem) {
-    if (!canEdit || !draft) return;
+    if (!canEdit || !draft || busyAction) return;
+    setCatalogOpen(false);
     if (catalogTab === 'triggers') {
       updateDraft((d) => {
         d.trigger = {
@@ -798,6 +850,7 @@ export function AutomationsPanel({
           type: block.type,
           params: structuredClone(block.defaultParams),
         };
+        insertedStep.current = d.trigger.id;
       });
       return;
     }
@@ -808,6 +861,7 @@ export function AutomationsPanel({
           type: block.type,
           params: structuredClone(block.defaultParams),
         });
+        insertedStep.current = d.conditions.at(-1)!.id;
       });
       return;
     }
@@ -817,6 +871,7 @@ export function AutomationsPanel({
         type: block.type,
         params: structuredClone(block.defaultParams),
       });
+      insertedStep.current = d.actions.at(-1)!.id;
     });
   }
 
@@ -1084,9 +1139,7 @@ export function AutomationsPanel({
         : catalogTab === 'conditions'
           ? catalog.conditions
           : catalog.triggers;
-    const q = catalogSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((b) => `${b.title} ${b.summary}`.toLowerCase().includes(q));
+    return list.filter(b => matchesQuery(catalogSearch, [b.title, b.summary]));
   }, [catalog, catalogTab, catalogSearch]);
 
   if (loading) {
@@ -1107,10 +1160,96 @@ export function AutomationsPanel({
     const TriggerIcon = triggerMeta.Icon;
     const selectedScopeProject = draft.projectId ? projectById.get(draft.projectId) : undefined;
 
+    const catalogBody = (
+      <>
+        <div className="relative">
+          <Search
+            className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2"
+            strokeWidth={1.75}
+          />
+          <input
+            ref={catalogInput}
+            type="search"
+            aria-label="Buscar bloques"
+            value={catalogSearch}
+            onChange={(e) => setCatalogSearch(e.target.value)}
+            placeholder="Buscar bloques..."
+            className="w-full h-9 pl-9 pr-3 rounded-[6px] border border-[#E2E0D8] bg-[#FAF9F6] focus:bg-white focus:border-[#1C3D8C] text-[13px] text-[#17191C] focus:outline-none"
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-[7px] bg-[#EFEDE7]">
+          {(
+            [
+              { id: 'actions', label: 'Acciones', Icon: Zap },
+              { id: 'conditions', label: 'Filtros', Icon: Filter },
+              { id: 'triggers', label: 'Cuando', Icon: Clock },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => { setCatalogTab(id); setCatalogSearch(''); }}
+              aria-pressed={catalogTab === id}
+              className={`h-8 rounded-[5px] text-[12.5px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
+                catalogTab === id
+                  ? 'bg-white text-[#17191C] shadow-[0_1px_2px_rgba(23,25,28,0.06)]'
+                  : 'text-[#4B525E] hover:text-[#17191C]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="space-y-2 overflow-y-auto pr-0.5" key={catalogTab}>
+          {!filteredCatalogBlocks.length && <p role="status">No hay bloques para esta búsqueda.</p>}
+          {filteredCatalogBlocks.map((block) => {
+            const meta = getBlockMeta(block.type);
+            const BlockIcon = meta.Icon;
+            const isSelectedTrigger =
+              catalogTab === 'triggers' && draft.trigger.type === block.type;
+            return (
+              <button
+                key={block.type}
+                type="button"
+                disabled={!canEdit || busyAction}
+                onClick={() => handleAddFromCatalog(block)}
+                className={`w-full text-left p-3 rounded-[8px] border transition-colors flex items-start gap-3 disabled:opacity-50 ${
+                  isSelectedTrigger
+                    ? 'bg-[#EBF0FA]/60 border-[#1C3D8C]'
+                    : 'bg-white border-[#E2E0D8] hover:border-[#1C3D8C] hover:bg-[#FAF9F6]'
+                }`}
+              >
+                <span
+                  className="w-8 h-8 rounded-[7px] flex items-center justify-center text-white shrink-0 mt-0.5"
+                  style={{ backgroundColor: meta.tone.solidBg }}
+                >
+                  <BlockIcon className="w-4 h-4" strokeWidth={1.75} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-[#17191C] leading-snug">
+                      {block.title}
+                    </span>
+                    <Plus className="w-4 h-4 text-[#6B7280] shrink-0 mt-0.5" strokeWidth={2} />
+                  </div>
+                  <p className="text-[12px] text-[#6B7280] leading-snug mt-0.5">
+                    {block.summary}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </>
+    );
+
     return (
       <div className="space-y-4">
         {/* Barra superior única sticky */}
-        <div className="sticky dx-editor-toolbar z-20 bg-white border border-[#E2E0D8] rounded-[10px] px-4 py-3 space-y-3">
+        <div ref={toolbar} data-settings={settingsOpen} className="sticky dx-editor-toolbar z-20 bg-white border border-[#E2E0D8] rounded-[10px] px-4 py-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1 basis-60">
               <button
@@ -1138,7 +1277,7 @@ export function AutomationsPanel({
                     disabled={!canEdit}
                     aria-label="Nombre de la regla"
                     value={draft.name}
-                    placeholder="Nombre de la nueva regla (ej. Seguimiento Fierro A630)..."
+                    placeholder="Nombre de la regla"
                     onChange={(e) =>
                       updateDraft((d) => {
                         d.name = e.target.value;
@@ -1185,6 +1324,7 @@ export function AutomationsPanel({
 
               <button
                 type="button"
+                aria-expanded={settingsOpen}
                 onClick={() => setSettingsOpen((v) => !v)}
                 className={`h-9 px-3 rounded-[6px] border text-[12.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                   settingsOpen
@@ -1378,10 +1518,10 @@ export function AutomationsPanel({
         {/* CUERPO PRINCIPAL: CANVAS PUNTEADO CENTRAL + CATÁLOGO DERECHO */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
           {/* Canvas punteado */}
-          <div className="xl:col-span-8 destraba-dot-canvas border border-[#E2E0D8] rounded-[12px] p-5 sm:p-8">
+          <div ref={flow} className="xl:col-span-8 destraba-dot-canvas border border-[#E2E0D8] rounded-[12px] p-5 sm:p-8">
             <div className="max-w-[660px] mx-auto">
               {/* 1. TARJETA DE DISPARADOR (CUANDO) */}
-              <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 shadow-[0_1px_2px_rgba(23,25,28,0.04)]">
+              <div data-step={draft.trigger.id} tabIndex={-1} className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 shadow-[0_1px_2px_rgba(23,25,28,0.04)]">
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
@@ -1402,7 +1542,7 @@ export function AutomationsPanel({
                   {canEdit && (
                     <button
                       type="button"
-                      onClick={() => setCatalogTab('triggers')}
+                      onClick={() => browse('triggers')}
                       className="text-[12.5px] font-medium text-[#1C3D8C] hover:underline whitespace-nowrap shrink-0"
                     >
                       Cambiar disparador
@@ -1434,14 +1574,14 @@ export function AutomationsPanel({
               {/* 2. TARJETAS INDIVIDUALES DE CONDICIONES (SIN CAJA CONTENEDORA ANIDADA) */}
               {draft.conditions.length === 0 ? (
                 <div className="bg-white/85 border border-dashed border-[#C8C5BA] rounded-[10px] px-4 py-3 text-center text-[13px] text-[#6B7280]">
-                  Sin filtros adicionales — pasan todos los casos detectados.{' '}
+                  Sin filtros, la regla se aplica a todos los casos.{' '}
                   {canEdit && (
                     <button
                       type="button"
-                      onClick={() => setCatalogTab('conditions')}
+                      onClick={() => browse('conditions')}
                       className="text-[#1C3D8C] font-medium hover:underline"
                     >
-                      Sumar filtro desde el catálogo
+                      Agregar filtro
                     </button>
                   )}
                 </div>
@@ -1458,7 +1598,7 @@ export function AutomationsPanel({
                             <div className="w-px h-4 bg-[#C8C5BA]" />
                           </div>
                         )}
-                        <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 shadow-[0_1px_2px_rgba(23,25,28,0.04)]">
+                        <div data-step={cond.id} tabIndex={-1} className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 shadow-[0_1px_2px_rgba(23,25,28,0.04)]">
                           <div className="flex items-center justify-between gap-2 mb-2.5">
                             <div className="flex items-center gap-2 min-w-0">
                               <span
@@ -1538,6 +1678,11 @@ export function AutomationsPanel({
                 </div>
               )}
 
+              {canEdit && draft.conditions.length > 0 && (
+                <button type="button" className="dx-insert" onClick={() => browse('conditions')}>
+                  <Plus size={16} /> Agregar filtro
+                </button>
+              )}
               {/* Hilo vertical + separador ENTONCES HACER */}
               <div className="flex flex-col items-center">
                 <div className="w-px h-4 bg-[#C8C5BA]" />
@@ -1560,7 +1705,7 @@ export function AutomationsPanel({
                           <div className="w-px h-4 bg-[#C8C5BA]" />
                         </div>
                       )}
-                      <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 shadow-[0_1px_2px_rgba(23,25,28,0.04)]">
+                      <div data-step={act.id} tabIndex={-1} className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 shadow-[0_1px_2px_rgba(23,25,28,0.04)]">
                         <div className="flex items-center justify-between gap-2 mb-3">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span
@@ -1641,92 +1786,29 @@ export function AutomationsPanel({
                 })}
               </div>
 
-              <div className="text-center text-[12px] text-[#6B7280] pt-5">
-                Haz clic en cualquier bloque del catálogo derecho para sumarlo al flujo.
-              </div>
+              {canEdit && (
+                <button type="button" className="dx-insert" onClick={() => browse('actions')}>
+                  <Plus size={16} /> Agregar acción
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Catálogo visual derecho (Acciones | Filtros | Cuando) */}
-          <aside className="xl:col-span-4 xl:sticky xl:top-[76px] bg-white border border-[#E2E0D8] rounded-[10px] p-4 space-y-3">
-            <div className="relative">
-              <Search
-                className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2"
-                strokeWidth={1.75}
-              />
-              <input
-                type="search"
-                value={catalogSearch}
-                onChange={(e) => setCatalogSearch(e.target.value)}
-                placeholder="Buscar bloques..."
-                className="w-full h-9 pl-9 pr-3 rounded-[6px] border border-[#E2E0D8] bg-[#FAF9F6] focus:bg-white focus:border-[#1C3D8C] text-[13px] text-[#17191C] focus:outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-[7px] bg-[#EFEDE7]">
-              {(
-                [
-                  { id: 'actions', label: 'Acciones', Icon: Zap },
-                  { id: 'conditions', label: 'Filtros', Icon: Filter },
-                  { id: 'triggers', label: 'Cuando', Icon: Clock },
-                ] as const
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setCatalogTab(id)}
-                  className={`h-8 rounded-[5px] text-[12.5px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
-                    catalogTab === id
-                      ? 'bg-white text-[#17191C] shadow-[0_1px_2px_rgba(23,25,28,0.06)]'
-                      : 'text-[#4B525E] hover:text-[#17191C]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-2 max-h-[calc(100vh-230px)] overflow-y-auto pr-0.5">
-              {filteredCatalogBlocks.map((block) => {
-                const meta = getBlockMeta(block.type);
-                const BlockIcon = meta.Icon;
-                const isSelectedTrigger =
-                  catalogTab === 'triggers' && draft.trigger.type === block.type;
-                return (
-                  <button
-                    key={block.type}
-                    type="button"
-                    disabled={!canEdit}
-                    onClick={() => handleAddFromCatalog(block)}
-                    className={`w-full text-left p-3 rounded-[8px] border transition-colors flex items-start gap-3 disabled:opacity-50 ${
-                      isSelectedTrigger
-                        ? 'bg-[#EBF0FA]/60 border-[#1C3D8C]'
-                        : 'bg-white border-[#E2E0D8] hover:border-[#1C3D8C] hover:bg-[#FAF9F6]'
-                    }`}
-                  >
-                    <span
-                      className="w-8 h-8 rounded-[7px] flex items-center justify-center text-white shrink-0 mt-0.5"
-                      style={{ backgroundColor: meta.tone.solidBg }}
-                    >
-                      <BlockIcon className="w-4 h-4" strokeWidth={1.75} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-[13px] font-semibold text-[#17191C] leading-snug">
-                          {block.title}
-                        </span>
-                        <Plus className="w-4 h-4 text-[#6B7280] shrink-0 mt-0.5" strokeWidth={2} />
-                      </div>
-                      <p className="text-[12px] text-[#6B7280] leading-snug mt-0.5">
-                        {block.summary}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
+          {sideBySide ? (
+            <aside className="dx-catalog xl:col-span-4">
+              {catalogBody}
+            </aside>
+          ) : catalogOpen && (
+            <WorkspaceDialog className="dx-catalog-sheet" label="Catálogo de bloques" onDismiss={() => setCatalogOpen(false)}>
+              <div className="dx-dialog-body dx-catalog">
+                <div className="dx-row">
+                  <h2>Catálogo de bloques</h2>
+                  <button type="button" className="dx-icon" aria-label="Cerrar catálogo" onClick={() => setCatalogOpen(false)}><X size={18} /></button>
+                </div>
+                {catalogBody}
+              </div>
+            </WorkspaceDialog>
+          )}
         </div>
       </div>
     );
@@ -1744,8 +1826,7 @@ export function AutomationsPanel({
             Automatizaciones
           </h2>
           <p className="text-[14px] text-[#4B525E] mt-0.5">
-            Flujos operativos tipo Cuando pasa X → Si cumple Y → Entonces hacer Z para compras,
-            terreno y gestiones autónomas.
+            Elige cuándo se activa una regla y qué acciones realiza. Puedes simularla antes de activarla.
           </p>
         </div>
 
@@ -1766,6 +1847,7 @@ export function AutomationsPanel({
         <div className="dx-tabs">
           <button
             type="button"
+            aria-pressed={hubTab === 'rules'}
             onClick={() => setHubTab('rules')}
             className={`h-8 px-3 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors ${
               hubTab === 'rules'
@@ -1779,6 +1861,7 @@ export function AutomationsPanel({
 
           <button
             type="button"
+            aria-pressed={hubTab === 'missions'}
             onClick={() => setHubTab('missions')}
             className={`h-8 px-3 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors ${
               hubTab === 'missions'
@@ -1795,6 +1878,7 @@ export function AutomationsPanel({
 
           <button
             type="button"
+            aria-pressed={hubTab === 'templates'}
             onClick={() => setHubTab('templates')}
             className={`h-8 px-3 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors ${
               hubTab === 'templates'
@@ -1808,6 +1892,7 @@ export function AutomationsPanel({
 
           <button
             type="button"
+            aria-pressed={hubTab === 'runs'}
             onClick={() => setHubTab('runs')}
             className={`h-8 px-3 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors ${
               hubTab === 'runs'
@@ -1944,10 +2029,11 @@ export function AutomationsPanel({
                         ? 'Listo · Horario laboral'
                         : 'Listo · Activa 24/7'}
                   </span>
-                  <span className="font-semibold text-[#17191C] inline-flex items-center gap-1 shrink-0">
-                    Editar flujo
+                  <button type="button" className="font-semibold text-[#17191C] inline-flex items-center gap-1 shrink-0 min-h-11"
+                    aria-label={(canWrite(r.projectId) ? 'Editar flujo de ' : 'Ver flujo de ') + r.name}>
+                    {canWrite(r.projectId) ? 'Editar flujo' : 'Ver flujo'}
                     <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
-                  </span>
+                  </button>
                 </div>
               </div>
             );
@@ -2230,11 +2316,8 @@ export function AutomationsPanel({
 
       {/* DRAWER DE EVIDENCIA Y CONTROL DE GESTIÓN AGÉNTICA */}
       {selectedMission && (
-        <div
-          className="fixed inset-0 z-40 flex justify-end"
-          style={{ backgroundColor: 'rgba(19, 35, 71, 0.28)' }}
-        >
-          <div className="w-full max-w-[540px] bg-white h-full overflow-y-auto border-l border-[#E2E0D8] shadow-[-8px_0_24px_rgba(19,35,71,0.12)] flex flex-col">
+        <WorkspaceDialog className="dx-mission" label="Detalle de gestión" onDismiss={() => setSelectedMission(null)}>
+          <div className="flex flex-col">
             <div className="px-6 py-4 border-b border-[#E2E0D8] flex items-center justify-between sticky top-0 bg-white z-10">
               <div className="min-w-0">
                 <div className="text-[12px] font-medium text-[#6B7280]">
@@ -2246,6 +2329,7 @@ export function AutomationsPanel({
               </div>
               <button
                 type="button"
+                aria-label="Cerrar detalle"
                 onClick={() => setSelectedMission(null)}
                 className="p-1.5 rounded-[6px] text-[#6B7280] hover:bg-[#F6F5F1]"
               >
@@ -2424,7 +2508,7 @@ export function AutomationsPanel({
               </div>
             </div>
           </div>
-        </div>
+        </WorkspaceDialog>
       )}
     </div>
   );

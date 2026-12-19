@@ -1,5 +1,7 @@
 import { Brand, Navigation, type NavItemConfig } from './industrial/Navigation';
 import './industrial/industrial.css';
+import { QuickFind } from './industrial/QuickFind';
+import { reveal } from './industrial/motion';
 import { canReportHse } from './lib/hse';
 import { HsePanel } from './components/HsePanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
@@ -160,6 +162,11 @@ export function App() {
   const previousTab = useRef(activeTab);
   const workspaceVersion = useRef(0);
 
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (liveToast) return reveal(notice.current);
+  }, [liveToast]);
+
   // Scroll to top on pathname change
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -237,6 +244,7 @@ export function App() {
     ++workspaceVersion.current;
     clearTokens();
     setUser(null);
+    setLiveToast(null);
     setProjects([]);
     setUsers([]);
     setWorkspace('loading');
@@ -309,6 +317,7 @@ export function App() {
     );
   }
 
+  const visibleItems = NAV_ITEMS.filter(item => item.id !== 'erp' || erpProjects.length);
   const isFullBleed = activeTab === 'whatsapp' || activeTab === 'calls';
   const lookaheadRouteElement =
     workspace === 'loading' ? (
@@ -329,6 +338,7 @@ export function App() {
       <header className="dx-header">
         <Brand />
         <span className="dx-company">{user.tenant.name}</span>
+        <QuickFind items={visibleItems} projects={projects} />
         <div ref={setReportSlot} className="dx-report" />
         <div className="dx-account">
           <div className="dx-identity">
@@ -344,7 +354,7 @@ export function App() {
           </button>
         </div>
       </header>
-      <Navigation active={activeTab} items={NAV_ITEMS.filter(item => item.id !== 'erp' || erpProjects.length)}>
+      <Navigation active={activeTab} items={visibleItems}>
         <div ref={setProjectSlot} />
         {activeTab !== 'projects' && projects.length > 0 && (
           <div className="dx-picker">
@@ -373,7 +383,7 @@ export function App() {
           onDecisions={() => routerNavigate('/trabas')} />
 
         {liveToast ? (
-          <div className="dx-live px-4 lg:px-6 py-2 shrink-0 flex items-center justify-between gap-3 text-[12.5px]">
+          <div role="status" ref={notice} className="dx-live px-4 lg:px-6 py-2 shrink-0 flex items-center justify-between gap-3 text-[12.5px]">
             <span className="min-w-0 truncate">{liveToast.text}</span>
             <div className="flex items-center gap-3 shrink-0">
               {liveToast.kind === 'notification' ? (
@@ -422,7 +432,7 @@ export function App() {
                   Ver en Trabas
                 </button>
               )}
-              <button type="button" onClick={() => setLiveToast(null)}>
+              <button type="button" aria-label="Cerrar aviso" onClick={() => setLiveToast(null)}>
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -430,7 +440,7 @@ export function App() {
         ) : null}
 
         <main>
-          <h1 className={activeTab === 'projects' || activeTab === 'automations' || isFullBleed ? 'sr-only' : 'dx-title'}>
+          <h1 aria-live="polite" className={activeTab === 'projects' || activeTab === 'automations' || isFullBleed ? 'sr-only' : 'dx-title'}>
             {NAV_LABEL_BY_ID.get(activeTab)}
           </h1>
           {workspace === 'error' ? (
