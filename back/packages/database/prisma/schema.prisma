@@ -60,6 +60,7 @@ enum EventChannel {
 }
 
 model Tenant {
+  lookaheadLibrary LookaheadLibrary?
   id                         String   @id @default(cuid())
   slug                       String   @unique
   name                       String
@@ -137,6 +138,7 @@ model RefreshToken {
 }
 
 model Project {
+  lookaheadState LookaheadState?
   id                String   @id @default(cuid())
   tenantId          String
   demoKey           String?
@@ -711,6 +713,7 @@ model HseAlert {
   projectId          String?
   projectName        String?
   constraintId       String?
+  lookaheadConstraintId String?
   requestId          String
   source             String
   folio              String
@@ -740,4 +743,22 @@ model HseAlert {
 
   @@unique([tenantId, projectId, requestId])
   @@index([tenantId, projectId, status, createdAt])
+}
+
+model LookaheadState {
+  tenantId String
+  projectId String
+  planId String
+  version Int @default(1)
+  payload Json
+  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  @@id([tenantId, projectId])
+  @@unique([tenantId, planId])
+}
+
+model LookaheadLibrary {
+  tenantId String @id
+  version Int @default(1)
+  payload Json
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }

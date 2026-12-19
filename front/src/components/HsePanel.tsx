@@ -41,7 +41,7 @@ function ReportDialog({ projects, users, draft, onCancel, onSaved }: Pick<Team, 
     if (busy) return;
     const data = new FormData(event.currentTarget);
     const body = {
-      projectId, constraintId: draft.constraintId, front: String(data.get('front')).trim(),
+      projectId, constraintId: draft.constraintId, lookaheadConstraintId: draft.lookaheadConstraintId, front: String(data.get('front')).trim(),
       description: String(data.get('description')).trim(), assigneeId: String(data.get('assigneeId')),
     };
     if (!body.front || !body.description) {
@@ -70,7 +70,7 @@ function ReportDialog({ projects, users, draft, onCancel, onSaved }: Pick<Team, 
         <p className="mt-1 text-sm text-[#4B525E]">Se publicará en Trabas y Decisiones para el equipo de la obra.</p>
         <fieldset disabled={busy} className="mt-4 grid gap-3 min-w-0">
           <label>Obra
-            <select required className={field} disabled={!!draft.constraintId} value={projectId} onChange={event => select(event.target.value)}>
+            <select required className={field} disabled={!!draft.constraintId || !!draft.lookaheadConstraintId} value={projectId} onChange={event => select(event.target.value)}>
               <option value="">Selecciona una obra</option>
               {projects.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
             </select>

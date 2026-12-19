@@ -150,6 +150,68 @@ export default async function erpBrowser(page, origin) {
   await receive(5);
   await file.setInputFiles(sample('csv'));
   assert.equal((await submit()).alerts[0].shortageQty, 15);
+  await page.getByRole('link', { name: 'Planificación', exact: true }).click();
+  await field('Seleccionar obra').selectOption(partial.projectId);
+  const upload = async (file, status) => {
+    const response = page.waitForResponse('**/planning/lookahead/upload');
+    await field('Archivo Lookahead').setInputFiles(file);
+    const result = await response;
+    assert.equal(result.status(), status, await result.text().then(v => v.slice(0,180)));
+    return result.json();
+  };
+  const csv = text => ({ name: 'prueba.csv', mimeType: 'text/csv', buffer: Buffer.from(text) });
+  await upload(csv('semana,wbs,tarea,fecha_inicio\n'), 400);
+  assert.match((await upload(csv('semana,wbs,tarea,fecha_inicio\n1,A,Tarea,2026-02-30'), 400)).message, /Fila 2/);
+  const initial = await upload(fileURLToPath(new URL('../datasets/planificacion-bano-3-semanas.csv',import.meta.url)), 201);
+  assert.equal(initial.tasks.flatMap(t => t.constraints.filter(c => c.approvalStatus === 'APPROVED')).length, 13);
+  await button('Agregar restricción').click();
+  await page.locator('#checklist form select').selectOption('SEGURIDAD');
+  await page.getByPlaceholder(/Confirmar color/).fill('QA · Verificar baranda del frente antes de iniciar');
+  await page.locator('#checklist form input[type=checkbox]').uncheck();
+  const added = page.waitForResponse('**/constraints');
+  await button('Guardar restricción').click();
+  const plan = await (await added).json();
+  const approved = plan.tasks.flatMap(t => t.constraints.filter(c => c.approvalStatus === 'APPROVED'));
+  assert.equal(approved.length, 14);
+  assert.equal(approved.filter(c => c.releaseStatus === 'BLOQUEADA').length, 6);
+  assert.equal(approved.filter(c => c.releaseStatus === 'LIBERADA').length, 0);
+  const wc = plan.tasks[1].constraints[0].erp;
+  assert.deepEqual([wc.requiredQty,wc.availableQty,wc.shortageQty,wc.poRemainingQty],[6,5,1,15]);
+  await field('Semana').selectOption('2');
+  await field('Estado de partida').selectOption('Bloqueada');
+  await field('Responsable de partida').selectOption('Subcontratista');
+  await page.locator('#checklist').getByText(/Faltan 1 unidad/).first().waitFor();
+  await field('Responsable de partida').selectOption('');
+  const changed = page.waitForResponse('**/mode');
+  await button('Por la casa').click();
+  const updated = await (await changed).json();
+  assert.equal(updated.tasks[1].owner, 'Jefatura de obra');
+  await erp.check('#outage');
+  await erp.getByText('Consulta de órdenes interrumpida.').waitFor();
+  await upload(fileURLToPath(new URL('../datasets/planificacion-bano-3-semanas.csv',import.meta.url)), 503);
+  await erp.uncheck('#outage');
+  await erp.getByText('Consulta de órdenes restablecida.').waitFor();
+  await page.reload();
+  await page.getByText(new RegExp('v' + updated.version + ' · ' + updated.updatedBy)).first().waitFor();
+  await field('Semana').selectOption('2');
+  await field('Responsable de partida').selectOption('Jefatura de obra');
+  await page.locator('#checklist').getByText(/Faltan 1 unidad/).first().waitFor();
+  const chief = await page.context().browser().newPage();
+  try {
+    chief.setDefaultTimeout(10000);
+    await chief.goto(origin);
+    await chief.locator('form input').first().fill('jefe@andes.cl');
+    await chief.locator('form input').nth(1).fill('Destraba2026!');
+    await chief.getByRole('button', {name:'Entrar a mi constructora'}).click();
+    await chief.getByRole('link',{ name:'Planificación',exact:true }).click();
+    await chief.getByText(new RegExp('v' + updated.version + ' · ' + updated.updatedBy)).first().waitFor();
+    await chief.getByText(/QA · Verificar baranda/).first().waitFor();
+    for (const width of [320,390,768]) {
+      await chief.setViewportSize({width, height:844});
+      assert.equal(await chief.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+  } finally { await chief.close(); }
+  console.log('Lookahead · 0/14 released, 6 blocked, WC 6/5/1, OC-412 balance 15, filters and author after reload passed');
   await page.getByRole('link', { name: 'Consultas rápidas' }).click();
   const questions = [
     "¿Qué obras activas tenemos y cuál es su situación actual?",
@@ -170,12 +232,21 @@ export default async function erpBrowser(page, origin) {
       times.push(Date.now() - start);
       const text = await answer.innerText();
       assert.match(text, /SEM-01.*requiere 20, disponible 5, faltante 15.*OC-412.*saldo 15.*fecha sin confirmar/);
+      assert.match(text, /6 bloqueos/);
+      assert.match(text, /B-S2.*requiere 6, disponible 5, faltante 1\b.*OC-412.*saldo 15/);
+      if (question.includes('prioritarias')) assert.match(text, /B-S1[\s\S]*Prioridad 3/);
       assert.doesNotMatch(text, /faltante 10|PTO-01/);
       if (question.includes('en Conjunto')) assert.doesNotMatch(text, /PON-02/);
       await page.getByRole('button', { name: /SEM-01.*OC-412/ }).first().waitFor();
     }
     console.log('Verified weekly answer', questions.indexOf(question) + 1, 'ms', times.join(','));
     assert.ok(Math.max(...times) < 10000);
+    if (question === questions[1]) {
+      await page.getByRole('button', { name: /B-S2.*OC-412/ }).first().click();
+      await page.waitForURL(/portafolio.*#checklist/);
+      await page.locator('#checklist').getByText(/Faltan 1 unidad/).first().waitFor();
+      await page.getByRole('link', { name: 'Consultas rápidas' }).click();
+    }
   }
   await page.getByRole('button', { name: /SEM-01.*OC-412/ }).first().click();
   await page.waitForURL(/trabas#traba-/);

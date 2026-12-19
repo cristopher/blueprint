@@ -1,3 +1,4 @@
+import type { LookaheadPlanRecord } from '../planning/lookahead.service';
 import { normalized } from '../common/normalized';
 import { describeSupply, type SupplyFact } from '../planning/supply-facts';
 import { GovernanceService } from '../governance/governance.service';
@@ -94,7 +95,7 @@ export class AiService {
 
     const question = normalized(parsed.data.question);
     const priorities = /prioridad|prioritari|destrabar|que acciones/.test(question);
-    const structured = priorities || /abastecimiento|obras activas|situacion actual|bloqueos|faltantes?|stock|existencias|insumos|ordenes de compra|saldo de (la )?oc|\bwc\b|\boc-\d/.test(question);
+    const structured = priorities || /lookahead|tres semanas|abastecimiento|obras activas|situacion actual|bloqueos|faltantes?|stock|existencias|insumos|ordenes de compra|saldo de (la )?oc|\bwc\b|\boc-\d/.test(question);
 
     // Contexto estrictamente aislado al tenantId del usuario autenticado
     const isPortfolioRole =
@@ -116,6 +117,7 @@ export class AiService {
         budgetAccounts: { orderBy: { code: 'asc' } },
         stocks: { include: { resource: true } },
         purchaseOrders: { include: { resource: true } },
+        lookaheadState: { select: { payload: true, version: true } },
         planVersions: {
           where: { kind: { in: ['BASE', 'REVISION'] } },
           orderBy: { versionNumber: 'asc' },
@@ -312,6 +314,36 @@ export class AiService {
             evidence.push({ label: p.code + ' · ' + po.poNumber, path: '/', section: 'projects', detail });
           }
           if (priorities) report.push('Jefatura de obra · cotejar la demanda por partida con bodega y confirmar fechas con compras.');
+        }
+        const look = p.lookaheadState?.payload as unknown as LookaheadPlanRecord | undefined;
+        if (look && look.projectId === p.id && look.tenantId === ctx.tenantId) {
+          const issues = [...look.tasks].sort((a, b) => a.plannedStart.localeCompare(b.plannedStart))
+            .flatMap(task => task.constraints.filter(item =>
+              item.approvalStatus === 'APPROVED' && item.releaseStatus === 'BLOQUEADA'
+            ).map(item => ({ task, item })));
+          const source = 'Lookahead v' + p.lookaheadState?.version + ' · ' + look.erpSummary.systemName +
+            ' · ' + look.erpSummary.lastSyncedAt;
+          report.push(source + ' · ' + issues.length + ' bloqueos independientes del atraso CPM. ' +
+            'Cada plan compara su demanda por separado. No se suman sus saldos.');
+          for (const [index, { task, item }] of issues.slice(0, 15).entries()) {
+            const e = item.erp;
+            const detail = task.wbsCode + ' · ' + task.zone + ' · ' + task.plannedStart + ' · ' +
+              (e?.matched ? e.sku + ' (' + e.unit + ') requiere ' + e.requiredQty +
+                ', disponible ' + e.availableQty + ', faltante ' + e.shortageQty +
+                (e.poNumber ? ' · ' + e.poNumber + ' · saldo ' + e.poRemainingQty + ' · ' +
+                  e.supplierName + ' · fecha sin confirmar' : ' · sin OC abierta')
+                : item.title + (e ? ' · sin SKU o unidad verificados' : ''));
+            report.push(detail);
+            if (priorities && index < 3) report.push('Prioridad ' + (index + 1) + ' · ' +
+              (task.owner || 'Jefatura de obra') + ' · ' + (e?.poNumber
+                ? 'Confirmar cantidad y fecha con compras.' : e
+                  ? 'Validar SKU, unidad y stock con bodega.' : item.detail));
+            evidence.push({
+              label: [p.code, task.wbsCode, e?.sku || item.title, e?.poNumber].filter(Boolean).join(' · '),
+              path: '/portafolio?projectId=' + encodeURIComponent(p.id) + '&task=' + encodeURIComponent(task.id) + '#checklist',
+              section: 'planning', detail: detail + ' · ' + source,
+            });
+          }
         }
         for (const c of open.filter(c => !current.some(f => f.wbs === c.sourceRef)).slice(0, 3)) {
           report.push(c.wbsCode + ' · ' + c.taskName + ' · ' + c.cause);

@@ -13,7 +13,8 @@ export class ErpService {
 
   async projectSnapshot(user: AuthUserContext, project: { id: string; code: string; status: string }) {
     const result = projectErpBinding(user, project);
-    if (result.kind !== 'connected') return null;
+    if (result.kind === 'local') return null;
+    if (result.kind === 'invalid') throw new ServiceUnavailableException('Revisa la configuración del ERP de la obra.');
     const { binding } = result;
     const provider = new DefontanaProvider({ ...binding.connection, includeUnits: false });
     const batch = await provider.pull(binding.ref);

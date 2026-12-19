@@ -122,7 +122,7 @@ const RealGantt = memo(function RealGantt({
   return (
     <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#4B525E]">
-        <span className="font-semibold text-[#17191C] text-[14px]">Carta Gantt (Motor CPM)</span>
+        <span className="font-semibold text-[#17191C] text-[14px]">Carta Gantt (Motor CPM) · Días corridos</span>
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-xs bg-[#CBD5E1]" />

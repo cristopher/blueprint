@@ -318,7 +318,7 @@ export function App() {
     workspace === 'loading' ? (
       <p role="status">Cargando planificación…</p>
     ) : workspace === 'ready' ? (
-      <LookaheadPlanningPanel projects={projects} />
+      <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
     ) : null;
   const planningRouteElement =
     workspace === 'loading' ? (
@@ -494,7 +494,7 @@ export function App() {
                 }
               />
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
-              <Route path="/portafolio" element={lookaheadRouteElement} />
+              <Route path="/portafolio" element={<div className="space-y-6">{lookaheadRouteElement}{planningRouteElement}</div>} />
               <Route path="/trabas" element={planningRouteElement} />
               <Route path="/obras/:projectId" element={planningRouteElement} />
               <Route

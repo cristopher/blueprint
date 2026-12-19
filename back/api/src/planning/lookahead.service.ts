@@ -2,11 +2,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import * as XLSX from 'xlsx';
+import { Prisma } from '@destraba/database';
+import { authorizeProjectAccess } from '../common/guards/project.guard';
+import { readRows, parseWeeklyPlan } from './weekly-import';
 import { PrismaService } from '../prisma/prisma.service';
 import { AiService } from '../ai/ai.service';
 import { GovernanceService } from '../governance/governance.service';
@@ -92,6 +95,7 @@ export interface LookaheadConstraintItem {
 }
 
 export interface LookaheadTask {
+  owner?: string;
   id: string;
   wbsCode: string;
   weekNumber: 1 | 2 | 3;
@@ -119,6 +123,9 @@ export interface ErpProjectSummary {
 }
 
 export interface LookaheadPlanRecord {
+  version?: number;
+  updatedBy?: string;
+  updatedAt?: string;
   id: string;
   tenantId: string;
   projectId: string;
@@ -463,10 +470,6 @@ function fallbackAiSuggestionsForTask(
 
 @Injectable()
 export class LookaheadService {
-  private store: PersistedLookaheadStore = {
-    plans: [],
-    templatesByTenant: {},
-  };
   private readonly storagePath: string;
 
   constructor(
@@ -486,70 +489,79 @@ export class LookaheadService {
         ),
         'lookahead-plans.json',
       );
-    this.loadFromDisk();
   }
 
-  private loadFromDisk() {
-    try {
-      if (fs.existsSync(this.storagePath)) {
-        const raw = fs.readFileSync(this.storagePath, 'utf-8');
-        const parsed = JSON.parse(raw) as PersistedLookaheadStore;
-        if (parsed && Array.isArray(parsed.plans)) {
-          this.store = {
-            plans: parsed.plans.slice(0, 20),
-            templatesByTenant: parsed.templatesByTenant || {},
-          };
-        }
+  // Import the old volume once. A restored file must never overwrite a newer database record.
+  async onModuleInit() {
+    if (!fs.existsSync(this.storagePath)) return;
+    const old = JSON.parse(fs.readFileSync(this.storagePath, 'utf-8')) as PersistedLookaheadStore;
+    for (const plan of old.plans) {
+      const { tenantId, projectId } = plan;
+      if (!await this.prisma.project.findFirst({ where: { tenantId, id: projectId } })) continue;
+      await this.prisma.lookaheadState.createMany({ skipDuplicates: true,
+        data: [{ tenantId, projectId, planId: plan.id, payload: this.json(plan) }] });
+    }
+    for (const [tenantId, templates] of Object.entries(old.templatesByTenant ?? {})) {
+      if (!await this.prisma.tenant.findUnique({ where: { id: tenantId } })) continue;
+      await this.prisma.lookaheadLibrary.createMany({ skipDuplicates: true,
+        data: [{ tenantId, payload: this.json(templates) }] });
+    }
+  }
+
+  private json(value: unknown): Prisma.InputJsonValue {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  private async library(tenantId: string) {
+    const row = await this.prisma.lookaheadLibrary.findUnique({ where: { tenantId } });
+    return { version: row?.version ?? 0, templates: row ? row.payload as unknown as ChecklistTemplate[] : defaultTemplates() };
+  }
+
+  async listTemplates(ctx: AuthUserContext) {
+    return (await this.library(ctx.tenantId)).templates;
+  }
+
+  async listPlans(ctx: AuthUserContext, projectId?: string) {
+    if (projectId) authorizeProjectAccess(ctx, projectId, 'read');
+    const rows = await this.prisma.lookaheadState.findMany({ where: {
+      tenantId: ctx.tenantId, project: { status: 'ACTIVE' },
+      projectId: projectId || (ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined),
+    } });
+    return rows.map(row => ({ ...(row.payload as unknown as LookaheadPlanRecord), version: row.version }));
+  }
+
+  private async save(ctx: AuthUserContext, plan: LookaheadPlanRecord, action: string,
+    library?: { templates: ChecklistTemplate[]; version: number }) {
+    const { projectId, tenantId } = plan;
+    authorizeProjectAccess(ctx, projectId, 'write');
+    const version = plan.version ?? 0;
+    plan.version = version + 1;
+    plan.updatedBy = ctx.fullName;
+    plan.updatedAt = new Date().toISOString();
+    const stale = () => new ConflictException('El plan cambió. Actualiza la vista antes de continuar.');
+    await this.prisma.$transaction(async tx => {
+      const data = { tenantId, projectId, planId: plan.id, version: plan.version, payload: this.json(plan) };
+      if (!version) await tx.lookaheadState.create({ data });
+      else if (!(await tx.lookaheadState.updateMany({ where: { tenantId, projectId, version }, data })).count) throw stale();
+      if (library) {
+        const payload = this.json(library.templates);
+        if (!library.version) await tx.lookaheadLibrary.create({ data: { tenantId, payload } });
+        else if (!(await tx.lookaheadLibrary.updateMany({ where: { tenantId, version: library.version },
+          data: { payload, version: { increment: 1 } } })).count) throw stale();
       }
-    } catch (err) {
-      console.error('[LookaheadService] Could not load persisted store:', err);
-    }
-  }
-
-  private persistToDisk() {
-    try {
-      const dir = path.dirname(this.storagePath);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(
-        this.storagePath,
-        JSON.stringify(
-          {
-            plans: this.store.plans.slice(0, 20),
-            templatesByTenant: this.store.templatesByTenant,
-          },
-          null,
-          2,
-        ),
-        'utf-8',
-      );
-    } catch (err) {
-      console.error('[LookaheadService] Could not persist store:', err);
-    }
-  }
-
-  private getTemplatesForTenant(tenantId: string): ChecklistTemplate[] {
-    if (!this.store.templatesByTenant[tenantId]) {
-      this.store.templatesByTenant[tenantId] = defaultTemplates();
-      this.persistToDisk();
-    }
-    return this.store.templatesByTenant[tenantId];
-  }
-
-  listTemplates(ctx: AuthUserContext): ChecklistTemplate[] {
-    return this.getTemplatesForTenant(ctx.tenantId);
-  }
-
-  listPlans(ctx: AuthUserContext, projectId?: string): LookaheadPlanRecord[] {
-    return this.store.plans.filter(
-      (p) => p.tenantId === ctx.tenantId && (!projectId || p.projectId === projectId),
-    );
+      await this.governance.appendAuditEntry(tx, { tenantId, projectId, action, actorUserId: ctx.userId,
+        actorEmail: ctx.email, payload: { planId: plan.id, version: plan.version, tasks: plan.tasks.length } });
+    }).catch(error => { if (error.code === 'P2002') throw stale(); throw error; });
+    return plan;
   }
 
   private async getErpContext(ctx: AuthUserContext, projectId: string) {
+    authorizeProjectAccess(ctx, projectId, 'write');
     const tenantId = ctx.tenantId;
     const [project, prismaResources, budgetAccounts, contacts, users] = await Promise.all([
       this.prisma.project.findFirst({
-        where: { id: projectId, tenantId },
+        where: { id: projectId, tenantId, status: 'ACTIVE' },
+        include: { lookaheadState: { select: { version: true } } },
       }),
       this.prisma.resourceItem.findMany({
         where: { tenantId, projectId },
@@ -613,31 +625,28 @@ export class LookaheadService {
     }
 
     if (this.erpService) {
-      try {
-        const snap = await this.erpService.projectSnapshot(ctx, project);
-        if (snap) {
-          liveErpConnected = true;
-          liveErpName = snap.source;
-          for (const item of snap.items) {
-            const itemOrders = snap.orders
-              .filter((o) => o.sku === item.sku)
-              .map((o) => ({
-                poNumber: o.poNumber,
-                supplierName: o.supplierName,
-                remainingQty: o.remainingQty,
-                status: o.remainingQty > 0 ? 'OPEN' : 'CLOSED',
-              }));
-            mergedBySku.set(item.sku, {
-              sku: item.sku,
-              name: item.name,
-              unit: item.unit,
-              stocks: [{ onHandQty: item.availableQty, availableQty: item.availableQty }],
-              purchaseOrders: itemOrders,
-            });
-          }
+      const snap = await this.erpService.projectSnapshot(ctx, project);
+      if (snap) {
+        mergedBySku.clear();
+        liveErpConnected = true;
+        liveErpName = snap.source;
+        for (const item of snap.items) {
+          const itemOrders = snap.orders
+            .filter((o) => o.sku === item.sku)
+            .map((o) => ({
+              poNumber: o.poNumber,
+              supplierName: o.supplierName,
+              remainingQty: o.remainingQty,
+              status: o.remainingQty > 0 ? 'OPEN' : 'CLOSED',
+            }));
+          mergedBySku.set(item.sku, {
+            sku: item.sku,
+            name: item.name,
+            unit: item.unit,
+            stocks: [{ onHandQty: item.availableQty, availableQty: item.availableQty }],
+            purchaseOrders: itemOrders,
+          });
         }
-      } catch {
-        // Fallback silently to Prisma ERP tables when external ERP is not active or unreachable
       }
     }
 
@@ -660,10 +669,10 @@ export class LookaheadService {
     );
 
     const erpSummary: ErpProjectSummary = {
-      connected: true,
+      connected: liveErpConnected,
       systemName: liveErpConnected
         ? `${liveErpName || 'Defontana ERP'} (Live) · Bodega & Presupuesto`
-        : 'ERP Obra · Bodega & Presupuesto',
+        : 'Bodega local',
       lastSyncedAt: new Date().toISOString(),
       materialsBudgetClp,
       materialsAvailableClp,
@@ -672,7 +681,7 @@ export class LookaheadService {
       openPoCount,
     };
 
-    return { project, resources, budgetAccounts, contacts, users, erpSummary };
+    return { project, resources, budgetAccounts, contacts, users, erpSummary, templates: await this.listTemplates(ctx) };
   }
 
   private matchErpForConstraint(
@@ -701,27 +710,20 @@ export class LookaheadService {
     }
 
     const q = normalizeText(query);
-    const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
-    const matchedRes = resources.find((r) => {
-      const rn = normalizeText(`${r.name} ${r.sku}`);
-      return (
-        rn.includes(q) ||
-        tokens.some((tok) => rn.includes(tok)) ||
-        (q.includes('ceram') && (rn.includes('porcelan') || rn.includes('ceram'))) ||
-        ((q.includes('wc') || q.includes('sanitar')) &&
-          (rn.includes('sanitar') || rn.includes('wc') || rn.includes('san-wc'))) ||
-        (q.includes('pegamento') && rn.includes('adhesiv'))
-      );
+    const exact = resources.filter(r => normalizeText(r.sku) === q || normalizeText(r.name) === q);
+    const candidates = exact.length ? exact : resources.filter(r => {
+      const words = normalizeText(r.name).split(/[^a-z0-9]+/);
+      return words.includes(q) || (q === 'sanitario' && words.includes('wc'));
     });
-
-    if (!matchedRes) {
+    const matchedRes = candidates.length === 1 ? candidates[0] : undefined;
+    if (!matchedRes || !matchedRes.stocks.length || (unit && unit !== matchedRes.unit)) {
       return {
         matched: false,
         requiredQty,
         unit: unit || 'unidad',
         budgetAccountLabel: '01 · Materiales',
         budgetRemainingClp: materialsAvailableClp,
-        summary: `No figura stock en bodega ERP para "${query}" (Presupuesto disponible Materiales: $${materialsAvailableClp.toLocaleString('es-CL')}).`,
+        summary: `SKU o unidad sin identificar para "${query}" (Presupuesto disponible Materiales: $${materialsAvailableClp.toLocaleString('es-CL')}).`,
       };
     }
 
@@ -736,7 +738,7 @@ export class LookaheadService {
       shortageQty <= 0
         ? `Stock OK en ERP (${availableQty} ${matchedRes.unit} disponibles vs ${req} ${matchedRes.unit} presupuestados · SKU ${matchedRes.sku}).`
         : openPo
-          ? `Faltan ${shortageQty} ${matchedRes.unit} en bodega (${availableQty}/${req}). Existe ${openPo.poNumber} con ${openPo.supplierName} (${openPo.remainingQty} ${matchedRes.unit} por despachar).`
+          ? `Faltan ${shortageQty} ${matchedRes.unit} en bodega (${availableQty}/${req}). Existe ${openPo.poNumber} con ${openPo.supplierName} (${openPo.remainingQty} ${matchedRes.unit} de saldo, fecha sin confirmar).`
           : `Faltan ${shortageQty} ${matchedRes.unit} en bodega (${availableQty}/${req}) y no hay OC abierta registrada en ERP.`;
 
     return {
@@ -778,13 +780,14 @@ export class LookaheadService {
       plannedStart: string;
       plannedEnd: string;
       executionMode?: ExecutionMode;
+      owner?: string;
       materialHint?: string;
       qtyHint?: number;
       unitHint?: string;
     },
     erpCtx: Awaited<ReturnType<LookaheadService['getErpContext']>>,
   ): Promise<LookaheadTask> {
-    const templates = this.getTemplatesForTenant(tenantId);
+    const templates = erpCtx.templates;
     const matchedTemplate = this.findMatchingTemplate(templates, raw.name);
     const executionMode: ExecutionMode =
       raw.executionMode || matchedTemplate?.defaultExecutionMode || 'SUBCONTRATISTA';
@@ -795,19 +798,25 @@ export class LookaheadService {
           c.contactType === 'SUBCONTRACTOR' ||
           normalizeText(c.specialty || '').includes('ceram') ||
           normalizeText(c.specialty || '').includes('sanitar'),
-      ) || erpCtx.contacts[0];
+      );
 
     const now = new Date().toISOString();
     const constraints: LookaheadConstraintItem[] = [];
 
     if (matchedTemplate) {
+      const primary = matchedTemplate.items.find(i => i.category === 'MATERIALES');
       for (const tplItem of matchedTemplate.items) {
         const isMaterial = tplItem.category === 'MATERIALES';
+        const primaryRow = tplItem === primary && !!raw.materialHint;
+        const requiredQty = (primaryRow && raw.qtyHint) || tplItem.defaultQty;
+        const unit = (primaryRow && raw.unitHint) || tplItem.unit;
+        const hint = normalizeText(raw.materialHint || '');
+        const matchesTemplate = tplItem.materialQuery && (hint.includes(tplItem.materialQuery) ||
+          (tplItem.materialQuery === 'sanitario' && /\bwc\b/.test(hint)));
+        const materialQuery = primaryRow && !matchesTemplate ? raw.materialHint : tplItem.materialQuery;
         const erp = isMaterial
           ? this.matchErpForConstraint(
-              tplItem.materialQuery || raw.materialHint,
-              tplItem.defaultQty || raw.qtyHint,
-              tplItem.unit || raw.unitHint,
+              materialQuery, requiredQty, unit,
               erpCtx.resources,
               erpCtx.erpSummary.materialsAvailableClp,
             )
@@ -840,9 +849,7 @@ export class LookaheadService {
           approvalStatus: 'APPROVED',
           releaseStatus,
           learnedIntoTemplate: tplItem.learned,
-          materialQuery: tplItem.materialQuery,
-          requiredQty: tplItem.defaultQty,
-          unit: tplItem.unit,
+          materialQuery, requiredQty, unit,
           recommendedAction,
           erp,
           automationLogs: [],
@@ -915,6 +922,7 @@ export class LookaheadService {
       wbsCode: raw.wbsCode,
       weekNumber: raw.weekNumber,
       name: raw.name,
+      owner: raw.owner || (executionMode === 'SUBCONTRATISTA' ? 'Subcontratista' : 'Jefatura de obra'),
       zone: raw.zone,
       plannedStart: raw.plannedStart,
       plannedEnd: raw.plannedEnd,
@@ -977,6 +985,7 @@ export class LookaheadService {
 
     const record: LookaheadPlanRecord = {
       id: makeId('lkp'),
+      version: erpCtx.project.lookaheadState?.version ?? 0,
       tenantId: ctx.tenantId,
       projectId: erpCtx.project.id,
       projectName: erpCtx.project.name,
@@ -990,30 +999,8 @@ export class LookaheadService {
       tasks,
     };
 
-    this.store.plans = [
-      record,
-      ...this.store.plans.filter(
-        (p) => !(p.tenantId === ctx.tenantId && p.projectId === projectId),
-      ),
-    ];
-    this.persistToDisk();
-
-    await this.governance
-      .appendAuditEntry(this.prisma, {
-        tenantId: ctx.tenantId,
-        projectId: erpCtx.project.id,
-        actorUserId: ctx.userId,
-        actorEmail: ctx.email,
-        action: 'LOOKAHEAD_PLAN_CREATED',
-        payload: {
-          planId: record.id,
-          tasks: record.tasks.length,
-          source: 'DEMO_BATHROOM_3W',
-        },
-      })
-      .catch(() => undefined);
-
-    return record;
+    this.allocate(record, erpCtx);
+    return this.save(ctx, record, 'LOOKAHEAD_PLAN_CREATED');
   }
 
   async uploadLookaheadPlan(
@@ -1025,22 +1012,11 @@ export class LookaheadService {
       throw new BadRequestException('Adjunta un archivo Excel (.xlsx) o CSV.');
     }
 
-    const erpCtx = await this.getErpContext(ctx, projectId);
-    const workbook = XLSX.read(file.buffer, { type: 'buffer' });
-    const firstSheet = workbook.SheetNames[0];
-    if (!firstSheet) {
-      throw new BadRequestException('El archivo no contiene hojas de datos.');
-    }
-
-    const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
-      workbook.Sheets[firstSheet],
-      { defval: '', raw: false },
-    );
-
-    if (rawRows.length === 0) {
-      throw new BadRequestException('El archivo está vacío.');
-    }
-
+    authorizeProjectAccess(ctx, projectId, 'write');
+    if (!/\.(csv|xlsx)$/i.test(file.originalname)) throw new BadRequestException('Adjunta CSV o XLSX.');
+    const rawRows = readRows(file.buffer, file.originalname).filter(row => Object.values(row).some(v => String(v ?? '').trim()));
+    if (rawRows.length > 18) throw new BadRequestException('Adjunta hasta 18 partidas por plan.');
+    const validated = parseWeeklyPlan(file.buffer, file.originalname);
     const parsedTasks = rawRows
       .slice(0, 18)
       .map((raw, idx) => {
@@ -1048,11 +1024,10 @@ export class LookaheadService {
         for (const [k, v] of Object.entries(raw)) {
           norm[normalizeColKey(k)] = String(v ?? '').trim();
         }
-        const name =
-          norm.tarea || norm.partida || norm.actividad || norm.description || norm.nombre || '';
-        if (!name) return null;
+        const name = validated[idx].taskName;
 
-        const weekRaw = Number(norm.semana || norm.week || ((idx % 3) + 1));
+        const weekRaw = Number(norm.semana || norm.week || 1);
+        if (![1,2,3].includes(weekRaw)) throw new BadRequestException('Fila ' + (idx+2) + '. Semana inválida.');
         const weekNumber = (Math.min(3, Math.max(1, Math.round(weekRaw || 1))) as 1 | 2 | 3);
         const modeRaw = normalizeText(norm.modalidad || norm.ejecucion || norm.tipo_mano_obra || '');
         const executionMode: ExecutionMode | undefined = modeRaw.includes('casa')
@@ -1062,15 +1037,16 @@ export class LookaheadService {
             : undefined;
 
         return {
-          wbsCode: norm.wbs || norm.codigo || norm.id || `S${weekNumber}-${idx + 1}`,
+          wbsCode: validated[idx].wbsCode,
           weekNumber,
           name,
           zone: norm.zona || norm.sector || norm.ubicacion || 'Sector Obra',
-          plannedStart: norm.fecha_inicio || norm.inicio || norm.start || '2026-12-21',
-          plannedEnd: norm.fecha_fin || norm.fin || norm.end || '2026-12-25',
+          plannedStart: validated[idx].plannedStart,
+          plannedEnd: validated[idx].plannedEnd,
+          owner: validated[idx].owner,
           executionMode,
-          materialHint: norm.material || norm.insumo || undefined,
-          qtyHint: Number((norm.cantidad || norm.qty || '0').replace(',', '.')) || undefined,
+          materialHint: validated[idx].sku || norm.material || norm.insumo || undefined,
+          qtyHint: validated[idx].requiredQty || undefined,
           unitHint: norm.unidad || norm.unit || undefined,
         };
       })
@@ -1082,12 +1058,14 @@ export class LookaheadService {
       );
     }
 
+    const erpCtx = await this.getErpContext(ctx, projectId);
     const tasks = await Promise.all(
       parsedTasks.map((row) => this.buildTaskWithChecklist(ctx.tenantId, row, erpCtx)),
     );
 
     const record: LookaheadPlanRecord = {
       id: makeId('lkp'),
+      version: erpCtx.project.lookaheadState?.version ?? 0,
       tenantId: ctx.tenantId,
       projectId: erpCtx.project.id,
       projectName: erpCtx.project.name,
@@ -1101,48 +1079,47 @@ export class LookaheadService {
       tasks,
     };
 
-    this.store.plans = [
-      record,
-      ...this.store.plans.filter(
-        (p) => !(p.tenantId === ctx.tenantId && p.projectId === projectId),
-      ),
-    ];
-    this.persistToDisk();
-
-    await this.governance
-      .appendAuditEntry(this.prisma, {
-        tenantId: ctx.tenantId,
-        projectId: erpCtx.project.id,
-        actorUserId: ctx.userId,
-        actorEmail: ctx.email,
-        action: 'LOOKAHEAD_PLAN_UPLOADED',
-        payload: {
-          planId: record.id,
-          filename: file.originalname,
-          tasks: record.tasks.length,
-        },
-      })
-      .catch(() => undefined);
-
-    return record;
+    this.allocate(record, erpCtx);
+    return this.save(ctx, record, 'LOOKAHEAD_PLAN_UPLOADED');
   }
 
-  private findPlanAndTask(ctx: AuthUserContext, planId: string, taskId: string) {
-    const plan = this.store.plans.find(
-      (p) => p.id === planId && p.tenantId === ctx.tenantId,
-    );
-    if (!plan) throw new NotFoundException('Planificación no encontrada.');
+  private allocate(plan: LookaheadPlanRecord, context: Awaited<ReturnType<LookaheadService['getErpContext']>>) {
+    const resources = structuredClone(context.resources);
+    const ordered = [...plan.tasks].sort((a,b) => a.plannedStart.localeCompare(b.plannedStart));
+    for (const task of ordered) for (const item of task.constraints) {
+      if (item.category !== 'MATERIALES' || item.approvalStatus !== 'APPROVED') continue;
+      const result = this.matchErpForConstraint(item.materialQuery || item.title, item.requiredQty,
+        item.unit, resources, context.erpSummary.materialsAvailableClp);
+      item.erp = result;
+      if (result.matched) {
+        const resource = resources.find(r => r.sku === result.sku)!;
+        resource.stocks[0].availableQty = Math.max(0, result.availableQty! - result.requiredQty!);
+      }
+      if (item.automationLogs[0]?.action !== 'MARK_RELEASED') {
+        item.releaseStatus = result.matched && result.shortageQty === 0 ? 'LIBERADA' : 'BLOQUEADA';
+      }
+    }
+    plan.erpSummary = context.erpSummary;
+  }
+
+  private async findPlanAndTask(ctx: AuthUserContext, planId: string, taskId: string) {
+    const row = await this.prisma.lookaheadState.findFirst({
+      where: { planId, tenantId: ctx.tenantId, project: { status: 'ACTIVE' } },
+    });
+    if (!row) throw new NotFoundException('Planificación no encontrada.');
+    authorizeProjectAccess(ctx, row.projectId, 'write');
+    const plan: LookaheadPlanRecord = { ...(row.payload as unknown as LookaheadPlanRecord), version: row.version };
     const task = plan.tasks.find((t) => t.id === taskId);
     if (!task) throw new NotFoundException('Tarea no encontrada en la planificación.');
     return { plan, task };
   }
 
   private learnConstraintIntoTemplate(
-    tenantId: string,
+    templates: ChecklistTemplate[],
     task: LookaheadTask,
     item: LookaheadConstraintItem,
   ): boolean {
-    const templates = this.getTemplatesForTenant(tenantId);
+
     let tpl = task.templateKey
       ? templates.find((t) => t.key === task.templateKey)
       : this.findMatchingTemplate(templates, task.name);
@@ -1186,13 +1163,16 @@ export class LookaheadService {
     return true;
   }
 
-  updateTaskExecutionMode(
+  async updateTaskExecutionMode(
     ctx: AuthUserContext,
     planId: string,
     taskId: string,
     executionMode: ExecutionMode,
-  ): LookaheadPlanRecord {
-    const { plan, task } = this.findPlanAndTask(ctx, planId, taskId);
+  ): Promise<LookaheadPlanRecord> {
+    const { plan, task } = await this.findPlanAndTask(ctx, planId, taskId);
+    if (!task.owner || ['Subcontratista', 'Jefatura de obra'].includes(task.owner)) {
+      task.owner = executionMode === 'SUBCONTRATISTA' ? 'Subcontratista' : 'Jefatura de obra';
+    }
     task.executionMode = executionMode;
     for (const c of task.constraints) {
       if (c.category === 'MANO_DE_OBRA') {
@@ -1203,31 +1183,36 @@ export class LookaheadService {
         c.updatedAt = new Date().toISOString();
       }
     }
-    this.persistToDisk();
+    await this.save(ctx, plan, 'LOOKAHEAD_MODE');
     return plan;
   }
 
-  reviewConstraint(
+  async reviewConstraint(
     ctx: AuthUserContext,
     planId: string,
     taskId: string,
     constraintId: string,
     decision: 'APPROVE' | 'REJECT',
     saveToTemplate = true,
-  ): LookaheadPlanRecord {
-    const { plan, task } = this.findPlanAndTask(ctx, planId, taskId);
+  ): Promise<LookaheadPlanRecord> {
+    const { plan, task } = await this.findPlanAndTask(ctx, planId, taskId);
     const item = task.constraints.find((c) => c.id === constraintId);
     if (!item) throw new NotFoundException('Restricción no encontrada.');
 
+    if (item.approvalStatus !== 'PENDING_REVIEW') throw new ConflictException('La sugerencia ya fue revisada.');
     item.approvalStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
     item.updatedAt = new Date().toISOString();
 
+    const library = await this.library(ctx.tenantId);
     if (decision === 'APPROVE' && saveToTemplate) {
-      const learned = this.learnConstraintIntoTemplate(ctx.tenantId, task, item);
+      const learned = this.learnConstraintIntoTemplate(library.templates, task, item);
       if (learned) item.learnedIntoTemplate = true;
     }
 
-    this.persistToDisk();
+    if (decision === 'APPROVE' && item.category === 'MATERIALES') {
+      this.allocate(plan, await this.getErpContext(ctx, plan.projectId));
+    }
+    await this.save(ctx, plan, 'LOOKAHEAD_REVIEW', saveToTemplate && decision === 'APPROVE' ? library : undefined);
     return plan;
   }
 
@@ -1245,15 +1230,19 @@ export class LookaheadService {
       saveToTemplate?: boolean;
     },
   ): Promise<LookaheadPlanRecord> {
-    if (!input.title?.trim()) {
+    if (!input || !['MATERIALES', 'MANO_DE_OBRA', 'SEGURIDAD', 'TERRENO', 'ARQUITECTURA'].includes(input.category) ||
+        (input.requiredQty != null && (!Number.isFinite(input.requiredQty) || input.requiredQty <= 0))) {
+      throw new BadRequestException('Revisa la categoría y la cantidad requerida.');
+    }
+    if (typeof input.title !== 'string' || !input.title.trim()) {
       throw new BadRequestException('Ingresa un título para la restricción.');
     }
-    const { plan, task } = this.findPlanAndTask(ctx, planId, taskId);
+    const { plan, task } = await this.findPlanAndTask(ctx, planId, taskId);
 
     let erp: ErpCheckSnapshot | undefined;
     let releaseStatus: ConstraintReleaseStatus = 'PENDIENTE';
-    if (input.category === 'MATERIALES') {
-      const erpCtx = await this.getErpContext(ctx, plan.projectId);
+    const erpCtx = input.category === 'MATERIALES' ? await this.getErpContext(ctx, plan.projectId) : undefined;
+    if (erpCtx) {
       erp = this.matchErpForConstraint(
         input.materialQuery || input.title,
         input.requiredQty || 1,
@@ -1293,13 +1282,15 @@ export class LookaheadService {
       updatedAt: new Date().toISOString(),
     };
 
+    const library = await this.library(ctx.tenantId);
     if (input.saveToTemplate !== false) {
-      const learned = this.learnConstraintIntoTemplate(ctx.tenantId, task, newItem);
+      const learned = this.learnConstraintIntoTemplate(library.templates, task, newItem);
       if (learned) newItem.learnedIntoTemplate = true;
     }
 
     task.constraints.push(newItem);
-    this.persistToDisk();
+    if (erpCtx) this.allocate(plan, erpCtx);
+    await this.save(ctx, plan, 'LOOKAHEAD_CONSTRAINT', input.saveToTemplate === false ? undefined : library);
     return plan;
   }
 
@@ -1308,7 +1299,7 @@ export class LookaheadService {
     planId: string,
     taskId: string,
   ): Promise<LookaheadPlanRecord> {
-    const { plan, task } = this.findPlanAndTask(ctx, planId, taskId);
+    const { plan, task } = await this.findPlanAndTask(ctx, planId, taskId);
     const erpSummaryText = task.constraints
       .filter((c) => c.erp)
       .map((c) => `${c.title}: ${c.erp?.summary}`)
@@ -1348,7 +1339,7 @@ export class LookaheadService {
       }
     }
 
-    this.persistToDisk();
+    await this.save(ctx, plan, 'LOOKAHEAD_SUGGESTIONS');
     return plan;
   }
 
@@ -1359,12 +1350,13 @@ export class LookaheadService {
     constraintId: string,
     action: UnblockActionType,
   ): Promise<LookaheadPlanRecord> {
-    const { plan, task } = this.findPlanAndTask(ctx, planId, taskId);
+    const { plan, task } = await this.findPlanAndTask(ctx, planId, taskId);
     const item = task.constraints.find((c) => c.id === constraintId);
     if (!item) throw new NotFoundException('Restricción no encontrada.');
 
     const now = new Date().toISOString();
 
+    if (item.approvalStatus !== 'APPROVED') throw new BadRequestException('Primero aprueba la restricción.');
     if (action === 'MARK_RELEASED') {
       item.releaseStatus = 'LIBERADA';
       item.updatedAt = now;
@@ -1377,7 +1369,7 @@ export class LookaheadService {
         detail: 'Restricción marcada como liberada para iniciar la tarea el lunes.',
         timestamp: now,
       });
-      this.persistToDisk();
+      await this.save(ctx, plan, 'LOOKAHEAD_RELEASE');
       return plan;
     }
 
@@ -1404,8 +1396,9 @@ export class LookaheadService {
         detail: erp.summary,
         timestamp: now,
       });
-      plan.erpSummary = erpCtx.erpSummary;
-      this.persistToDisk();
+      this.allocate(plan, erpCtx);
+      item.automationLogs[0].detail = item.erp.summary;
+      await this.save(ctx, plan, 'LOOKAHEAD_ERP');
       return plan;
     }
 
@@ -1415,7 +1408,7 @@ export class LookaheadService {
         u.projectRoles.some(
           (r) => r.role === 'FIELD_CHIEF' || r.role === 'SITE_CHIEF' || r.role === 'SITE_ADMIN',
         ),
-      ) || erpCtx.users[0];
+      );
 
     const supplierContact =
       (item.erp?.supplierName &&
@@ -1426,12 +1419,10 @@ export class LookaheadService {
               normalizeText(item.erp!.supplierName!),
             ),
         )) ||
-      erpCtx.contacts.find((c) => c.contactType === 'SUPPLIER');
+      undefined;
 
     const subContact =
-      erpCtx.contacts.find((c) => c.contactType === 'SUBCONTRACTOR') ||
-      supplierContact ||
-      erpCtx.contacts[0];
+      erpCtx.contacts.find((c) => c.contactType === 'SUBCONTRACTOR' && c.name === task.subcontractorName);
 
     const isSubAction =
       action === 'WHATSAPP_SUBCONTRACTOR' || action === 'CALL_SUBCONTRACTOR';
@@ -1443,11 +1434,9 @@ export class LookaheadService {
         ? subContact?.name || task.subcontractorName || 'Subcontratista'
         : fieldChief?.fullName || 'Jefe de Terreno';
 
-    const targetPhone = isSupplierAction
-      ? supplierContact?.phone || fieldChief?.phone || '+56900000000'
-      : isSubAction
-        ? subContact?.phone || task.subcontractorPhone || fieldChief?.phone || '+56900000000'
-        : fieldChief?.phone || '+56900000000';
+    const targetPhone = isSupplierAction ? supplierContact?.phone
+      : isSubAction ? subContact?.phone : fieldChief?.phone;
+    if (!targetPhone) throw new BadRequestException('Confirma el contacto de esta obra antes de iniciar la gestión.');
 
     const isCall =
       action === 'CALL_SUPPLIER' ||
@@ -1475,7 +1464,7 @@ export class LookaheadService {
           targetName,
           targetPhone,
           status: 'OK',
-          detail: `Llamada agéntica iniciada a ${targetName} (${call.status}).`,
+          detail: call.transportMode === 'sim' ? 'Simulación de voz.' : `Llamada iniciada a ${targetName} (${call.status}).`,
           replyText: call.summary || undefined,
           timestamp: now,
         };
@@ -1486,8 +1475,8 @@ export class LookaheadService {
           channel: 'CALL',
           targetName,
           targetPhone,
-          status: 'FALLBACK',
-          detail: `Seguimiento telefónico encolado para ${targetName} (${err instanceof Error ? err.message : 'modo demo'}).`,
+          status: 'ERROR',
+          detail: `No se confirmó la llamada para ${targetName} (${err instanceof Error ? err.message : 'modo demo'}).`,
           timestamp: now,
         };
       }
@@ -1516,7 +1505,7 @@ export class LookaheadService {
           targetName,
           targetPhone,
           status: 'OK',
-          detail: `Mensaje de WhatsApp enviado a ${targetName}.`,
+          detail: reply ? 'Simulación de WhatsApp.' : 'En cola. Entrega sin confirmar.',
           replyText: reply ? `${reply.senderName}: ${reply.text}` : undefined,
           timestamp: now,
         };
@@ -1527,17 +1516,17 @@ export class LookaheadService {
           channel: 'WHATSAPP',
           targetName,
           targetPhone,
-          status: 'FALLBACK',
-          detail: `Seguimiento por WhatsApp registrado para ${targetName} (${err instanceof Error ? err.message : 'cola local'}).`,
+          status: 'ERROR',
+          detail: `No se confirmó el WhatsApp para ${targetName} (${err instanceof Error ? err.message : 'cola local'}).`,
           timestamp: now,
         };
       }
     }
 
-    item.releaseStatus = 'EN_GESTION';
+    if (logEntry.status === 'OK' && !logEntry.detail.startsWith('Simulación') && !item.erp) item.releaseStatus = 'EN_GESTION';
     item.updatedAt = now;
     item.automationLogs.unshift(logEntry);
-    this.persistToDisk();
+    await this.save(ctx, plan, 'LOOKAHEAD_CONTACT');
 
     await this.governance
       .appendAuditEntry(this.prisma, {

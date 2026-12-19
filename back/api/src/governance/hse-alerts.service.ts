@@ -1,6 +1,7 @@
 import {
   BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
 } from '@nestjs/common';
+import type { LookaheadPlanRecord } from '../planning/lookahead.service';
 import type { HseAlert, Prisma } from '@destraba/database';
 import { z } from 'zod';
 import type { AuthUserContext } from '../common/tenant-context';
@@ -11,7 +12,7 @@ import { RealtimeEventsService } from './realtime-events.service';
 const field = (length: number) => z.string().trim().min(1).max(length);
 const Report = z.object({
   projectId: field(128), front: field(160), description: field(2000),
-  assigneeId: field(128), constraintId: field(128).optional(),
+  assigneeId: field(128), constraintId: field(128).optional(), lookaheadConstraintId: field(128).optional(),
   // A colon is reserved for internal, channel-qualified event IDs.
   requestId: field(128).regex(/^[\w-]+$/),
 }).strict();
@@ -87,6 +88,7 @@ export class HseAlertsService {
     const retry = (alert: HseAlert) => {
       if (user && (alert.reporterId !== user.userId || alert.front !== data.front ||
         alert.description !== data.description || alert.assigneeId !== data.assigneeId ||
+        (alert.lookaheadConstraintId ?? null) !== (data.lookaheadConstraintId ?? null) ||
         (alert.constraintId ?? null) !== (data.constraintId ?? null))) {
         throw new ConflictException('Este identificador ya se usó para otra urgencia.');
       }
@@ -115,6 +117,13 @@ export class HseAlertsService {
         });
         if (!lead) throw new BadRequestException('El responsable debe estar activo y asignado a la obra.');
         data.assigneeName = lead.fullName;
+        if (data.lookaheadConstraintId) {
+          const row = await tx.lookaheadState.findFirst({ where: { tenantId, projectId }, select: {payload:true} });
+          const plan = row?.payload as unknown as LookaheadPlanRecord | undefined;
+          if (data.constraintId || !plan?.tasks.some(task => task.constraints.some(item =>
+            item.id === data.lookaheadConstraintId && item.category === 'SEGURIDAD' && item.approvalStatus === 'APPROVED'
+          ))) throw new BadRequestException('Revisa la restricción de seguridad de esta obra.');
+        }
         if (data.constraintId && !await tx.planningConstraint.findFirst({
           where: { id: data.constraintId, tenantId, projectId }, select: { id: true },
         })) throw new BadRequestException('La restricción no pertenece a esta obra.');

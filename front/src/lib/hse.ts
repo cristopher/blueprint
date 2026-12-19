@@ -23,6 +23,7 @@ export interface HseAlert {
 export interface HseDraft {
   projectId?: string;
   constraintId?: string;
+  lookaheadConstraintId?: string;
   front?: string;
   description?: string;
 }
@@ -39,7 +40,7 @@ export function canReportHse(user: AuthUser, projectId?: string | null) {
 const endpoint = '/events/hse';
 export const hseApi = {
   list: () => request<HseAlert[]>(endpoint, { cache: 'no-store' }),
-  publish: (body: Required<Omit<HseDraft, 'constraintId'>> & {
+  publish: (body: HseDraft & Required<Pick<HseDraft, 'front' | 'description' | 'projectId'>> & {
     assigneeId: string; constraintId?: string; requestId: string;
   }) => request<HseAlert>(endpoint, { method: 'POST', body: JSON.stringify(body) }),
   acknowledge: (id: string) => request<HseAlert>(endpoint + '/' + encodeURIComponent(id) + '/ack', { method: 'POST' }),

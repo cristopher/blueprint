@@ -1411,6 +1411,7 @@ export interface LookaheadConstraintItem {
 }
 
 export interface LookaheadTask {
+  owner?: string;
   id: string;
   wbsCode: string;
   weekNumber: 1 | 2 | 3;
@@ -1438,6 +1439,9 @@ export interface LookaheadErpProjectSummary {
 }
 
 export interface LookaheadPlanRecord {
+  version?: number;
+  updatedBy?: string;
+  updatedAt?: string;
   id: string;
   tenantId: string;
   projectId: string;

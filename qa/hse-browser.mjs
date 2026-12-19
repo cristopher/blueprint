@@ -138,6 +138,23 @@ export default async function hseBrowser(page, origin) {
     await recovered.getByText('Recibida', { exact: true }).waitFor();
     await hse.post(cases + '/' + one.id + '/resolve', { reason: 'Recuperación QA verificada' });
     await recovered.getByText('Resuelta', { exact: true }).waitFor({ state: 'attached' });
+    const [look] = await hse.get('planning/lookahead/plans?projectId=' + projectId);
+    const security = look.tasks[0].constraints.find(c => c.title.includes('QA · Verificar baranda'));
+    assert.ok(security);
+    await hse.post(cases, { ...report, requestId: randomUUID(), lookaheadConstraintId: look.tasks[0].constraints[0].id }, 400);
+    await field.goto(origin + '/portafolio?projectId=' + projectId);
+    await field.locator('#checklist').getByRole('button', { name: 'Reportar urgencia HSE' }).last().click();
+    const lookDialog = field.getByRole('dialog');
+    assert.equal(await lookDialog.getByRole('combobox',{name:'Obra',exact:true}).isDisabled(), true);
+    assert.match(await lookDialog.getByLabel('Descripción').inputValue(), /QA · Verificar baranda/);
+    await lookDialog.getByLabel('Responsable').selectOption(lead.id);
+    const published = field.waitForResponse(r => r.url() === api + cases && r.request().method() === 'POST');
+    await lookDialog.getByRole('button', { name: 'Publicar urgencia' }).click();
+    const linkedAlert = await (await published).json();
+    assert.equal(linkedAlert.lookaheadConstraintId, security.id);
+    await card(page, security.title).first().waitFor();
+    await admin.post(cases + '/' + linkedAlert.id + '/ack', {});
+    await admin.post(cases + '/' + linkedAlert.id + '/resolve', { reason: 'Ensayo de checklist verificado' });
     // A new tenant keeps the mechanics of the constraint link independent of prior fixture plans.
     const slug = 'hse-' + randomUUID().slice(0, 8);
     const email = slug + '@example.test';

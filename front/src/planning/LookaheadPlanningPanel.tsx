@@ -1,3 +1,5 @@
+import { canReportHse, openHseReport } from '../lib/hse';
+import type { AuthUser, LookaheadTask } from '../lib/api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -39,6 +41,7 @@ import {
 
 interface LookaheadPlanningPanelProps {
   projects: ProjectItem[];
+  user: AuthUser;
 }
 
 const CATEGORY_META: Record<
@@ -123,11 +126,23 @@ function getQuickActions(
   return ['CALL_FIELD_CHIEF', 'WHATSAPP_FIELD_CHIEF', 'MARK_RELEASED'];
 }
 
-export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps) {
-  const [projectId, setProjectId] = useState(projects[0]?.id || '');
+function state(task: LookaheadTask) {
+  const active = task.constraints.filter(c => c.approvalStatus === 'APPROVED');
+  if (active.some(c => c.releaseStatus === 'BLOQUEADA')) return 'Bloqueada';
+  return active.length && active.every(c => c.releaseStatus === 'LIBERADA') ? 'Lista' : 'Pendiente';
+}
+const responsible = (task: LookaheadTask) => task.owner || (task.executionMode === 'SUBCONTRATISTA' ? 'Subcontratista' : 'Jefatura de obra');
+
+export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPanelProps) {
+  const params = new URLSearchParams(window.location.search);
+  const [projectId, setProjectId] = useState(projects.find(p => p.id === params.get('projectId'))?.id || projects[0]?.id || '');
+  const [week, setWeek] = useState('');
+  const [status, setStatus] = useState('');
+  const [owner, setOwner] = useState('');
+  const generation = useRef(0);
   const [plan, setPlan] = useState<LookaheadPlanRecord | null>(null);
   const [templates, setTemplates] = useState<LookaheadChecklistTemplate[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<string>('');
+  const [selectedTaskId, setSelectedTaskId] = useState<string>(params.get('task') || '');
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,7 +153,7 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
   const [newCategory, setNewCategory] = useState<LookaheadConstraintCategory>('ARQUITECTURA');
   const [newTitle, setNewTitle] = useState('');
   const [newDetail, setNewDetail] = useState('');
-  const [newSaveToTemplate, setNewSaveToTemplate] = useState(true);
+  const [newSaveToTemplate, setNewSaveToTemplate] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -153,6 +168,7 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
       setLoading(false);
       return;
     }
+    const ticket = ++generation.current;
     setLoading(true);
     setError(null);
     try {
@@ -160,6 +176,7 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
         api.listLookaheadPlans(targetProjectId),
         api.listLookaheadTemplates(),
       ]);
+      if (ticket !== generation.current) return;
       setTemplates(tpls);
       const current = plans[0] || null;
       setPlan(current);
@@ -171,22 +188,23 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
         setSelectedTaskId('');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
+      if (ticket === generation.current) setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
     } finally {
-      setLoading(false);
+      if (ticket === generation.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (projectId) {
-      void loadData(projectId);
-    }
+    void loadData(projectId);
+    return () => { generation.current++; };
   }, [projectId, loadData]);
 
-  const selectedTask = useMemo(
-    () => plan?.tasks.find((t) => t.id === selectedTaskId) || plan?.tasks[0] || null,
-    [plan, selectedTaskId],
-  );
+  const visibleTasks = (plan?.tasks ?? []).filter(t =>
+    (!week || t.weekNumber === Number(week)) && (!status || state(t) === status) && (!owner || responsible(t) === owner));
+  const selectedTask = visibleTasks.find(t => t.id === selectedTaskId) || visibleTasks[0] || null;
+  useEffect(() => {
+    if (!loading && window.location.hash === '#checklist') document.getElementById('checklist')?.scrollIntoView();
+  }, [loading]);
 
   const stats = useMemo(() => {
     if (!plan) {
@@ -394,12 +412,12 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 [overflow-wrap:break-word]">
       {/* Header & Controls Bar */}
       <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-4 lg:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
+            <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
               <ClipboardCheck className="w-4 h-4" />
               <span>Last Planner System · Horizonte 3 Semanas</span>
             </div>
@@ -408,18 +426,17 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
             </h2>
             <p className="text-[13.5px] text-[#4B525E] mt-0.5 max-w-[740px]">
               Sube tu planificación de 3 semanas. Destraba genera el checklist desde plantillas
-              base, cruza presupuesto y stock en ERP, sugiere restricciones con IA y dispara
-              gestiones automáticas para llegar al viernes con todo liberado.
+              base y cruza los materiales con bodega. Las restricciones del checklist quedan fuera del cálculo CPM hasta vincularlas con partidas de la Gantt.
             </p>
           </div>
 
           {plan?.erpSummary ? (
-            <div className="px-3.5 py-2.5 rounded-[8px] bg-[#F8FAFC] border border-[#CBD5E1] text-[12px] min-w-[250px]">
+            <div className="px-3.5 py-2.5 rounded-[8px] bg-[#F8FAFC] border border-[#CBD5E1] text-[12px] min-w-0 max-w-full">
               <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
                 <Database className="w-3.5 h-3.5 text-[#059669]" />
                 <span>{plan.erpSummary.systemName}</span>
-                <span className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10.5px] font-semibold">
-                  Conectado
+                <span className="ml-auto inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10.5px] font-semibold">
+                  {plan.erpSummary.connected ? 'Conectado' : 'Local'}
                 </span>
               </div>
               <div className="mt-1.5 text-[#475569] flex flex-wrap gap-x-3 gap-y-0.5">
@@ -442,13 +459,17 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-[#ECEAE2]">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0 max-w-full">
             <Building2 className="w-4 h-4 text-[#6B7280]" />
             <select
               aria-label="Seleccionar obra"
               value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[230px]"
+              disabled={!!busyKey}
+              onChange={(e) => {
+                setPlan(null); setProjectId(e.target.value); setShowAddForm(false); setNewTitle(''); setNewDetail('');
+                setOwner(''); setWeek(''); setStatus(''); setBanner(null);
+              }}
+              className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -461,7 +482,7 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
           <input
             ref={fileInputRef}
             type="file"
-            accept=".xlsx,.xls,.csv"
+            aria-label="Archivo Lookahead" accept=".xlsx,.csv"
             className="hidden"
             onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
           />
@@ -469,7 +490,7 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
             type="button"
             disabled={busyKey !== null || !projectId}
             onClick={() => fileInputRef.current?.click()}
-            className="h-9 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
+            className="min-h-11 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
             {busyKey === 'upload' ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -483,7 +504,7 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
             type="button"
             disabled={busyKey !== null || !projectId}
             onClick={() => void handleLoadBathroomDemo()}
-            className="h-9 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#132347] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
+            className="min-h-11 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#132347] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
             {busyKey === 'demo' ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -573,6 +594,23 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
         </div>
       ) : (
         <>
+          <div className="flex flex-wrap gap-3 items-center text-sm">
+            <span className="basis-full">{plan.projectName} · v{plan.version} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
+            <select aria-label="Semana" className="max-w-full min-h-11 rounded border bg-white px-2" value={week} onChange={e => setWeek(e.target.value)}>
+              <option value="">Todas las semanas</option>
+              {[1,2,3].map(n => <option key={n} value={n}>Semana {n}</option>)}
+            </select>
+            <select aria-label="Estado de partida" className="max-w-full min-h-11 rounded border bg-white px-2" value={status} onChange={e => setStatus(e.target.value)}>
+              <option value="">Todos los estados</option>
+              {['Lista','Pendiente','Bloqueada'].map(v => <option key={v}>{v}</option>)}
+            </select>
+            <select aria-label="Responsable de partida" className="max-w-full min-h-11 rounded border bg-white px-2" value={owner} onChange={e => setOwner(e.target.value)}>
+              <option value="">Todos los responsables</option>
+              {[...new Set(plan.tasks.map(responsible))].map(v => <option key={v}>{v}</option>)}
+            </select>
+            <button className="min-h-11 whitespace-nowrap px-3 border rounded" disabled={!!busyKey} onClick={() => void loadData(projectId)}>Actualizar Lookahead</button>
+            {!visibleTasks.length && <p>Sin partidas para estos filtros.</p>}
+          </div>
           {/* KPI Summary Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
@@ -629,9 +667,9 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
           {/* Main 2-column workspace */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left column: 3-Week Lookahead Tasks */}
-            <div className="lg:col-span-4 space-y-4">
+            <div className="lg:col-span-4 min-w-0 space-y-4">
               {([1, 2, 3] as const).map((weekNum) => {
-                const weekTasks = plan.tasks.filter((t) => t.weekNumber === weekNum);
+                const weekTasks = visibleTasks.filter((t) => t.weekNumber === weekNum);
                 if (weekTasks.length === 0) return null;
                 return (
                   <div
@@ -682,13 +720,14 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
                                 : 'hover:bg-[#FAF9F6] border-l-4 border-l-transparent'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
                               <div>
                                 <div className="text-[11px] font-semibold text-[#6B7280]">
                                   {task.wbsCode} · {task.zone}
                                 </div>
                                 <div className="text-[14px] font-semibold text-[#132347] mt-0.5">
                                   {task.name}
+                                  <div className="text-xs mt-1">{state(task)} · {responsible(task)}</div>
                                 </div>
                               </div>
                               <span
@@ -746,13 +785,13 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
 
             {/* Right column: Selected Task Restrictions Checklist */}
             {selectedTask ? (
-              <div className="lg:col-span-8 space-y-4">
+              <div id="checklist" className="lg:col-span-8 min-w-0 space-y-4">
                 <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 space-y-4">
                   {/* Task header */}
                   <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#ECEAE2]">
                     <div>
-                      <div className="flex items-center gap-2 text-[12px] text-[#6B7280]">
-                        <span className="px-2 py-0.5 rounded bg-[#132347] text-white font-semibold">
+                      <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#6B7280]">
+                        <span className="whitespace-nowrap px-2 py-0.5 rounded bg-[#132347] text-white font-semibold">
                           Semana {selectedTask.weekNumber}
                         </span>
                         <span>{selectedTask.wbsCode}</span>
@@ -854,7 +893,7 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
                           onChange={(e) =>
                             setNewCategory(e.target.value as LookaheadConstraintCategory)
                           }
-                          className="h-9 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px]"
+                          className="min-h-11 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px]"
                         >
                           <option value="MATERIALES">Materiales · ERP</option>
                           <option value="MANO_DE_OBRA">Mano de obra</option>
@@ -868,7 +907,7 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
                           placeholder="Ej: Confirmar color de fragüe con arquitecto"
                           value={newTitle}
                           onChange={(e) => setNewTitle(e.target.value)}
-                          className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] sm:col-span-2"
+                          className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] sm:col-span-2"
                         />
                       </div>
                       <input
@@ -1049,6 +1088,12 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
                             </div>
                           ) : null}
 
+                          {item.category === 'SEGURIDAD' && canReportHse(user, projectId) &&
+                            <button type="button" className="min-h-11 bg-red-800 text-white px-3 rounded"
+                              onClick={() => openHseReport({ projectId, lookaheadConstraintId: item.id, front: (selectedTask.wbsCode + ' · ' + selectedTask.zone).slice(0,160),
+                                description: (item.title + ' · ' + item.detail).slice(0,2000) })}>
+                              Reportar urgencia HSE
+                            </button>}
                           {/* Unblock Automation Actions */}
                           {item.releaseStatus !== 'LIBERADA' ? (
                             <div className="flex flex-wrap items-center gap-2 pt-1">
