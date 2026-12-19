@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
   ChartGantt,
@@ -23,11 +23,9 @@ import { ProjectsPanel } from './components/ProjectsPanel';
 import { UsersPanel } from './components/UsersPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { DevTestPage } from './components/DevTestPage';
-import { WeeklyPlanPanel } from './components/WeeklyPlanPanel';
 import { WhatsappWebPanel } from './components/WhatsappWebPanel';
 import { CallsInboxPanel } from './components/CallsInboxPanel';
-import { LocalClient } from './planning/client';
-import { Planning } from './planning/Planning';
+import { RealPlanningView } from './planning/RealPlanningView';
 
 type NavTab = 'projects' | 'planning' | 'decisions' | 'whatsapp' | 'calls' | 'users' | 'assistant';
 
@@ -59,7 +57,6 @@ export function App() {
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
-  const planning = useMemo(() => user && new LocalClient(user, projects), [user, projects]);
 
   function navigate(next: string, section: NavTab = 'projects') {
     if (next !== window.location.pathname) history.pushState({ section }, '', next);
@@ -243,13 +240,8 @@ export function App() {
           {(activeTab === 'planning' || activeTab === 'decisions') && workspace === 'loading' && (
             <p role="status">Cargando planificación…</p>
           )}
-          {(activeTab === 'planning' || activeTab === 'decisions') && workspace === 'ready' && planning && (
-            <>
-              {(path === '/trabas' || path === '/trabas/') && (
-                <WeeklyPlanPanel projects={projects} />
-              )}
-              <Planning client={planning} path={path} navigate={navigate} />
-            </>
+          {(activeTab === 'planning' || activeTab === 'decisions') && workspace === 'ready' && (
+            <RealPlanningView projects={projects} path={path} navigate={navigate} />
           )}
           {activeTab === 'projects' && (
             <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />

@@ -80,10 +80,13 @@ model Tenant {
   purchaseOrders PurchaseOrder[]
   siteEvents       SiteEvent[]
   auditLogs        AuditLog[]
-  externalContacts ExternalContact[]
-  qrPoints         QrPoint[]
-  planVersions     PlanVersion[]
-  ganttTasks       GanttTask[]
+  externalContacts    ExternalContact[]
+  qrPoints            QrPoint[]
+  planVersions        PlanVersion[]
+  ganttTasks          GanttTask[]
+  planningConstraints PlanningConstraint[]
+  planningDecisions   PlanningDecision[]
+  actionItems         ActionItem[]
 }
 
 model User {
@@ -139,10 +142,13 @@ model Project {
   purchaseOrders PurchaseOrder[]
   siteEvents       SiteEvent[]
   auditLogs        AuditLog[]
-  externalContacts ExternalContact[]
-  qrPoints         QrPoint[]
-  planVersions     PlanVersion[]
-  ganttTasks       GanttTask[]
+  externalContacts    ExternalContact[]
+  qrPoints            QrPoint[]
+  planVersions        PlanVersion[]
+  ganttTasks          GanttTask[]
+  planningConstraints PlanningConstraint[]
+  planningDecisions   PlanningDecision[]
+  actionItems         ActionItem[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -288,6 +294,9 @@ model AuditLog {
   projectId   String?
   actorUserId String?
   actorEmail  String?
+  folio       String?
+  prevHash    String?
+  entryHash   String?
   action      String
   payloadJson Json?
   createdAt   DateTime @default(now())
@@ -296,6 +305,7 @@ model AuditLog {
   project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, createdAt])
+  @@index([tenantId, projectId, createdAt])
 }
 
 model ExternalContact {
@@ -387,4 +397,75 @@ model UfDailyRate {
   valueClp  Float
   source    String   @default("SEED")
   createdAt DateTime @default(now())
+}
+
+model PlanningConstraint {
+  id                String   @id @default(cuid())
+  tenantId          String
+  projectId         String
+  wbsCode           String
+  taskName          String
+  cause             String
+  sourceRef         String
+  sourceText        String
+  slipDays          Int      @default(2)
+  materialName      String?
+  requiredQty       Float?
+  availableQty      Float?
+  shortageQty       Float?
+  unit              String?
+  erpPoNumber       String?
+  erpSummary        String?
+  status            String   @default("OPEN")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project   Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  decisions PlanningDecision[]
+
+  @@index([tenantId, projectId, status])
+}
+
+model PlanningDecision {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  projectId           String
+  constraintId        String
+  folio               String
+  wbsCode             String
+  title               String
+  costClp             String
+  recoverDays         Int
+  projectedBenefitClp String
+  status              String
+  decidedByUserId     String
+  decidedByEmail      String
+  createdAt           DateTime @default(now())
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  constraint  PlanningConstraint @relation(fields: [constraintId], references: [id], onDelete: Cascade)
+  actionItems ActionItem[]
+
+  @@index([tenantId, projectId, createdAt])
+}
+
+model ActionItem {
+  id         String   @id @default(cuid())
+  tenantId   String
+  projectId  String
+  decisionId String?
+  title      String
+  ownerRole  String
+  dueDate    String
+  status     String   @default("PENDING")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  decision PlanningDecision? @relation(fields: [decisionId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, projectId, status])
 }

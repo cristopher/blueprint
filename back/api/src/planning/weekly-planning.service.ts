@@ -7,12 +7,14 @@ import {
 } from '@nestjs/common';
 import * as XLSX from 'xlsx';
 import { PrismaService } from '../prisma/prisma.service';
+import { GovernanceService } from '../governance/governance.service';
 import { VoiceService } from '../voice/voice.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
 export interface WeeklyPlanRow {
   wbsCode: string;
+  ganttRef?: string;
   taskName: string;
   plannedStart: string;
   plannedEnd: string;
@@ -42,6 +44,8 @@ export interface AlertActionLog {
 
 export interface PreventiveAlert {
   id: string;
+  constraintId?: string;
+  ganttWbs?: string;
   tenantId: string;
   projectId: string;
   projectName: string;
@@ -93,6 +97,7 @@ export class WeeklyPlanningService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly governance: GovernanceService,
     private readonly voiceService: VoiceService,
     private readonly whatsappService: WhatsappService,
   ) {
@@ -142,6 +147,19 @@ export class WeeklyPlanningService {
       .replace(/^_|_$/g, '');
   }
 
+  private normalizeDateValue(raw: string): string {
+    const trimmed = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const usMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+    if (usMatch) {
+      const m = usMatch[1].padStart(2, '0');
+      const d = usMatch[2].padStart(2, '0');
+      const y = usMatch[3].length === 2 ? `20${usMatch[3]}` : usMatch[3];
+      return `${y}-${m}-${d}`;
+    }
+    return trimmed;
+  }
+
   private parseSpreadsheet(buffer: Buffer): WeeklyPlanRow[] {
     const workbook = XLSX.read(buffer, { type: 'buffer' });
     const firstSheetName = workbook.SheetNames[0];
@@ -168,12 +186,15 @@ export class WeeklyPlanningService {
 
         const wbsCode =
           norm.wbs || norm.task_id || norm.codigo || norm.item || norm.id || `S-${idx + 1}`;
+        const ganttRef = norm.gantt_ref || undefined;
         const taskName =
           norm.partida || norm.description || norm.tarea || norm.actividad || norm.nombre || '';
-        const plannedStart =
-          norm.fecha_inicio || norm.date || norm.inicio || norm.start || '2026-12-17';
-        const plannedEnd =
-          norm.fecha_fin || norm.fin || norm.termino || norm.end || plannedStart;
+        const plannedStart = this.normalizeDateValue(
+          norm.fecha_inicio || norm.date || norm.inicio || norm.start || '2026-12-17',
+        );
+        const plannedEnd = this.normalizeDateValue(
+          norm.fecha_fin || norm.fin || norm.termino || norm.end || plannedStart,
+        );
         const durationDays = Math.max(
           1,
           Number(norm.duracion || norm.dias || norm.duration || 1) || 1,
@@ -212,6 +233,7 @@ export class WeeklyPlanningService {
 
         return {
           wbsCode,
+          ganttRef,
           taskName,
           plannedStart,
           plannedEnd,
@@ -341,6 +363,15 @@ export class WeeklyPlanningService {
         ? { name: tenantAdmin.fullName, phone: tenantAdmin.phone }
         : undefined;
 
+    // Load base plan WBS codes so weekly alerts bind directly to real Gantt tasks in Postgres
+    const basePlan = await this.prisma.planVersion.findFirst({
+      where: { projectId: project.id, tenantId: ctx.tenantId, kind: 'BASE' },
+      orderBy: { versionNumber: 'asc' },
+      include: { tasks: { orderBy: { wbsCode: 'asc' } } },
+    });
+    const baseWbsSet = new Set((basePlan?.tasks || []).map((t) => t.wbsCode));
+    const fallbackWbs = basePlan?.tasks.find((t) => t.wbsCode === 'B' || t.wbsCode === 'G-04')?.wbsCode || basePlan?.tasks[0]?.wbsCode;
+
     // Cross-check every pending/at-risk DEBE row requiring material against real InventoryStock & PurchaseOrders (ERP)
     const alerts: PreventiveAlert[] = [];
     for (const row of rows) {
@@ -382,8 +413,65 @@ export class WeeklyPlanningService {
         }
       }
 
+      const targetWbs =
+        (row.ganttRef && baseWbsSet.has(row.ganttRef) ? row.ganttRef : undefined) ||
+        (baseWbsSet.has(row.wbsCode) ? row.wbsCode : undefined) ||
+        fallbackWbs ||
+        row.wbsCode;
+
+      // Persist as real PlanningConstraint in Postgres so Planificación (CPM D02) reflects impact immediately
+      const existingConstraint = await this.prisma.planningConstraint.findFirst({
+        where: {
+          tenantId: ctx.tenantId,
+          projectId: project.id,
+          sourceRef: row.wbsCode,
+          status: { in: ['OPEN', 'CONFIRMED'] },
+        },
+      });
+
+      const dbConstraint = existingConstraint
+        ? await this.prisma.planningConstraint.update({
+            where: { id: existingConstraint.id },
+            data: {
+              wbsCode: targetWbs,
+              taskName: row.taskName,
+              cause: reason,
+              sourceText: `${row.wbsCode} · ${row.taskName} (${row.restrictionText || reason})`,
+              slipDays: row.critical ? 2 : 3,
+              materialName: matchedResource?.name || row.materialName,
+              requiredQty: row.requiredQty,
+              availableQty,
+              shortageQty,
+              unit: matchedResource?.unit || row.unit,
+              erpPoNumber: openPo?.poNumber ?? null,
+              erpSummary,
+            },
+          })
+        : await this.prisma.planningConstraint.create({
+            data: {
+              tenantId: ctx.tenantId,
+              projectId: project.id,
+              wbsCode: targetWbs,
+              taskName: row.taskName,
+              cause: reason,
+              sourceRef: row.wbsCode,
+              sourceText: `${row.wbsCode} · ${row.taskName} (${row.restrictionText || reason})`,
+              slipDays: row.critical ? 2 : 3,
+              materialName: matchedResource?.name || row.materialName,
+              requiredQty: row.requiredQty,
+              availableQty,
+              shortageQty,
+              unit: matchedResource?.unit || row.unit,
+              erpPoNumber: openPo?.poNumber ?? null,
+              erpSummary,
+              status: 'OPEN',
+            },
+          });
+
       alerts.push({
         id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        constraintId: dbConstraint.id,
+        ganttWbs: targetWbs,
         tenantId: ctx.tenantId,
         projectId: project.id,
         projectName: project.name,
@@ -431,20 +519,19 @@ export class WeeklyPlanningService {
     this.uploads.unshift(record);
     this.persistToDisk();
 
-    await this.prisma.auditLog.create({
-      data: {
-        tenantId: ctx.tenantId,
-        projectId: project.id,
-        actorUserId: ctx.userId,
-        actorEmail: ctx.email,
-        action: 'WEEKLY_PLAN_UPLOADED',
-        payloadJson: {
-          filename: file.originalname,
-          planVersionNumber: nextVersion,
-          rowCount: rows.length,
-          alertCount: alerts.length,
-          autoDispatch,
-        },
+    await this.governance.appendAuditEntry(this.prisma, {
+      tenantId: ctx.tenantId,
+      projectId: project.id,
+      actorUserId: ctx.userId,
+      actorEmail: ctx.email,
+      folioPrefix: 'PLN',
+      action: 'WEEKLY_PLAN_UPLOADED',
+      payload: {
+        filename: file.originalname,
+        planVersionNumber: nextVersion,
+        rowCount: rows.length,
+        alertCount: alerts.length,
+        autoDispatch,
       },
     });
 
@@ -463,12 +550,32 @@ export class WeeklyPlanningService {
     return record;
   }
 
-  listUploads(ctx: AuthUserContext, projectId?: string) {
-    return this.uploads.filter(
+  async listUploads(ctx: AuthUserContext, projectId?: string) {
+    const list = this.uploads.filter(
       (u) =>
         u.tenantId === ctx.tenantId &&
         (!projectId || u.projectId === projectId),
     );
+
+    const constraintIds = list.flatMap((u) =>
+      u.alerts.map((a) => a.constraintId).filter((id): id is string => Boolean(id)),
+    );
+    if (constraintIds.length > 0) {
+      const dbConstraints = await this.prisma.planningConstraint.findMany({
+        where: { tenantId: ctx.tenantId, id: { in: constraintIds } },
+        select: { id: true, status: true },
+      });
+      const statusMap = new Map(dbConstraints.map((c) => [c.id, c.status]));
+      for (const u of list) {
+        for (const a of u.alerts) {
+          const dbStatus = a.constraintId ? statusMap.get(a.constraintId) : undefined;
+          if (dbStatus === 'RESOLVED') a.resolutionStatus = 'APPROVED';
+          else if (dbStatus === 'DISMISSED') a.resolutionStatus = 'DISMISSED';
+        }
+      }
+    }
+
+    return list;
   }
 
   private findAlert(ctx: AuthUserContext, alertId: string): PreventiveAlert {
@@ -490,6 +597,50 @@ export class WeeklyPlanningService {
     if (action === 'approve' || action === 'dismiss') {
       alert.resolutionStatus = action === 'approve' ? 'APPROVED' : 'DISMISSED';
       alert.resolvedAt = new Date().toISOString();
+
+      if (alert.constraintId) {
+        await this.prisma.$transaction(async (tx) => {
+          await tx.planningConstraint.updateMany({
+            where: { id: alert.constraintId, tenantId: ctx.tenantId },
+            data: {
+              status: action === 'approve' ? 'RESOLVED' : 'DISMISSED',
+              ...(action === 'approve' ? { slipDays: 0 } : {}),
+            },
+          });
+
+          if (action === 'approve') {
+            await tx.actionItem.create({
+              data: {
+                tenantId: ctx.tenantId,
+                projectId: alert.projectId,
+                title: `Gestionar despacho urgente ${alert.erpCheck.poNumber || alert.materialName} (${alert.taskName})`,
+                ownerRole: 'Adquisiciones',
+                dueDate: alert.plannedStart,
+                status: 'PENDING',
+              },
+            });
+          }
+
+          await this.governance.appendAuditEntry(tx, {
+            tenantId: ctx.tenantId,
+            projectId: alert.projectId,
+            actorUserId: ctx.userId,
+            actorEmail: ctx.email,
+            folioPrefix: 'DEC',
+            action:
+              action === 'approve'
+                ? 'PREVENTIVE_ALERT_APPROVED'
+                : 'PREVENTIVE_ALERT_DISMISSED',
+            payload: {
+              alertId: alert.id,
+              constraintId: alert.constraintId,
+              material: alert.materialName,
+              poNumber: alert.erpCheck.poNumber || null,
+            },
+          });
+        });
+      }
+
       const entry: AlertActionLog = {
         id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         action: 'whatsapp_manager',

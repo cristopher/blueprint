@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from './prisma/prisma.module';
+import { GovernanceModule } from './governance/governance.module';
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
@@ -13,6 +14,7 @@ import { HealthController } from './health.controller';
 @Module({
   imports: [
     PrismaModule,
+    GovernanceModule,
     OmnichannelModule,
     AuthModule,
     UsersModule,

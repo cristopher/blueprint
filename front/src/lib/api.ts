@@ -446,7 +446,143 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),
+  planningPortfolio: () => request<RealPlanningProject[]>('/planning/portfolio'),
+  planningProject: (projectId: string) =>
+    request<RealPlanningProject>(`/planning/projects/${encodeURIComponent(projectId)}`),
+  planningSimulate: (
+    projectId: string,
+    payload: { constraintId: string; costClp: string; recoverDays: number },
+  ) =>
+    request<{ projectId: string; scenario: RealScenario | null }>(
+      `/planning/projects/${encodeURIComponent(projectId)}/simulate`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  planningDecide: (
+    projectId: string,
+    payload: {
+      constraintId: string;
+      costClp: string;
+      recoverDays: number;
+      title?: string;
+      status: 'APPROVED' | 'REJECTED';
+    },
+  ) =>
+    request<RealPlanningProject>(
+      `/planning/projects/${encodeURIComponent(projectId)}/decisions`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
 };
+
+export interface RealScheduledTask {
+  wbs: string;
+  earlyStart: string;
+  earlyEndExclusive: string;
+  lateStart: string;
+  lateEndExclusive: string;
+  floatDays: number;
+  critical: boolean;
+}
+
+export interface RealSchedule {
+  version: number;
+  endExclusive: string;
+  lastWorkDay: string | null;
+  tasks: RealScheduledTask[];
+  criticalWbs: string[];
+  floatDays: Record<string, number>;
+}
+
+export interface RealScenario {
+  baseline: RealSchedule;
+  current: RealSchedule;
+  forecast: RealSchedule;
+  delayDays: number;
+  riskClp: string;
+  interventionClp: string;
+  totalClp: string;
+  totalUf: string | null;
+  recoveredDays: number;
+  projectedBenefitClp: string;
+  projectedBenefitUf: string | null;
+  withoutAction: {
+    endExclusive: string;
+    delayDays: number;
+    riskClp: string;
+    interventionClp: string;
+    totalClp: string;
+  };
+}
+
+export interface RealPlanningConstraint {
+  id: string;
+  projectId: string;
+  wbsCode: string;
+  taskName: string;
+  cause: string;
+  sourceRef: string;
+  sourceText: string;
+  slipDays: number;
+  materialName?: string | null;
+  requiredQty?: number | null;
+  availableQty?: number | null;
+  shortageQty?: number | null;
+  unit?: string | null;
+  erpPoNumber?: string | null;
+  erpSummary?: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface RealPlanningProject {
+  id: string;
+  code: string;
+  name: string;
+  location: string | null;
+  siteFixedDailyClp: string;
+  buildingsCount: number;
+  canDecide?: boolean;
+  ufRate: { date: string; clpPerUf: string; source: string } | null;
+  taskNames: Record<string, string>;
+  scenario: RealScenario | null;
+  accounts: Array<{
+    code: string;
+    name: string;
+    budgetClp: string | null;
+    committedClp: string | null;
+    spentClp: string | null;
+    balance: string | null;
+  }>;
+  constraints: RealPlanningConstraint[];
+  decisions: Array<{
+    id: string;
+    folio: string;
+    wbsCode: string;
+    title: string;
+    costClp: string;
+    recoverDays: number;
+    projectedBenefitClp: string;
+    status: string;
+    decidedByEmail: string;
+    createdAt: string;
+  }>;
+  actionItems: Array<{
+    id: string;
+    title: string;
+    ownerRole: string;
+    dueDate: string;
+    status: string;
+    createdAt: string;
+  }>;
+  auditLogs: Array<{
+    id: string;
+    folio: string | null;
+    action: string;
+    actorEmail: string | null;
+    prevHash: string | null;
+    entryHash: string | null;
+    createdAt: string;
+  }>;
+}
 
 export interface AlertActionLog {
   id: string;

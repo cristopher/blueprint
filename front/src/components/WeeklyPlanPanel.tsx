@@ -13,9 +13,10 @@ import { api, type ProjectItem, type WeeklyUploadRecord } from '../lib/api';
 
 interface WeeklyPlanPanelProps {
   projects: ProjectItem[];
+  onChanged?: () => void;
 }
 
-export function WeeklyPlanPanel({ projects }: WeeklyPlanPanelProps) {
+export function WeeklyPlanPanel({ projects, onChanged }: WeeklyPlanPanelProps) {
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -53,6 +54,7 @@ export function WeeklyPlanPanel({ projects }: WeeklyPlanPanelProps) {
       setFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       await loadAlerts();
+      onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo procesar el archivo.');
     } finally {
@@ -70,6 +72,7 @@ export function WeeklyPlanPanel({ projects }: WeeklyPlanPanelProps) {
     try {
       await api.executeWeeklyAlertAction(alertId, action);
       await loadAlerts();
+      onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo completar la acción.');
     } finally {
