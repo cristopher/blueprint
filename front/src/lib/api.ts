@@ -35,6 +35,8 @@ export interface WorkingHours {
   holidays: string[];
 }
 
+type BuildingInput = { code: string; name: string; floors: number };
+
 export interface ProjectItem {
   id: string;
   code: string;
@@ -42,7 +44,7 @@ export interface ProjectItem {
   location?: string | null;
   siteFixedDailyClp: number;
   workingHoursJson: WorkingHours;
-  buildings: Array<{ id: string; code: string; name: string; floors: number }>;
+  buildings: Array<BuildingInput & { id: string }>;
   budgetAccounts: Array<{
     id: string;
     code: string;
@@ -307,7 +309,13 @@ export const api = {
   listProjects: () => request<ProjectItem[]>('/projects'),
   createProject: (payload: { code: string; name: string; location?: string; siteFixedDailyClp: number }) =>
     request<ProjectItem>('/projects', { method: 'POST', body: JSON.stringify(payload) }),
-  addBuilding: (projectId: string, payload: { code: string; name: string; floors: number }) =>
+  updateProject: (projectId: string, payload: Pick<ProjectItem, 'name' | 'siteFixedDailyClp'>) =>
+    request('/projects/' + projectId, { method: 'PATCH', body: JSON.stringify(payload) }),
+  updateBuilding: (projectId: string, buildingId: string, payload: BuildingInput) =>
+    request(`/projects/${projectId}/buildings/${buildingId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteBuilding: (projectId: string, buildingId: string) =>
+    request(`/projects/${projectId}/buildings/${buildingId}`, { method: 'DELETE' }),
+  addBuilding: (projectId: string, payload: BuildingInput) =>
     request('/projects/' + projectId + '/buildings', { method: 'POST', body: JSON.stringify(payload) }),
   updateWorkingHours: (projectId: string, payload: WorkingHours) =>
     request('/projects/' + projectId + '/working-hours', { method: 'PATCH', body: JSON.stringify(payload) }),

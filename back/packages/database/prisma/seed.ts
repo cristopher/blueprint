@@ -67,6 +67,11 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
       location: 'Santiago, RM',
       siteFixedDailyClp: 1200000,
       workingHoursJson: DEFAULT_WORKING_HOURS,
+      // Seed only on creation so a restart preserves renamed and deleted buildings.
+      buildings: { create: [
+        { code: 'ED-N', name: 'Edificio Norte', floors: 7 },
+        { code: 'ED-S', name: 'Edificio Sur', floors: 7 },
+      ] },
     },
   });
 
@@ -80,31 +85,6 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
       location: 'Maipú, RM',
       siteFixedDailyClp: 950000,
       workingHoursJson: DEFAULT_WORKING_HOURS,
-    },
-  });
-
-  // 2 Edificios dentro de Conjunto Cordillera compartiendo presupuesto y bodega
-  await prisma.projectBuilding.upsert({
-    where: { projectId_code: { projectId: cordillera.id, code: 'ED-N' } },
-    update: {},
-    create: {
-      tenantId: andes.id,
-      projectId: cordillera.id,
-      code: 'ED-N',
-      name: 'Edificio Norte',
-      floors: 7,
-    },
-  });
-
-  await prisma.projectBuilding.upsert({
-    where: { projectId_code: { projectId: cordillera.id, code: 'ED-S' } },
-    update: {},
-    create: {
-      tenantId: andes.id,
-      projectId: cordillera.id,
-      code: 'ED-S',
-      name: 'Edificio Sur',
-      floors: 7,
     },
   });
 
@@ -476,11 +456,7 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
       where: {
         tenantId_code: { tenantId: andes.id, code: rawDataset.project.project_id },
       },
-      update: {
-        name: rawDataset.project.name,
-        location: rawDataset.project.location,
-        siteFixedDailyClp: rawDataset.financial_parameters_clp.fixed_site_overhead_daily_clp,
-      },
+      update: {},
       create: {
         tenantId: andes.id,
         code: rawDataset.project.project_id,
@@ -488,18 +464,9 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
         location: rawDataset.project.location,
         siteFixedDailyClp: rawDataset.financial_parameters_clp.fixed_site_overhead_daily_clp,
         workingHoursJson: DEFAULT_WORKING_HOURS,
-      },
-    });
-
-    await prisma.projectBuilding.upsert({
-      where: { projectId_code: { projectId: mvpProject.id, code: 'TORRE-A' } },
-      update: { floors: rawDataset.project.floors },
-      create: {
-        tenantId: andes.id,
-        projectId: mvpProject.id,
-        code: 'TORRE-A',
-        name: 'Torre Oficinas Cordillera',
-        floors: rawDataset.project.floors,
+        buildings: { create: {
+          code: 'TORRE-A', name: 'Torre Oficinas Cordillera', floors: rawDataset.project.floors,
+        } },
       },
     });
 

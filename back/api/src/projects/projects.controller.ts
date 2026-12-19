@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ProjectsService } from './projects.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -39,5 +39,36 @@ export class ProjectsController {
     @Body() body: unknown,
   ) {
     return this.projectsService.updateWorkingHours(user, id, body);
+  }
+
+  @Patch(':id')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  updateProject(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.projectsService.updateProject(user, id, body);
+  }
+
+  @Patch(':id/buildings/:buildingId')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  updateBuilding(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Param('buildingId') buildingId: string,
+    @Body() body: unknown,
+  ) {
+    return this.projectsService.updateBuilding(user, id, buildingId, body);
+  }
+
+  @Delete(':id/buildings/:buildingId')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  deleteBuilding(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Param('buildingId') buildingId: string,
+  ) {
+    return this.projectsService.deleteBuilding(user, id, buildingId);
   }
 }

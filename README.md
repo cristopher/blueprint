@@ -43,6 +43,8 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 * **Obras, Edificios y Horario Laboral (`back/api/src/projects/`):**
   * `GET /api/v1/projects`, `POST /api/v1/projects` (con 7 cuentas presupuestarias y horario laboral por defecto `Lun–Vie 08:00–18:00`, `America/Santiago`).
   * `POST /api/v1/projects/:id/buildings` (`1 Obra → N Edificios` compartiendo presupuesto, bodega y órdenes de compra).
+  * `PATCH /api/v1/projects/:id` cambia el nombre y el gasto fijo diario en CLP. Las versiones publicadas de planificación mantienen su gasto histórico.
+  * `PATCH /api/v1/projects/:id/buildings/:buildingId` cambia código, nombre o pisos (1 a 120). `DELETE` en la misma ruta elimina el edificio y conserva presupuesto, bodega y órdenes de la obra.
   * `PATCH /api/v1/projects/:id/working-hours`.
 * **Conexión IA con Vercel AI SDK + OpenAI (`back/api/src/ai/`):**
   * Usa `ai` + `@ai-sdk/openai` (`OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` opcional).
@@ -59,7 +61,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 
 ### Frontend (`front/`)
 * **Login y creación de constructora:** acceso con correo/contraseña, registro de nueva constructora y accesos rápidos a cuentas de prueba.
-* **Obras y Edificios:** visualización de obras del tenant, edificios compartidos, bodega, órdenes de compra, alta de obras/edificios y edición de horario laboral.
+* **Obras y Edificios:** visualización de obras del tenant, edificios compartidos, bodega, órdenes de compra, alta y edición de obras y edificios, eliminación de edificios con confirmación y edición de horario laboral. Solo administración de constructora y gerencia de operaciones pueden realizar estos cambios.
 * **Equipo y permisos:** listado de usuarios de la constructora, alta de usuarios y cambio de roles según permisos.
 * **WhatsApp de obra:** estado en vivo, render del código QR escaneable, envío de mensajes de prueba y bandeja de mensajes recibidos.
 * **Consultas rápidas:** consulta a las obras del tenant y probador de clasificación de avisos de terreno conectados al backend IA.

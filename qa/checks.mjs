@@ -187,11 +187,46 @@ await post('Blank project name and code', 'projects', t, { code: '  ', name: '  
 await post('Member cannot create project', 'projects', m, newP, 403);
 const path = 'projects/' + project.id;
 const building = { code: 'uno', name: 'Torre Uno', floors: 120 };
-await post('Add building at upper floor limit', path + '/buildings', ops, building, 201);
+const tower = await post('Add building at upper floor limit', path + '/buildings', ops, building, 201);
 await post('Duplicate building rejected as conflict', path + '/buildings', ops, building, [409, 400]);
 await post('Reject building above floor limit', path + '/buildings', ops, { ...building, floors: 121 }, 400);
 await post('Member cannot add building', path + '/buildings', m, building, 403);
 await post('Cross-company building prevented', path + '/buildings', b, building, 404);
+const projectEdit = { name: ' QA Renombrada ', siteFixedDailyClp: 853000 };
+await patch('Member cannot edit project', path, m, projectEdit, 403);
+await patch('Other company cannot edit project', path, b, projectEdit, 404);
+await patch('Cannot change project code', path, ops, { code: 'OTHER' }, 400);
+await patch('Blank project name', path, ops, { name: '   ' }, 400);
+for (const cost of [-1, 0.5, 2147483648]) {
+  await patch('Invalid daily cost ' + cost, path, ops, { siteFixedDailyClp: cost }, 400);
+}
+await patch('Edit project and cost', path, ops, projectEdit);
+const edited = (await get('projects', a)).find(p => p.id === project.id);
+check('Project edits persist without changing accounts', edited.name === 'QA Renombrada' &&
+  edited.siteFixedDailyClp === 853000 && edited.budgetAccounts.length === 7);
+const zeroCost = await patch('Reset daily cost only', path, a, { siteFixedDailyClp: 0 });
+check('Zero is valid and name is preserved', zeroCost.siteFixedDailyClp === 0 && zeroCost.name === edited.name);
+
+const towerPath = path + '/buildings/' + tower.id;
+const towerEdit = { code: ' dos ', name: 'Torre Dos', floors: 9 };
+const wrongParent = 'projects/' + first.id + '/buildings/' + tower.id;
+for (const [desc, url, user, status] of [
+  ['Member', towerPath, m, 403], ['Other company', towerPath, b, 404], ['Wrong project', wrongParent, a, 404],
+]) {
+  await patch(desc + ' cannot edit building', url, user, towerEdit, status);
+  await post(desc + ' cannot delete building', url, user, null, status, 'DELETE');
+}
+await patch('Reject invalid floor count', towerPath, a, { floors: 0 }, 400);
+await patch('Edit building', towerPath, a, towerEdit);
+const sibling = await post('Reuse former code', path + '/buildings', ops, building, 201);
+await patch('Duplicate code on edit', towerPath, ops, { code: ' uno ' }, 409);
+const readBuildings = async () => (await get('projects', a)).find(p => p.id === project.id).buildings;
+const savedTower = (await readBuildings()).find(row => row.id === tower.id);
+check('Building edits persist', savedTower.code === 'DOS' && savedTower.name === towerEdit.name && savedTower.floors === 9);
+await post('Delete building', towerPath, ops, null, 200, 'DELETE');
+await post('Missing building', towerPath, ops, null, 404, 'DELETE');
+const remaining = await readBuildings();
+check('Only the selected building was deleted', remaining.length === 1 && remaining[0].id === sibling.id);
 const schedule = {
   start: '07:00',
   end: '17:00',
