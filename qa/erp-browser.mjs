@@ -14,6 +14,8 @@ export default async function erpBrowser(page, origin) {
   await page.locator('form input').first().fill('admin@andes.cl');
   await page.locator('form input').nth(1).fill('Destraba2026!');
   await button('Entrar a mi constructora').click();
+  await page.getByRole('heading', { name: 'Conjunto Cordillera', exact: true }).first().waitFor();
+  const fromProjects = performance.now();
   await page.getByRole('link', { name: 'Abastecimiento ERP' }).click();
   await page.waitForURL(origin + '/erp');
   await table('Bodega').waitFor();
@@ -42,7 +44,16 @@ export default async function erpBrowser(page, origin) {
   assert.deepEqual(partial.shortages.map(s => [s.wbsCode, s.availableQty, s.shortageQty, s.poNumber]),
     [['SEM-01', 5, 15, 'OC-412']]);
   const shortage = table('Faltantes por partida').getByRole('row').filter({ hasText: 'SEM-01' });
+  const order = table('Órdenes de compra').getByRole('row').filter({ hasText: 'OC-412' });
+  await shortage.scrollIntoViewIfNeeded();
   await shortage.getByText('15', { exact: true }).waitFor();
+  assert.deepEqual((await shortage.getByRole('cell').allInnerTexts()).slice(2), ['20', '5', '15', 'unidad', 'OC-412']);
+  await order.scrollIntoViewIfNeeded();
+  await order.getByText('Sanitarios del Pacífico S.A.', { exact: true }).waitFor();
+  assert.deepEqual((await order.getByRole('cell').allInnerTexts()).slice(2), ['SAN-WC-01', '20', '5', '15']);
+  const elapsed = Math.round(performance.now() - fromProjects);
+  console.log('T1 · Obras a OC-412 con cantidades y proveedor visibles, simulación Chromium', elapsed, 'ms');
+  assert.ok(elapsed < 120000, 'Se excedió el objetivo de dos minutos');
   await field('Plan semanal').setInputFiles(sample('xlsx'));
   assert.equal(await shortage.count(), 0);
   assert.deepEqual((await preview(compare)).shortages, partial.shortages);
@@ -160,6 +171,7 @@ export default async function erpBrowser(page, origin) {
     return result.json();
   };
   const csv = text => ({ name: 'prueba.csv', mimeType: 'text/csv', buffer: Buffer.from(text) });
+  await upload(csv(''), 400);
   await upload(csv('semana,wbs,tarea,fecha_inicio\n'), 400);
   assert.match((await upload(csv('semana,wbs,tarea,fecha_inicio\n1,A,Tarea,2026-02-30'), 400)).message, /Fila 2/);
   const initial = await upload(fileURLToPath(new URL('../datasets/planificacion-bano-3-semanas.csv',import.meta.url)), 201);
