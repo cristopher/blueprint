@@ -230,3 +230,36 @@ test('hangup respects current project, role and immutable call identifier', asyn
   await draft.execute();
   assert.equal(records.at(-1).path,'/voice/calls/a/hangup');
 });
+
+test('global rules and contacts stay distinct from same-name project records, even with an active site', async t => {
+  const globalRule = { ...rule, id:'global-rule', projectId:null };
+  const globalContact = { ...contact, id:'global-contact', projectId:null };
+  const ctx = { ...admin, current: site };
+  const records = mock(t, ({path,method,body}) => {
+    if (method === 'PATCH') return { ...body };
+    if (method === 'DELETE') return { ok:true };
+    if (path.endsWith('/catalog')) return catalog;
+    if (path.endsWith('/preview')) return { summary:'Prueba',traces:[] };
+    if (path.startsWith('/contacts')) return [contact, globalContact];
+    return [rule, globalRule];
+  });
+  const args = { rule:rule.name, project:null };
+  const draft = await prepare('update_automation',ctx,{...args,enabled:false});
+  assert.match(draft.text,/Toda la constructora/);
+  await draft.execute();
+  assert.equal(records.at(-1).path,'/automations/global-rule');
+  assert.equal(records.at(-1).body.projectId,null);
+  const removal = await prepare('delete_automation',ctx,args);
+  assert.match(removal.text,/global-rule/);
+  const siteRemoval = await prepare('delete_automation',ctx,{...args,project:site.name});
+  assert.match(siteRemoval.text,/r1/);
+  const run = await prepare('run_automation',ctx,{...args,mode:'dryRun'});
+  assert.match(run.text,/Todas las obras visibles/);
+  assert.equal(records.at(-1).body.projectId,undefined);
+  const entry = { contact:contact.name, project:null };
+  await assert.rejects(prepare('delete_contact',member,entry),/permiso/);
+  await assert.rejects(prepare('delete_automation',member,args),/permiso/);
+  const remove = await prepare('delete_contact',ctx,entry);
+  await remove.execute();
+  assert.equal(records.at(-1).path,'/contacts/global-contact');
+});

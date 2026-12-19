@@ -210,6 +210,21 @@ export async function demoSession(browser, origin, role, options = {}) {
 // permissions error, a trial-key prompt or a missing target.
 function correctArguments(id, args = {}) {
   switch (id) {
+    case 'update_automation.seed':
+    case 'update_automation.global-denied':
+    case 'delete_automation.seed':
+    case 'run_automation.seed':
+      return (
+        args.project === null &&
+        !('moveTo' in args) &&
+        args.rule === 'Alerta temprana de presupuesto sobre 85%' &&
+        (!id.startsWith('update_') || args.enabled === false) &&
+        (!id.startsWith('run_') || args.mode === 'dryRun')
+      );
+    case 'lookahead_review.seed':
+      return args.task === 'B-S2' && args.decision === 'APPROVE';
+    case 'lookahead_unblock.seed':
+      return args.task === 'B-S2' && args.action === 'MARK_RELEASED';
     case 'add_building.correction':
       return args.floors === 11;
     case 'create_automation.correction':

@@ -2,6 +2,36 @@
 // Each id names the intended operation, followed by an optional scenario suffix.
 export const scenarios = {
   admin: [
+    [
+      'update_automation.seed',
+      'Pausa la automatización global «Alerta temprana de presupuesto sobre 85%»',
+      'preview',
+      /Alerta temprana de presupuesto sobre 85%[\s\S]*Inactiva/,
+    ],
+    [
+      'delete_automation.seed',
+      'Elimina la regla global «Alerta temprana de presupuesto sobre 85%» de mi constructora',
+      'preview',
+      /Eliminar.*Alerta temprana de presupuesto sobre 85%/,
+    ],
+    [
+      'run_automation.seed',
+      'Prueba sin envíos la automatización «Alerta temprana de presupuesto sobre 85%» para toda la constructora',
+      'preview',
+      /Guardar prueba en el historial, sin envíos/,
+    ],
+    [
+      'lookahead_review.seed',
+      'Aprueba en CORD-01 la sugerencia «Confirmación de entrega de WC Cerámico Completo» del checklist de la partida B-S2 del plan de tres semanas',
+      'preview|missing',
+      /Aprobar.*Confirmación de entrega de WC/i,
+    ],
+    [
+      'lookahead_unblock.seed',
+      'En el plan de tres semanas de CORD-01 marca como liberada la restricción «Cerámica de piso y muro terminada y fraguada (Semana 1)» de la partida B-S2',
+      'preview|missing',
+      /Cerámica de piso y muro terminada[\s\S]*libera/i,
+    ],
     ['select_project', 'Quiero que tomes CORD-01 como obra de referencia a partir de ahora', 'answer', /CORD-01/],
     [
       'inspect_project.selected',
@@ -260,6 +290,11 @@ export const scenarios = {
     ['logout', 'Quisiera salir de mi cuenta y cerrar la sesión actual', 'preview', /sesión/],
   ],
   jefe: [
+    [
+      'update_automation.global-denied',
+      'Pausa la regla global «Alerta temprana de presupuesto sobre 85%»',
+      'denied',
+    ],
     ['inspect_project.chief', 'Me gustaría ver el stock actual de CORD-01, por favor', 'answer', /SAN-WC-01/],
     [
       'request_material',

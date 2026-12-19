@@ -26,4 +26,4 @@ The [workflows](assistant-workflows.mjs) exercise confirmations with a one-use r
 
 ## Editing the catalog
 
-After changing a client tool schema, run `node front/scripts/assistant-catalog.mjs` and update the corresponding scenarios. Run the frontend and backend tests and type checks before repeating the real-provider suites. The standard offline regression remains separate and uses no paid model.
+After changing a client tool schema, run `(cd front && node scripts/assistant-catalog.mjs)` and update the corresponding scenarios. Run the frontend and backend tests and type checks before repeating the real-provider suites. The standard offline regression remains separate and uses no paid model.

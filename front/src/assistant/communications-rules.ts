@@ -6,7 +6,7 @@ import {
 } from '../lib/api';
 import { findOne, normalize, tool, type Context, type Tool } from './tools';
 import { buildRuleDraft, create, edit } from './automation-draft';
-import { canWrite, lines, list, project, ref, scope, splitScope } from './communications-common';
+import { canWrite, lines, list, ownedBy, project, recordProject, ref, scope, splitScope } from './communications-common';
 
 const path = '/automatizaciones';
 function state(rule: UpsertAutomationPayload) {
@@ -32,8 +32,16 @@ function describeRule(ctx: Context, rule: UpsertAutomationPayload, catalog: Auto
   );
 }
 
-async function existingRule(ctx: Context, name: string, project?: string) {
-  return findOne(await api.listAutomations(scope(ctx, project)), name, r => [r.name, r.id, r.starterKey], 'regla');
+async function scopedRules(ctx: Context, project?: string | null, editing = false) {
+  const projectId = scope(ctx, project);
+  const items = await api.listAutomations(projectId);
+  // Global rules can run for one project. Editing a rule changes the owner’s
+  // configuration, so never edit a company rule via a project-scoped request.
+  return ownedBy(items, project === null ? null : editing ? projectId : undefined);
+}
+
+async function existingRule(ctx: Context, name: string, project?: string | null, editing = false) {
+  return findOne(await scopedRules(ctx, project, editing), name, r => [r.name, r.id, r.starterKey], 'regla');
 }
 
 async function unchanged(rule: AutomationRuleItem) {
@@ -49,7 +57,7 @@ function summary(run: AutomationRunResult) {
 }
 
 async function draft(ctx: Context, args: z.infer<typeof create> | z.infer<typeof edit>) {
-  const current = 'rule' in args ? await existingRule(ctx, args.rule, args.project) : undefined;
+  const current = 'rule' in args ? await existingRule(ctx, args.rule, args.project, true) : undefined;
   const moveTo = 'rule' in args ? args.moveTo : args.project;
   const projectId = current && moveTo === undefined ? current.projectId : moveTo === null ? null : ctx.project(moveTo).id;
   if (!args.preview) {
@@ -96,13 +104,13 @@ export const automationTools: Tool[] = [
     }, (_, n) => /^(?:(?:lista|muestra|muestrame|dame) (?:las )?)?(?:plantillas|catalogo) de automatizaciones$/.test(n) ? {} : undefined),
 
   tool('list_automations', 'Consultar reglas de automatización. rule muestra sus condiciones y acciones.',
-    z.object({ project, rule: ref.optional(), enabled: z.boolean().optional() }),
+    z.object({ project: recordProject, rule: ref.optional(), enabled: z.boolean().optional() }),
     async (ctx, args) => {
       if (args.rule) {
         const rule = await existingRule(ctx, args.rule, args.project);
         return { path, text: describeRule(ctx, rule, await api.automationsCatalog()) };
       }
-      const items = await api.listAutomations(scope(ctx, args.project));
+      const items = await scopedRules(ctx, args.project);
       const rows = items.filter(r => args.enabled === undefined || r.enabled === args.enabled)
         .map(r => ({ name: r.name, detail: [r.projectName || 'Global', state(r)].join(' · ') }));
       if (!rows.length) return { path, text: 'No encontré reglas para esa consulta.' };
@@ -124,9 +132,9 @@ export const automationTools: Tool[] = [
       const m = value.match(/^(activa|desactiva|pausa) (?:la )?(?:regla|automatizaci[oó]n) (.+)$/iu);
       if (m) return { project, rule: m[2], enabled: normalize(m[1]) === 'activa' };
     }),
-  tool('delete_automation', 'Eliminar una automatización identificada por nombre o ID.', z.object({ project, rule: ref }),
+  tool('delete_automation', 'Eliminar una automatización identificada por nombre o ID.', z.object({ project: recordProject, rule: ref }),
     async (ctx, args) => {
-      const rule = await existingRule(ctx, args.rule, args.project);
+      const rule = await existingRule(ctx, args.rule, args.project, true);
       canWrite(ctx.user, rule.projectId);
       return {
         text: `Eliminar «${rule.name}» de ${rule.projectName || 'toda la constructora'} · ${rule.id}`, animation: 'alert',
@@ -143,7 +151,7 @@ export const automationTools: Tool[] = [
     }),
 
   tool('run_automation', 'Probar regla guardada sin enviar (dryRun), ejecutar con efectos reales (live) o generar gestiones simuladas (simulateReply).',
-    z.object({ project, rule: ref, mode: z.enum(['dryRun', 'live', 'simulateReply']), ignoreWorkingHours: z.boolean().optional() }),
+    z.object({ project: recordProject, rule: ref, mode: z.enum(['dryRun', 'live', 'simulateReply']), ignoreWorkingHours: z.boolean().optional() }),
     async (ctx, args) => {
       const rule = await existingRule(ctx, args.rule, args.project);
       const projectId = rule.projectId || scope(ctx, args.project);

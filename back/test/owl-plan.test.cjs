@@ -608,3 +608,35 @@ test('updates cannot grant company-wide permissions from contact details, and nu
   );
   assert.deepEqual(edit.args, settings);
 });
+
+test('a global rule or contact lookup is distinct from a transfer and a project named in quotes', async () => {
+  for (const project of ['global', 'Toda la constructora', null, undefined]) {
+    const result = await planCommand(
+      { ...request, message: 'Pausa la automatización global «Entregas»' },
+      provider(proposal('update_automation', { rule: 'Entregas', project, moveTo: null, enabled: false })),
+    );
+    assert.deepEqual(result.args, { rule: 'Entregas', project: null, enabled: false });
+  }
+  const lookup = await planCommand(
+    { ...request, message: 'Quita al proveedor global Ana' },
+    provider(proposal('delete_contact', { contact: 'Ana', project: 'Global' })),
+  );
+  assert.deepEqual(lookup.args, { contact: 'Ana', project: null });
+  const create = await planCommand(
+    { ...request, message: 'Crea el contacto global Ana con correo ana@example.invalid' },
+    provider(proposal('create_contact', { name: 'Ana', project: 'Global', email: 'ana@example.invalid' })),
+  );
+  assert.equal(create.args.project, null);
+  const brand = await planCommand(
+    { ...request, message: 'Agrega al proveedor Global Acero con correo ventas@example.invalid' },
+    provider(proposal('create_contact', { name: 'Global Acero', email: 'ventas@example.invalid', project: null })),
+  );
+  assert.equal(brand.args.project, undefined);
+  const named = await planCommand(
+    { ...request, message: 'Desactiva la regla «Control global» en CORD-01' },
+    provider(
+      proposal('update_automation', { rule: 'Control global', project: 'CORD-01', moveTo: null, enabled: false }),
+    ),
+  );
+  assert.deepEqual(named.args, { rule: 'Control global', project: 'CORD-01', enabled: false });
+});

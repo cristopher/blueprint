@@ -208,6 +208,51 @@ export default async function workflows(browser, origin, include = /.*/) {
       const after = await admin('list_contacts', 'Busca el contacto ' + name + ' en el directorio de CORD-01');
       assert.doesNotMatch(after.text, new RegExp(suffix + '@example', 'i'));
     });
+    await run('global-contact', async () => {
+      const name = 'Central ' + suffix;
+      const email = 'central' + suffix.toLowerCase() + '@example.invalid';
+      const created = await admin(
+        'create_contact',
+        'Registra un proveedor global para toda la constructora llamado ' + name + ' con correo ' + email,
+        { check: /Toda la constructora/i },
+      );
+      assert.equal(created.data.projectId, null);
+      const edit = 'Cambia la especialidad del proveedor global «' + name + '» a Herramientas';
+      await step('jefe', 'update_contact', edit, { expect: 'denied' });
+      const updated = await admin('update_contact', edit, { check: /Herramientas/ });
+      assert.equal(updated.data.id, created.data.id);
+      assert.equal(updated.data.projectId, null);
+      assert.equal(updated.data.email, email);
+      assert.equal(updated.data.specialty, 'Herramientas');
+      const removed = await admin('delete_contact', 'Quita del directorio al proveedor global «' + name + '»');
+      assert.ok(removed.request.url().endsWith('/' + created.data.id));
+    });
+    await run('global-rule', async () => {
+      const name = 'Margen ' + suffix;
+      const created = await admin(
+        'create_automation',
+        'Crea para toda la constructora la automatización global pausada «' +
+          name +
+          '». Cuando una cuenta supere el 92% del presupuesto, muestra una alerta en pantalla.',
+        { check: /Toda la constructora.*Inactiva/i },
+      );
+      assert.equal(created.data.projectId, null);
+      assert.equal(created.data.enabled, false);
+      const edit = 'Cambia solo la descripción de la regla global «' + name + '» a «Revisión de costos»';
+      await step('jefe', 'update_automation', edit, { expect: 'denied' });
+      const updated = await admin('update_automation', edit, { check: /Revisión de costos/i });
+      assert.equal(updated.data.id, created.data.id);
+      assert.equal(updated.data.projectId, null);
+      assert.equal(updated.data.enabled, false);
+      assert.equal(updated.data.trigger.params.minUsagePct, 92);
+      const trial = await admin('run_automation', 'Haz una prueba sin envíos de la regla global «' + name + '»', {
+        check: /Todas las obras visibles/,
+      });
+      assert.ok(trial.request.postDataJSON().dryRun);
+      assert.equal(trial.request.postDataJSON().projectId, undefined);
+      const removed = await admin('delete_automation', 'Elimina la automatización global «' + name + '»');
+      assert.ok(removed.request.url().endsWith('/' + created.data.id));
+    });
     await run('team', async () => {
       const email = 'operadora' + suffix.toLowerCase() + '@example.invalid';
       await step(
