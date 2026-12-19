@@ -27,6 +27,10 @@ export default async function workspaceQA(page, origin) {
 
   for (const status of [200, 503]) {
     await navigate('Consultas rápidas');
+    const suggestion = page.getByRole('button', { name: /cuentas presupuestarias/ });
+    await suggestion.waitFor();
+    assert.doesNotMatch(await suggestion.innerText(), /Cordillera/);
+    assert.match(await suggestion.innerText(), /Obra Inicial|Obra guardada/);
     const endpoint = api + 'projects';
     const release = Promise.withResolvers();
     const captured = Promise.withResolvers();
@@ -103,5 +107,8 @@ export default async function workspaceQA(page, origin) {
   assert.equal(await heading.count(), 0);
   await click('Reintentar');
   await page.getByRole('heading', { name: 'Obra Puerto' }).waitFor();
+  await navigate('Consultas rápidas');
+  await page.getByRole('button', { name: /cuentas presupuestarias de Obra Puerto/ }).waitFor();
+  assert.doesNotMatch(await page.locator('main').innerText(), /Cordillera|Obra guardada/);
   return 'Workspace checks passed · delayed responses, partial legacy schedules and account isolation after failed refresh';
 }

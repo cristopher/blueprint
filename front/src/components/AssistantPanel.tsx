@@ -4,10 +4,11 @@ import { api } from '../lib/api';
 
 import { openHseReport } from '../lib/hse';
 
-const QUICK_PROMPTS = [
+const quickPrompts = (name?: string) => [
   '¿Qué obra tiene mayor exposición hoy en días, CLP y UF?',
   '¿Qué trabas activas tenemos y qué decisiones con folio aprobó jefatura?',
-  '¿Cuál es el saldo de las 7 cuentas presupuestarias de Edificio Oficinas Cordillera?',
+  name ? `¿Cuál es el saldo de las 7 cuentas presupuestarias de ${name}?`
+    : '¿Cómo consulto las cuentas presupuestarias de una obra?',
 ];
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -146,7 +147,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-4">
           <h3 className="text-[15px] font-semibold text-[#17191C]">Preguntar sobre mi constructora</h3>
           <div className="flex flex-wrap gap-1.5">
-            {QUICK_PROMPTS.map((prompt) => (
+            {quickPrompts(defaultProjectName).map((prompt) => (
               <button
                 key={prompt}
                 type="button"
