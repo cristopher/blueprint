@@ -55,6 +55,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 * **Base de datos y semilla (`back/packages/database/`):**
   * PostgreSQL 16 + Prisma (`Tenant`, `User`, `RefreshToken`, `Project`, `ProjectBuilding`, `UserProjectRole`, `BudgetAccount`, `ResourceItem`, `InventoryStock`, `PurchaseOrder`, `SiteEvent`, `AuditLog`).
   * Semilla idempotente (`AUTO_SEED_DEMO=true`) con 2 constructoras aisladas para pruebas.
+* **Planificación y costos (D02)** en [`@destraba/shared`](back/packages/shared/src/index.ts). El motor calcula la ruta crítica y compara escenarios en memoria. La API y las pantallas aún no lo invocan.
 
 ### Frontend (`front/`)
 * **Login y creación de constructora:** acceso con correo/contraseña, registro de nueva constructora y accesos rápidos a cuentas de prueba.
@@ -62,6 +63,35 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 * **Equipo y permisos:** listado de usuarios de la constructora, alta de usuarios y cambio de roles según permisos.
 * **WhatsApp de obra:** estado en vivo, render del código QR escaneable, envío de mensajes de prueba y bandeja de mensajes recibidos.
 * **Consultas rápidas:** consulta a las obras del tenant y probador de clasificación de avisos de terreno conectados al backend IA.
+
+---
+
+## Probar el motor de planificación y costos
+
+Con las dependencias de `back/` instaladas, ejecuta este ejemplo desde la raíz. Usa los [datos ficticios de Norte](back/test/fixtures/norte.cjs) sin conectarse a PostgreSQL, Redis, WhatsApp ni IA.
+
+```sh
+cd back
+npm run build --workspace=@destraba/shared
+node --test test/d02-*.test.cjs
+node <<'JS'
+const { schedule, simulate } = require('@destraba/shared');
+const { norteFixture } = require('./test/fixtures/norte.cjs');
+const { input, steel, express } = norteFixture();
+console.log(schedule(input.baseline).criticalWbs); // A, B, D
+const result = simulate({ ...input, constraints: [steel], intervention: express });
+if (result.status === 'FORECAST') {
+  console.log(result.withoutAction.totalClp, result.totalClp, result.projectedBenefitClp);
+  // 3600000 1600000 2000000
+}
+JS
+```
+
+- [`schedule(plan)`](back/packages/shared/src/planning/contracts.ts) usa días corridos, fechas locales `AAAA-MM-DD`, intervalos `[inicio, fin)` y relaciones fin a inicio sin desfase. La duración cero representa un hito. Para una tarea comenzada, los días restantes se cuentan desde el inicio de `statusDate`. Para una terminada se conserva su fin real exclusivo. Las fechas tardías y holguras son analíticas y no modifican los hechos.
+- [`simulate(input)`](back/packages/shared/src/finance/contracts.ts) compara una línea base y un plan vigente de la misma obra. El llamador debe autorizar y seleccionar los datos de esa obra. Cada restricción confirmada aporta una fecha mínima absoluta. Para simular una recuperación se necesita la versión citada en la base o el vigente. Las restricciones verificadas dejan de afectar el cálculo. Una compuerta sin fecha o partida devuelve `BLOCKED` y montos nulos. Las demás restricciones incompletas aparecen en `unmodeledConstraintIds`.
+- Los costos son cadenas de pesos enteros. `approvedCosts` incluye una entrada por decisión y `actualCostClp` sustituye el costo estimado cuando se conoce el total real. La intervención propuesta debe ser nueva. El beneficio es proyectado y puede ser negativo. `budgetBalanceClp` exige el compromiso abierto y devuelve `null` si falta un monto.
+- El llamador entrega la tasa en pesos por UF con fecha y fuente. Si falta o corresponde a otra fecha, `ufStatus` devuelve `PENDING` y se conserva el cálculo en CLP. `clpToUf` redondea a dos decimales y `ufToClp` al peso, con mitades alejadas de cero.
+- Las entradas mal formadas producen `ZodError`. Un ciclo, una referencia inexistente, versiones contradictorias o una recuperación imposible producen `RangeError`.
 
 ---
 
