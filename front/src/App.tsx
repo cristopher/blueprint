@@ -47,6 +47,7 @@ export function App() {
 
   function navigate(next: string, section: NavTab = 'projects') {
     if (next !== window.location.pathname) history.pushState({ section }, '', next);
+    else history.replaceState({ section }, '', next);
     setTab(section);
     setPath(next);
     window.scrollTo(0, 0);

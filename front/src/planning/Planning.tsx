@@ -167,8 +167,12 @@ function Project({ client, path, navigate, id, decisionPage }: Props & { id: str
           } catch { setError('No pudimos revisar la restricción. Vuelve a intentarlo.'); }
         }}>{reviewed ? 'Revisión guardada en la demo' : 'Confirmar partida'}</button>}
       </div>
-      {wbs === 'C' && <p className="slack-note">
-        La pintura usa los {days(scenario.baseline.floatDays.C)} de holgura y mantiene la fecha de entrega.
+      {wbs === 'C' && <p className="slack-note" aria-live="polite">
+        {preview.forecast.floatDays.C === 0
+          ? `La pintura usa los ${days(preview.baseline.floatDays.C)} de holgura y mantiene la fecha de entrega.`
+          : preview.forecast.floatDays.C === preview.baseline.floatDays.C
+            ? `La pintura conserva los ${days(preview.forecast.floatDays.C)} de holgura. La fecha de entrega no cambia.`
+            : `A la pintura le queda ${days(preview.forecast.floatDays.C)} de holgura. La fecha de entrega no cambia.`}
       </p>}
       {error && <p role="alert">{error}</p>}
       {!decisionPage && <div className="facts" aria-live="polite">

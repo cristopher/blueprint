@@ -20,6 +20,10 @@ export default async function planningQA(page, origin = 'http://127.0.0.1:55174'
   };
   await page.goto(origin);
   await login('admin@andes.cl');
+  await btn('Equipo y permisos').click();
+  await btn('Planificación').click();
+  await page.goBack();
+  assert.equal(await page.locator('header h1').innerText(), 'Equipo y permisos');
   await btn('Planificación').click();
   await page.waitForURL(origin + '/portafolio');
   await see('Datos simulados');
@@ -47,6 +51,7 @@ export default async function planningQA(page, origin = 'http://127.0.0.1:55174'
     await page.setViewportSize({ width, height: 900 });
     await btn('C · Pintura').click();
     await see('-$400.000');
+    await see('La pintura conserva los 2 días de holgura. La fecha de entrega no cambia.');
     await see('20 dic');
     await btn('B · Losa').click();
     await see('$2.000.000');
@@ -65,6 +70,17 @@ export default async function planningQA(page, origin = 'http://127.0.0.1:55174'
   assert.equal(await page.locator('.facts b').last().innerText(), '$2.900.000');
   await btn('Ver decisión').click();
   await see('$700.000');
+  await btn('Reiniciar demo').click();
+  await btn('C · Pintura').click();
+  await btn('Restar un día').click();
+  await see('A la pintura le queda 1 día de holgura. La fecha de entrega no cambia.');
+  await btn('Restar un día').click();
+  await see('La pintura usa los 2 días de holgura y mantiene la fecha de entrega.');
+  await btn('Sumar un día').click();
+  await btn('Aprobar').click();
+  await btn('Volver a la obra').click();
+  await see('A la pintura le queda 1 día de holgura. La fecha de entrega no cambia.');
+  await btn('Ver decisión').click();
   await btn('Reiniciar demo').click();
   await btn('Rechazar').click();
   await see('Flete rechazado');
