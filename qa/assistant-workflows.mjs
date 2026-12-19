@@ -168,7 +168,9 @@ export default async function workflows(browser, origin, include = /.*/) {
       await admin('edit_building', 'Cambia el edificio BR-81 de la obra ' + code + ' a 12 pisos', {
         check: /12 pisos/,
       });
-      await admin('inspect_project', '¿Qué edificios hay en la obra ' + code + '?', { check: /BR-81.*12 pisos/ });
+      await admin('inspect_project', '¿Qué edificios hay en la obra ' + code + '?', {
+        check: /BR-81(?:\s+·)?\s+Brisa · 12 pisos\b/,
+      });
       await admin('delete_building', 'Elimina el edificio BR-81 de la obra ' + code, { check: /BR-81/ });
       const after = await admin('inspect_project', 'Lista los edificios de la obra ' + code);
       assert.doesNotMatch(after.text, /BR-81/);
