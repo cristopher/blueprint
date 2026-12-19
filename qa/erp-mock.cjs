@@ -109,4 +109,4 @@ function createErpMock() {
 }
 
 module.exports = { createErpMock };
-if (require.main === module) createErpMock().listen(3910);
+if (require.main === module) createErpMock().listen(Number(process.env.PORT || '3910'));

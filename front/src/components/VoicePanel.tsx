@@ -256,9 +256,16 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
 
       <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-6">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-[15px] font-semibold text-[#17191C]">
-            Llamadas recientes, transcripciones y logs
-          </h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-[15px] font-semibold text-[#17191C]">
+              Llamadas recientes, transcripciones y registros
+            </h3>
+            {status && (status.transportMode === 'sim' || !status.configured) && (
+              <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[11px] font-medium">
+                Modo simulado (sin telefonía real)
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={loadStatus}

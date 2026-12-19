@@ -47,6 +47,28 @@ const COST_CLP_RE = /^(0|[1-9]\d{0,14})$/;
 const DECISION_PATH_RE = /^\/obras\/([^/]+)\/decisiones\/([^/]+)\/?$/;
 const PROJECT_PATH_RE = /^\/obras\/([^/]+)\/?$/;
 
+function humanizeAuditAction(action: string): string {
+  const map: Record<string, string> = {
+    AGENT_MISSION_GOAL_ACHIEVED: 'Gestión agéntica: objetivo logrado',
+    AGENT_MISSION_ESCALATED_INTERNAL: 'Gestión agéntica: escalado al jefe de obra',
+    AGENT_MISSION_CREATED: 'Gestión agéntica iniciada',
+    WEEKLY_PLAN_UPLOADED: 'Plan semanal validado',
+    WEEKLY_ALERT_APPROVED: 'Despacho autorizado',
+    WEEKLY_ALERT_DISMISSED: 'Alerta descartada',
+    PLANNING_DECISION_APPROVED: 'Decisión aprobada con visto bueno',
+    PLANNING_DECISION_REJECTED: 'Alternativa rechazada',
+    HSE_ALERT_CREATED: 'Alerta de seguridad (HSE) registrada',
+    PROJECT_CREATED: 'Obra creada',
+  };
+  return map[action] || action.replace(/_/g, ' ').toLowerCase();
+}
+
+function humanizeFolio(folio: string | null | undefined): string {
+  if (!folio) return 'Registro';
+  if (folio.startsWith('MIS-')) return `Gestión #${folio.slice(4)}`;
+  return folio;
+}
+
 function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return 'Sin fecha';
   const d = new Date(`${iso}T12:00:00Z`);
@@ -725,7 +747,18 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                 <div className="text-[16px] font-semibold text-[#17191C] mt-0.5">
                   {formatClpString(proj.scenario.totalClp)}
                 </div>
-                <div className="text-[11px] text-[#6B7280]">{formatUf(proj.scenario.totalUf)}</div>
+                <div className="text-[11px] text-[#6B7280]">
+                  {formatUf(proj.scenario.totalUf)}
+                  {proj.scenario.delayDays > 0 && (
+                    <>
+                      {' · '}
+                      {proj.scenario.delayDays}d × {formatClpString(proj.siteFixedDailyClp)}
+                    </>
+                  )}
+                  {BigInt(proj.scenario.interventionClp || '0') > 0n && (
+                    <> + {formatClpString(proj.scenario.interventionClp)} medidas</>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -744,9 +777,9 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                 <tr>
                   <th className="py-2 px-3 font-medium">Cuenta</th>
                   <th className="py-2 px-3 font-medium">Presupuesto</th>
-                  <th className="py-2 px-3 font-medium">Comprometido</th>
+                  <th className="py-2 px-3 font-medium">Comprometido abierto</th>
                   <th className="py-2 px-3 font-medium">Devengado</th>
-                  <th className="py-2 px-3 font-medium">Saldo</th>
+                  <th className="py-2 px-3 font-medium">Saldo disponible</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECEAE3]">
@@ -812,10 +845,10 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                     className="p-2 rounded bg-[#FAF9F6] border border-[#ECEAE3] text-[11.5px] flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
-                      <span className="font-mono font-semibold text-[#132347] mr-1.5">
-                        {log.folio || 'LOG'}
+                      <span className="font-semibold text-[#132347] mr-1.5">
+                        {humanizeFolio(log.folio)}
                       </span>
-                      <span className="text-[#17191C]">{log.action}</span>
+                      <span className="text-[#17191C]">{humanizeAuditAction(log.action)}</span>
                       {log.entryHash && (
                         <div className="font-mono text-[10px] text-[#6B7280] truncate">
                           hash: {log.entryHash.slice(0, 16)}…

@@ -9,7 +9,7 @@ export function mockErpUrl(
   env: NodeJS.ProcessEnv = process.env,
 ) {
   const url = env.ERP_MOCK_URL?.trim();
-  if (!url || !/^http:\/\/(erp-mock|localhost|127\.0\.0\.1):\d{1,5}$/.test(url)) return;
+  if (!url || !/^http:\/\/(erp-mock(\.railway\.internal)?|localhost|127\.0\.0\.1):\d{1,5}$/.test(url)) return;
   if (!demoEnabled(env) || !ERP_ROLES.some(role => role === user.tenantRole)) return;
   if (user.tenantSlug === 'andes' && project.status === 'ACTIVE' &&
       project.code === 'CORD-01' && project.demoKey === 'norte') return url;

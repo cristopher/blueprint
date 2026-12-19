@@ -468,4 +468,83 @@ export class AiService {
       return { status: 'FAILED', model: modelName };
     }
   }
+
+  async suggestChecklistConstraints(input: {
+    taskName: string;
+    weekNumber: number;
+    executionMode: 'POR_LA_CASA' | 'SUBCONTRATISTA';
+    existingTitles: string[];
+    erpContext: string;
+  }): Promise<
+    Array<{
+      category: 'MATERIALES' | 'MANO_DE_OBRA' | 'SEGURIDAD' | 'TERRENO' | 'ARQUITECTURA';
+      title: string;
+      detail: string;
+      recommendedAction:
+        | 'VERIFY_ERP'
+        | 'WHATSAPP_SUBCONTRACTOR'
+        | 'CALL_SUBCONTRACTOR'
+        | 'CALL_FIELD_CHIEF'
+        | 'WHATSAPP_FIELD_CHIEF';
+    }> | null
+  > {
+    if (!process.env.OPENAI_API_KEY?.trim()) {
+      return null;
+    }
+
+    try {
+      const { model } = this.getModel();
+      const SuggestionOutputSchema = z.object({
+        suggestions: z
+          .array(
+            z.object({
+              category: z.enum([
+                'MATERIALES',
+                'MANO_DE_OBRA',
+                'SEGURIDAD',
+                'TERRENO',
+                'ARQUITECTURA',
+              ]),
+              title: z.string().min(4).max(120),
+              detail: z.string().min(6).max(260),
+              recommendedAction: z.enum([
+                'VERIFY_ERP',
+                'WHATSAPP_SUBCONTRACTOR',
+                'CALL_SUBCONTRACTOR',
+                'CALL_FIELD_CHIEF',
+                'WHATSAPP_FIELD_CHIEF',
+              ]),
+            }),
+          )
+          .min(1)
+          .max(4),
+      });
+
+      const { object } = await generateObject({
+        model,
+        schema: SuggestionOutputSchema,
+        abortSignal: AbortSignal.timeout(18_000),
+        system: [
+          'Eres Destraba, experto en Last Planner System (LPS) y control de restricciones en obras de construcción en Chile.',
+          'Dado una tarea de planificación a 3 semanas, sugiere entre 2 y 3 restricciones concretas que FALTAN en el checklist actual y que podrían trabar el inicio el lunes si no se liberan antes del viernes.',
+          'No repitas restricciones que ya estén en la lista existente.',
+          'Usa lenguaje real de obra en Chile (ej. fragüe, partida de cerámica, charla de inducción esmeril, iluminación provisoria, prueba de estanqueidad, confirmación de subcontratista).',
+        ].join(' '),
+        prompt: [
+          `Tarea (Semana ${input.weekNumber}): ${input.taskName}`,
+          `Modalidad de ejecución: ${input.executionMode === 'SUBCONTRATISTA' ? 'Subcontratista' : 'Por la casa (mano de obra directa)'}`,
+          `Contexto ERP (Presupuesto / Stock): ${input.erpContext || 'Sin cruce previo'}`,
+          `Restricciones ya presentes en el checklist:\n${input.existingTitles.map((t) => `- ${t}`).join('\n') || '(ninguna)'}`,
+          'Genera 2 o 3 restricciones complementarias de alto valor operativo.',
+        ].join('\n\n'),
+      });
+
+      return object.suggestions;
+    } catch (err) {
+      this.logger.warn(
+        `Fallback en suggestChecklistConstraints: ${err instanceof Error ? err.message : 'desconocido'}`,
+      );
+      return null;
+    }
+  }
 }

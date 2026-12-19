@@ -1,0 +1,1134 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  Building2,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Compass,
+  Database,
+  HardHat,
+  Layers,
+  Loader2,
+  MessageSquare,
+  Package,
+  PhoneCall,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Upload,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  api,
+  formatClp,
+  type LookaheadChecklistTemplate,
+  type LookaheadConstraintCategory,
+  type LookaheadConstraintItem,
+  type LookaheadExecutionMode,
+  type LookaheadPlanRecord,
+  type LookaheadReleaseStatus,
+  type LookaheadUnblockAction,
+  type ProjectItem,
+} from '../lib/api';
+
+interface LookaheadPlanningPanelProps {
+  projects: ProjectItem[];
+}
+
+const CATEGORY_META: Record<
+  LookaheadConstraintCategory,
+  { label: string; Icon: typeof Package; pillClass: string }
+> = {
+  MATERIALES: {
+    label: 'Materiales · ERP',
+    Icon: Package,
+    pillClass: 'bg-[#EEF2FF] text-[#1E3A8A] border-[#C7D2FE]',
+  },
+  MANO_DE_OBRA: {
+    label: 'Mano de obra',
+    Icon: Users,
+    pillClass: 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]',
+  },
+  SEGURIDAD: {
+    label: 'Seguridad (HSE)',
+    Icon: HardHat,
+    pillClass: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]',
+  },
+  TERRENO: {
+    label: 'Condiciones terreno',
+    Icon: Wrench,
+    pillClass: 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]',
+  },
+  ARQUITECTURA: {
+    label: 'Arquitectura / Método',
+    Icon: Compass,
+    pillClass: 'bg-[#F5F3FF] text-[#5B21B6] border-[#DDD6FE]',
+  },
+};
+
+const STATUS_META: Record<
+  LookaheadReleaseStatus,
+  { label: string; badgeClass: string; dotClass: string }
+> = {
+  LIBERADA: {
+    label: 'Liberada',
+    badgeClass: 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]',
+    dotClass: 'bg-[#10B981]',
+  },
+  EN_GESTION: {
+    label: 'En gestión agéntica',
+    badgeClass: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
+    dotClass: 'bg-[#3B82F6]',
+  },
+  BLOQUEADA: {
+    label: 'Bloqueada',
+    badgeClass: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]',
+    dotClass: 'bg-[#EF4444]',
+  },
+  PENDIENTE: {
+    label: 'Pendiente',
+    badgeClass: 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]',
+    dotClass: 'bg-[#F59E0B]',
+  },
+};
+
+const ACTION_LABELS: Record<LookaheadUnblockAction, string> = {
+  VERIFY_ERP: 'Consultar ERP',
+  CALL_SUPPLIER: 'Llamar proveedor / bodega',
+  WHATSAPP_SUBCONTRACTOR: 'WhatsApp subcontratista',
+  CALL_SUBCONTRACTOR: 'Llamar subcontratista',
+  CALL_FIELD_CHIEF: 'Llamar Jefe de Obra',
+  WHATSAPP_FIELD_CHIEF: 'WhatsApp Jefe de Obra',
+  MARK_RELEASED: 'Marcar liberada',
+};
+
+function getQuickActions(
+  item: LookaheadConstraintItem,
+  executionMode: LookaheadExecutionMode,
+): LookaheadUnblockAction[] {
+  if (item.category === 'MATERIALES') {
+    return ['VERIFY_ERP', 'CALL_SUPPLIER', 'MARK_RELEASED'];
+  }
+  if (item.category === 'MANO_DE_OBRA') {
+    return executionMode === 'SUBCONTRATISTA'
+      ? ['WHATSAPP_SUBCONTRACTOR', 'CALL_SUBCONTRACTOR', 'CALL_FIELD_CHIEF', 'MARK_RELEASED']
+      : ['CALL_FIELD_CHIEF', 'WHATSAPP_FIELD_CHIEF', 'MARK_RELEASED'];
+  }
+  return ['CALL_FIELD_CHIEF', 'WHATSAPP_FIELD_CHIEF', 'MARK_RELEASED'];
+}
+
+export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps) {
+  const [projectId, setProjectId] = useState(projects[0]?.id || '');
+  const [plan, setPlan] = useState<LookaheadPlanRecord | null>(null);
+  const [templates, setTemplates] = useState<LookaheadChecklistTemplate[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>('');
+  const [loading, setLoading] = useState(true);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+
+  // Manual constraint form state
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newCategory, setNewCategory] = useState<LookaheadConstraintCategory>('ARQUITECTURA');
+  const [newTitle, setNewTitle] = useState('');
+  const [newDetail, setNewDetail] = useState('');
+  const [newSaveToTemplate, setNewSaveToTemplate] = useState(true);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!projectId && projects[0]?.id) {
+      setProjectId(projects[0].id);
+    }
+  }, [projectId, projects]);
+
+  const loadData = useCallback(async (targetProjectId: string) => {
+    if (!targetProjectId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [plans, tpls] = await Promise.all([
+        api.listLookaheadPlans(targetProjectId),
+        api.listLookaheadTemplates(),
+      ]);
+      setTemplates(tpls);
+      const current = plans[0] || null;
+      setPlan(current);
+      if (current?.tasks.length) {
+        setSelectedTaskId((prev) =>
+          current.tasks.some((t) => t.id === prev) ? prev : current.tasks[0].id,
+        );
+      } else {
+        setSelectedTaskId('');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (projectId) {
+      void loadData(projectId);
+    }
+  }, [projectId, loadData]);
+
+  const selectedTask = useMemo(
+    () => plan?.tasks.find((t) => t.id === selectedTaskId) || plan?.tasks[0] || null,
+    [plan, selectedTaskId],
+  );
+
+  const stats = useMemo(() => {
+    if (!plan) {
+      return { total: 0, released: 0, inProgress: 0, blocked: 0, pendingReview: 0, pct: 0 };
+    }
+    let total = 0;
+    let released = 0;
+    let inProgress = 0;
+    let blocked = 0;
+    let pendingReview = 0;
+
+    for (const task of plan.tasks) {
+      for (const c of task.constraints) {
+        if (c.approvalStatus === 'REJECTED') continue;
+        if (c.approvalStatus === 'PENDING_REVIEW') {
+          pendingReview += 1;
+          continue;
+        }
+        total += 1;
+        if (c.releaseStatus === 'LIBERADA') released += 1;
+        else if (c.releaseStatus === 'EN_GESTION') inProgress += 1;
+        else if (c.releaseStatus === 'BLOQUEADA') blocked += 1;
+      }
+    }
+    return {
+      total,
+      released,
+      inProgress,
+      blocked,
+      pendingReview,
+      pct: total > 0 ? Math.round((released / total) * 100) : 0,
+    };
+  }, [plan]);
+
+  const learnedTotal = useMemo(
+    () => templates.reduce((acc, t) => acc + t.learnedCount, 0),
+    [templates],
+  );
+
+  async function handleLoadBathroomDemo() {
+    if (!projectId) return;
+    setBusyKey('demo');
+    setError(null);
+    setBanner(null);
+    try {
+      const created = await api.createBathroomDemoPlan(projectId);
+      setPlan(created);
+      setSelectedTaskId(created.tasks[0]?.id || '');
+      const tpls = await api.listLookaheadTemplates();
+      setTemplates(tpls);
+      setBanner(
+        'Planificación de 3 semanas (Terminación Baño) cargada, cruzada con ERP y enriquecida con sugerencias IA.',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar la demo.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleFileUpload(file: File | null) {
+    if (!file || !projectId) return;
+    setBusyKey('upload');
+    setError(null);
+    setBanner(null);
+    try {
+      const created = await api.uploadLookaheadPlan(projectId, file);
+      setPlan(created);
+      setSelectedTaskId(created.tasks[0]?.id || '');
+      const tpls = await api.listLookaheadTemplates();
+      setTemplates(tpls);
+      setBanner(
+        `Planificación "${file.name}" procesada: ${created.tasks.length} tareas con checklist de restricciones y cruce ERP.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo procesar el archivo.');
+    } finally {
+      setBusyKey(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
+  async function handleModeChange(mode: LookaheadExecutionMode) {
+    if (!plan || !selectedTask || selectedTask.executionMode === mode) return;
+    setBusyKey(`mode:${selectedTask.id}`);
+    setError(null);
+    try {
+      const updated = await api.updateLookaheadTaskMode(plan.id, selectedTask.id, mode);
+      setPlan(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar la modalidad.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleReview(
+    constraintId: string,
+    decision: 'APPROVE' | 'REJECT',
+  ) {
+    if (!plan || !selectedTask) return;
+    setBusyKey(`review:${constraintId}`);
+    setError(null);
+    try {
+      const updated = await api.reviewLookaheadConstraint(
+        plan.id,
+        selectedTask.id,
+        constraintId,
+        decision,
+        true,
+      );
+      setPlan(updated);
+      const tpls = await api.listLookaheadTemplates();
+      setTemplates(tpls);
+      if (decision === 'APPROVE') {
+        setBanner('Restricción aprobada y guardada en la plantilla base para futuras obras.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar la sugerencia.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleUnblock(
+    constraintId: string,
+    action: LookaheadUnblockAction,
+  ) {
+    if (!plan || !selectedTask) return;
+    setBusyKey(`unblock:${constraintId}:${action}`);
+    setError(null);
+    try {
+      const updated = await api.triggerLookaheadUnblock(
+        plan.id,
+        selectedTask.id,
+        constraintId,
+        action,
+      );
+      setPlan(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo ejecutar la automatización.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleAddConstraint(e: React.FormEvent) {
+    e.preventDefault();
+    if (!plan || !selectedTask || !newTitle.trim()) return;
+    setBusyKey('add-manual');
+    setError(null);
+    try {
+      const updated = await api.addLookaheadConstraint(plan.id, selectedTask.id, {
+        category: newCategory,
+        title: newTitle.trim(),
+        detail: newDetail.trim() || undefined,
+        saveToTemplate: newSaveToTemplate,
+      });
+      setPlan(updated);
+      const tpls = await api.listLookaheadTemplates();
+      setTemplates(tpls);
+      setNewTitle('');
+      setNewDetail('');
+      setShowAddForm(false);
+      setBanner(
+        newSaveToTemplate
+          ? 'Restricción agregada al checklist y aprendida en la plantilla base.'
+          : 'Restricción agregada al checklist.',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo agregar la restricción.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleMoreAiSuggestions() {
+    if (!plan || !selectedTask) return;
+    setBusyKey(`suggest:${selectedTask.id}`);
+    setError(null);
+    try {
+      const updated = await api.suggestLookaheadConstraints(plan.id, selectedTask.id);
+      setPlan(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron generar sugerencias.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  const pendingReviewItems = useMemo(
+    () =>
+      (selectedTask?.constraints || []).filter(
+        (c) => c.approvalStatus === 'PENDING_REVIEW',
+      ),
+    [selectedTask],
+  );
+
+  const activeChecklistItems = useMemo(
+    () =>
+      (selectedTask?.constraints || []).filter(
+        (c) => c.approvalStatus === 'APPROVED',
+      ),
+    [selectedTask],
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Controls Bar */}
+      <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-4 lg:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
+              <ClipboardCheck className="w-4 h-4" />
+              <span>Last Planner System · Horizonte 3 Semanas</span>
+            </div>
+            <h2 className="text-[20px] font-semibold text-[#132347] mt-1">
+              Planificación a corto plazo y chequeo de restricciones
+            </h2>
+            <p className="text-[13.5px] text-[#4B525E] mt-0.5 max-w-[740px]">
+              Sube tu planificación de 3 semanas. Destraba genera el checklist desde plantillas
+              base, cruza presupuesto y stock en ERP, sugiere restricciones con IA y dispara
+              gestiones automáticas para llegar al viernes con todo liberado.
+            </p>
+          </div>
+
+          {plan?.erpSummary ? (
+            <div className="px-3.5 py-2.5 rounded-[8px] bg-[#F8FAFC] border border-[#CBD5E1] text-[12px] min-w-[250px]">
+              <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                <Database className="w-3.5 h-3.5 text-[#059669]" />
+                <span>{plan.erpSummary.systemName}</span>
+                <span className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10.5px] font-semibold">
+                  Conectado
+                </span>
+              </div>
+              <div className="mt-1.5 text-[#475569] flex flex-wrap gap-x-3 gap-y-0.5">
+                <span>
+                  Presupuesto Mat.:{' '}
+                  <strong className="text-[#0F172A]">
+                    {formatClp(plan.erpSummary.materialsAvailableClp)}
+                  </strong>
+                </span>
+                <span>
+                  Bodega: <strong className="text-[#0F172A]">{plan.erpSummary.skuCount} SKUs</strong>
+                </span>
+                <span>
+                  OC abiertas:{' '}
+                  <strong className="text-[#0F172A]">{plan.erpSummary.openPoCount}</strong>
+                </span>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-[#ECEAE2]">
+          <div className="flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-[#6B7280]" />
+            <select
+              aria-label="Seleccionar obra"
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+              className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[230px]"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} · {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            className="hidden"
+            onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
+          />
+          <button
+            type="button"
+            disabled={busyKey !== null || !projectId}
+            onClick={() => fileInputRef.current?.click()}
+            className="h-9 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
+          >
+            {busyKey === 'upload' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Upload className="w-4 h-4" />
+            )}
+            <span>Subir Excel / CSV</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busyKey !== null || !projectId}
+            onClick={() => void handleLoadBathroomDemo()}
+            className="h-9 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#132347] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
+          >
+            {busyKey === 'demo' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-[#1C3D8C]" />
+            )}
+            <span>Cargar demo: Baño (3 semanas)</span>
+          </button>
+
+          <div className="ml-auto text-[12px] text-[#6B7280] flex items-center gap-2">
+            <Layers className="w-3.5 h-3.5" />
+            <span>
+              {templates.length} plantillas base ·{' '}
+              <strong className="text-[#132347]">{learnedTotal}</strong>{' '}
+              {learnedTotal === 1 ? 'aprendizaje guardado' : 'aprendizajes guardados'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {error ? (
+        <div
+          role="alert"
+          className="px-4 py-3 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[13px] flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button type="button" onClick={() => setError(null)}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : null}
+
+      {banner ? (
+        <div className="px-4 py-2.5 rounded-[8px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[13px] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{banner}</span>
+          </div>
+          <button type="button" onClick={() => setBanner(null)}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : null}
+
+      {loading ? (
+        <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-10 text-center text-[14px] text-[#4B525E]">
+          Cargando planificación y conexión ERP…
+        </div>
+      ) : !plan ? (
+        <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-10 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-[#EEF2FF] text-[#1C3D8C] flex items-center justify-center mx-auto">
+            <CalendarDays className="w-6 h-6" />
+          </div>
+          <div className="max-w-[520px] mx-auto">
+            <h3 className="text-[17px] font-semibold text-[#132347]">
+              Aún no hay una planificación a 3 semanas cargada para esta obra
+            </h3>
+            <p className="text-[13.5px] text-[#4B525E] mt-1">
+              Sube tu Excel/CSV con las tareas de las próximas 3 semanas o carga el caso de ejemplo
+              de <strong>Terminación de Baño</strong> (Semana 1 Cerámica · Semana 2 WC y Vanitorio ·
+              Semana 3 Grifería, Sifón y Espejo).
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => void handleLoadBathroomDemo()}
+              disabled={busyKey !== null}
+              className="h-10 px-5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13.5px] font-semibold inline-flex items-center gap-2"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Cargar demo: Baño (3 semanas)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={busyKey !== null}
+              className="h-10 px-4 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#17191C] text-[13.5px] font-medium inline-flex items-center gap-2"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Subir archivo</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* KPI Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
+              <div className="text-[12px] text-[#6B7280] font-medium">
+                Restricciones liberadas
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-[24px] font-bold text-[#065F46]">{stats.pct}%</span>
+                <span className="text-[13px] text-[#4B525E]">
+                  ({stats.released} de {stats.total})
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full rounded-full bg-[#ECEAE2] overflow-hidden">
+                <div
+                  className="h-full bg-[#10B981] transition-all"
+                  style={{ width: `${stats.pct}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
+              <div className="text-[12px] text-[#6B7280] font-medium">
+                Bloqueadas (ERP / Terreno)
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-[24px] font-bold text-[#991B1B]">{stats.blocked}</span>
+                <span className="text-[12.5px] text-[#6B7280]">requieren destrabe</span>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
+              <div className="text-[12px] text-[#6B7280] font-medium">
+                En gestión agéntica
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-[24px] font-bold text-[#1D4ED8]">{stats.inProgress}</span>
+                <span className="text-[12.5px] text-[#6B7280]">WhatsApp / Llamadas</span>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
+              <div className="text-[12px] text-[#6B7280] font-medium">
+                Sugerencias IA por aprobar
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-[24px] font-bold text-[#5B21B6]">
+                  {stats.pendingReview}
+                </span>
+                <span className="text-[12.5px] text-[#6B7280]">validación humana</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Main 2-column workspace */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left column: 3-Week Lookahead Tasks */}
+            <div className="lg:col-span-4 space-y-4">
+              {([1, 2, 3] as const).map((weekNum) => {
+                const weekTasks = plan.tasks.filter((t) => t.weekNumber === weekNum);
+                if (weekTasks.length === 0) return null;
+                return (
+                  <div
+                    key={weekNum}
+                    className="bg-white border border-[#E2E0D8] rounded-[10px] overflow-hidden"
+                  >
+                    <div className="px-4 py-2.5 bg-[#FAF9F6] border-b border-[#ECEAE2] flex items-center justify-between">
+                      <span className="text-[12.5px] font-semibold uppercase tracking-wide text-[#132347]">
+                        Semana {weekNum}
+                      </span>
+                      <span className="text-[11.5px] text-[#6B7280]">
+                        {weekNum === 1
+                          ? 'Inicio próximo lunes'
+                          : weekNum === 2
+                            ? 'Preparación intermedia'
+                            : 'Anticipación compras'}
+                      </span>
+                    </div>
+
+                    <div className="divide-y divide-[#ECEAE2]">
+                      {weekTasks.map((task) => {
+                        const approved = task.constraints.filter(
+                          (c) => c.approvalStatus === 'APPROVED',
+                        );
+                        const released = approved.filter(
+                          (c) => c.releaseStatus === 'LIBERADA',
+                        ).length;
+                        const blocked = approved.filter(
+                          (c) => c.releaseStatus === 'BLOQUEADA',
+                        ).length;
+                        const pendingAi = task.constraints.filter(
+                          (c) => c.approvalStatus === 'PENDING_REVIEW',
+                        ).length;
+                        const pct =
+                          approved.length > 0
+                            ? Math.round((released / approved.length) * 100)
+                            : 0;
+                        const isSelected = selectedTask?.id === task.id;
+
+                        return (
+                          <button
+                            key={task.id}
+                            type="button"
+                            onClick={() => setSelectedTaskId(task.id)}
+                            className={`w-full text-left p-4 transition-colors ${
+                              isSelected
+                                ? 'bg-[#EEF2FF]/70 border-l-4 border-l-[#132347]'
+                                : 'hover:bg-[#FAF9F6] border-l-4 border-l-transparent'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="text-[11px] font-semibold text-[#6B7280]">
+                                  {task.wbsCode} · {task.zone}
+                                </div>
+                                <div className="text-[14px] font-semibold text-[#132347] mt-0.5">
+                                  {task.name}
+                                </div>
+                              </div>
+                              <span
+                                className={`shrink-0 px-2 py-0.5 rounded text-[11px] font-medium border ${
+                                  task.executionMode === 'SUBCONTRATISTA'
+                                    ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
+                                    : 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]'
+                                }`}
+                              >
+                                {task.executionMode === 'SUBCONTRATISTA'
+                                  ? 'Subcontratista'
+                                  : 'Por la casa'}
+                              </span>
+                            </div>
+
+                            <div className="mt-2 flex items-center justify-between text-[12px] text-[#4B525E]">
+                              <span>
+                                {task.plannedStart} → {task.plannedEnd}
+                              </span>
+                              <span className="font-semibold text-[#132347]">
+                                {released}/{approved.length} liberadas
+                              </span>
+                            </div>
+
+                            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#E5E7EB] overflow-hidden">
+                              <div
+                                className={`h-full transition-all ${
+                                  pct === 100 ? 'bg-[#10B981]' : 'bg-[#1C3D8C]'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {blocked > 0 ? (
+                                <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#991B1B] text-[11px] font-medium">
+                                  {blocked} bloqueada{blocked > 1 ? 's' : ''}
+                                </span>
+                              ) : null}
+                              {pendingAi > 0 ? (
+                                <span className="px-1.5 py-0.5 rounded bg-[#F5F3FF] text-[#5B21B6] text-[11px] font-medium inline-flex items-center gap-1">
+                                  <Sparkles className="w-3 h-3" />
+                                  {pendingAi} sugerencia{pendingAi > 1 ? 's' : ''} IA
+                                </span>
+                              ) : null}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Right column: Selected Task Restrictions Checklist */}
+            {selectedTask ? (
+              <div className="lg:col-span-8 space-y-4">
+                <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 space-y-4">
+                  {/* Task header */}
+                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#ECEAE2]">
+                    <div>
+                      <div className="flex items-center gap-2 text-[12px] text-[#6B7280]">
+                        <span className="px-2 py-0.5 rounded bg-[#132347] text-white font-semibold">
+                          Semana {selectedTask.weekNumber}
+                        </span>
+                        <span>{selectedTask.wbsCode}</span>
+                        <span>·</span>
+                        <span>{selectedTask.zone}</span>
+                        <span>·</span>
+                        <span>
+                          {selectedTask.plannedStart} al {selectedTask.plannedEnd}
+                        </span>
+                      </div>
+                      <h3 className="text-[19px] font-semibold text-[#132347] mt-1.5">
+                        {selectedTask.name}
+                      </h3>
+                    </div>
+
+                    {/* Execution mode toggle: Por la casa vs Subcontratista */}
+                    <div className="flex flex-col items-end gap-1">
+                      <span className="text-[11px] uppercase tracking-wider text-[#6B7280] font-semibold">
+                        Modalidad de ejecución
+                      </span>
+                      <div className="inline-flex rounded-[6px] border border-[#D4D2C9] p-0.5 bg-[#FAF9F6]">
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleModeChange('POR_LA_CASA')}
+                          className={`px-3 py-1 rounded-[5px] text-[12.5px] font-medium transition-colors ${
+                            selectedTask.executionMode === 'POR_LA_CASA'
+                              ? 'bg-[#132347] text-white'
+                              : 'text-[#4B525E] hover:text-[#132347]'
+                          }`}
+                        >
+                          Por la casa
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleModeChange('SUBCONTRATISTA')}
+                          className={`px-3 py-1 rounded-[5px] text-[12.5px] font-medium transition-colors ${
+                            selectedTask.executionMode === 'SUBCONTRATISTA'
+                              ? 'bg-[#132347] text-white'
+                              : 'text-[#4B525E] hover:text-[#132347]'
+                          }`}
+                        >
+                          Subcontratista
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Toolbar inside task */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[12.5px] text-[#4B525E] flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#1C3D8C]" />
+                      <span>
+                        {selectedTask.templateMatched
+                          ? 'Checklist generado desde plantilla base + cruce ERP + recomendaciones IA'
+                          : 'Sin plantilla previa: checklist generado por IA + cruce ERP'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => void handleMoreAiSuggestions()}
+                        className="h-8 px-3 rounded-[6px] border border-[#DDD6FE] bg-[#F5F3FF] hover:bg-[#EDE9FE] text-[#5B21B6] text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        {busyKey === `suggest:${selectedTask.id}` ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        <span>Sugerir más con IA</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowAddForm((v) => !v)}
+                        className="h-8 px-3 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#132347] text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Agregar restricción</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Add Manual Constraint Form */}
+                  {showAddForm ? (
+                    <form
+                      onSubmit={handleAddConstraint}
+                      className="p-4 rounded-[8px] bg-[#FAF9F6] border border-[#D4D2C9] space-y-3"
+                    >
+                      <div className="text-[13px] font-semibold text-[#132347]">
+                        Nueva restricción manual (se puede guardar en la plantilla base)
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <select
+                          value={newCategory}
+                          onChange={(e) =>
+                            setNewCategory(e.target.value as LookaheadConstraintCategory)
+                          }
+                          className="h-9 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px]"
+                        >
+                          <option value="MATERIALES">Materiales · ERP</option>
+                          <option value="MANO_DE_OBRA">Mano de obra</option>
+                          <option value="SEGURIDAD">Seguridad (HSE)</option>
+                          <option value="TERRENO">Condiciones terreno</option>
+                          <option value="ARQUITECTURA">Arquitectura / Método</option>
+                        </select>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Ej: Confirmar color de fragüe con arquitecto"
+                          value={newTitle}
+                          onChange={(e) => setNewTitle(e.target.value)}
+                          className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] sm:col-span-2"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Detalle o criterio de verificación (opcional)"
+                        value={newDetail}
+                        onChange={(e) => setNewDetail(e.target.value)}
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px]"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-[12.5px] text-[#374151] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={newSaveToTemplate}
+                            onChange={(e) => setNewSaveToTemplate(e.target.checked)}
+                            className="rounded border-[#D4D2C9]"
+                          />
+                          <span>
+                            Guardar en plantilla base (aprendizaje para futuras planificaciones)
+                          </span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowAddForm(false)}
+                            className="h-8 px-3 rounded-[6px] text-[12.5px] text-[#4B525E] hover:bg-[#ECEAE2]"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={busyKey === 'add-manual'}
+                            className="h-8 px-3.5 rounded-[6px] bg-[#132347] text-white text-[12.5px] font-medium"
+                          >
+                            Guardar restricción
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  {/* Section 1: AI Suggestions awaiting Human Approval */}
+                  {pendingReviewItems.length > 0 ? (
+                    <div className="rounded-[8px] border border-[#DDD6FE] bg-[#FAF8FF] p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[13px] font-semibold text-[#5B21B6]">
+                          <Bot className="w-4 h-4" />
+                          <span>
+                            Recomendaciones IA por aprobar ({pendingReviewItems.length})
+                          </span>
+                        </div>
+                        <span className="text-[11.5px] text-[#6D28D9]">
+                          Al aprobar, se incorpora al checklist y se aprende en la plantilla
+                        </span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {pendingReviewItems.map((item) => {
+                          const cat = CATEGORY_META[item.category];
+                          const CatIcon = cat.Icon;
+                          return (
+                            <div
+                              key={item.id}
+                              className="bg-white border border-[#E9D5FF] rounded-[8px] p-3.5 flex flex-wrap items-start justify-between gap-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${cat.pillClass}`}
+                                  >
+                                    <CatIcon className="w-3 h-3" />
+                                    {cat.label}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-[#F5F3FF] text-[#6D28D9] text-[11px] font-medium">
+                                    Sugerencia IA
+                                  </span>
+                                </div>
+                                <div className="text-[14px] font-semibold text-[#17191C] mt-1.5">
+                                  {item.title}
+                                </div>
+                                <p className="text-[12.5px] text-[#4B525E] mt-0.5">
+                                  {item.detail}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={busyKey !== null}
+                                  onClick={() => void handleReview(item.id, 'APPROVE')}
+                                  className="h-8 px-3 rounded-[6px] bg-[#065F46] hover:bg-[#047857] text-white text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Aprobar y aprender</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyKey !== null}
+                                  onClick={() => void handleReview(item.id, 'REJECT')}
+                                  className="h-8 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FEF2F2] hover:text-[#991B1B] text-[#4B525E] text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  <span>Descartar</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Section 2: Active Approved Checklist */}
+                  <div className="space-y-3">
+                    <div className="text-[13px] font-semibold text-[#132347]">
+                      Checklist de restricciones activas ({activeChecklistItems.length})
+                    </div>
+
+                    {activeChecklistItems.map((item) => {
+                      const cat = CATEGORY_META[item.category];
+                      const CatIcon = cat.Icon;
+                      const st = STATUS_META[item.releaseStatus];
+                      const actions = getQuickActions(item, selectedTask.executionMode);
+
+                      return (
+                        <div
+                          key={item.id}
+                          className="border border-[#E2E0D8] rounded-[8px] p-4 space-y-3 bg-white"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${cat.pillClass}`}
+                                >
+                                  <CatIcon className="w-3 h-3" />
+                                  {cat.label}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-semibold ${st.badgeClass}`}
+                                >
+                                  <span className={`w-1.5 h-1.5 rounded-full ${st.dotClass}`} />
+                                  {st.label}
+                                </span>
+                                {item.learnedIntoTemplate ? (
+                                  <span className="px-2 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10.5px] font-medium">
+                                    Aprendido en plantilla
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <div className="text-[14.5px] font-semibold text-[#132347] mt-1.5">
+                                {item.title}
+                              </div>
+                              <p className="text-[12.5px] text-[#4B525E] mt-0.5">{item.detail}</p>
+                            </div>
+                          </div>
+
+                          {/* ERP Snapshot Box */}
+                          {item.erp ? (
+                            <div
+                              className={`rounded-[6px] px-3 py-2 text-[12px] border flex flex-wrap items-center justify-between gap-2 ${
+                                item.erp.matched && (item.erp.shortageQty ?? 0) <= 0
+                                  ? 'bg-[#ECFDF5]/70 border-[#A7F3D0] text-[#065F46]'
+                                  : 'bg-[#FFF7ED] border-[#FED7AA] text-[#9A3412]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Database className="w-3.5 h-3.5 shrink-0" />
+                                <span>{item.erp.summary}</span>
+                              </div>
+                              {item.erp.sku ? (
+                                <span className="font-mono text-[11px] font-semibold shrink-0">
+                                  SKU {item.erp.sku}
+                                  {item.erp.poNumber ? ` · ${item.erp.poNumber}` : ''}
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : null}
+
+                          {/* Unblock Automation Actions */}
+                          {item.releaseStatus !== 'LIBERADA' ? (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              {actions.map((act) => {
+                                const isPrimary = act === item.recommendedAction;
+                                const isBusy = busyKey === `unblock:${item.id}:${act}`;
+                                const Icon =
+                                  act === 'VERIFY_ERP'
+                                    ? RefreshCw
+                                    : act === 'MARK_RELEASED'
+                                      ? CheckCircle2
+                                      : act.startsWith('WHATSAPP')
+                                        ? MessageSquare
+                                        : PhoneCall;
+
+                                return (
+                                  <button
+                                    key={act}
+                                    type="button"
+                                    disabled={busyKey !== null}
+                                    onClick={() => void handleUnblock(item.id, act)}
+                                    className={`h-8 px-3 rounded-[6px] text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors ${
+                                      act === 'MARK_RELEASED'
+                                        ? 'border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46]'
+                                        : isPrimary
+                                          ? 'bg-[#132347] hover:bg-[#1C3263] text-white'
+                                          : 'border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#17191C]'
+                                    }`}
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Icon className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{ACTION_LABELS[act]}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+
+                          {/* Automation execution trace */}
+                          {item.automationLogs.length > 0 ? (
+                            <div className="pt-2 border-t border-[#ECEAE2] space-y-1.5">
+                              {item.automationLogs.slice(0, 3).map((log) => (
+                                <div
+                                  key={log.id}
+                                  className="text-[12px] bg-[#F8FAFC] border border-[#E2E8F0] rounded-[6px] px-3 py-2 flex flex-wrap items-start justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <span className="font-semibold text-[#132347]">
+                                      [{log.channel}] {log.targetName}
+                                    </span>{' '}
+                                    <span className="text-[#475569]">— {log.detail}</span>
+                                    {log.replyText ? (
+                                      <div className="mt-1 text-[#065F46] font-medium">
+                                        Respuesta: {log.replyText}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                  <span className="text-[11px] text-[#64748B] shrink-0">
+                                    {new Date(log.timestamp).toLocaleTimeString('es-CL', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

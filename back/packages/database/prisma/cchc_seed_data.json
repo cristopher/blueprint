@@ -1,0 +1,2643 @@
+{
+  "source": "Hack2026_CChC_Documentacion_Tipo",
+  "ufRateClp": 41000,
+  "projects": [
+    {
+      "code": "AROM-01",
+      "name": "Edificio Mirador Los Aromos",
+      "location": "Los Aromos 1450, Ñuñoa, RM",
+      "floors": 14,
+      "basements": 2,
+      "units": 108,
+      "areaM2": 11288,
+      "ufRateClp": 41000,
+      "startDate": "2027-03-01",
+      "cutoffDate": "2027-12-15",
+      "endDate": "2028-09-26",
+      "workingDays": 384,
+      "siteFixedDailyClp": 2710000,
+      "progressRealPct": 26.8,
+      "holidays": [
+        "2027-01-01",
+        "2027-03-26",
+        "2027-03-27",
+        "2027-05-01",
+        "2027-05-21",
+        "2027-06-21",
+        "2027-06-28",
+        "2027-07-16",
+        "2027-08-15",
+        "2027-09-17",
+        "2027-09-18",
+        "2027-09-19",
+        "2027-10-11",
+        "2027-10-31",
+        "2027-11-01",
+        "2027-12-08",
+        "2027-12-25",
+        "2028-01-01",
+        "2028-04-14",
+        "2028-04-15",
+        "2028-05-01",
+        "2028-05-21",
+        "2028-06-20",
+        "2028-06-26",
+        "2028-07-16",
+        "2028-08-15",
+        "2028-09-18",
+        "2028-09-19",
+        "2028-10-09",
+        "2028-10-27",
+        "2028-11-01",
+        "2028-12-08",
+        "2028-12-25",
+        "2029-01-01",
+        "2029-03-30",
+        "2029-03-31",
+        "2029-05-01",
+        "2029-05-21"
+      ],
+      "chapters": [
+        {
+          "cap": "1",
+          "name": "OBRAS PROVISORIAS E INSTALACIÓN DE FAENAS",
+          "totalUf": 12347.4,
+          "totalClp": 506243400
+        },
+        {
+          "cap": "2",
+          "name": "MOVIMIENTO DE TIERRAS Y SOCALZADOS",
+          "totalUf": 8487.72,
+          "totalClp": 347996577
+        },
+        {
+          "cap": "3",
+          "name": "OBRA GRUESA",
+          "totalUf": 47393.8,
+          "totalClp": 1943145692
+        },
+        {
+          "cap": "4",
+          "name": "TERMINACIONES",
+          "totalUf": 60773.19,
+          "totalClp": 2491700702
+        },
+        {
+          "cap": "5",
+          "name": "INSTALACIONES SANITARIAS Y GAS",
+          "totalUf": 21194.0,
+          "totalClp": 868954000
+        },
+        {
+          "cap": "6",
+          "name": "INSTALACIONES ELÉCTRICAS Y CORRIENTES DÉBILES",
+          "totalUf": 17048.0,
+          "totalClp": 698968000
+        },
+        {
+          "cap": "7",
+          "name": "ASCENSORES Y ESPACIOS COMUNES",
+          "totalUf": 25900.0,
+          "totalClp": 1061900000
+        },
+        {
+          "cap": "8",
+          "name": "OBRAS EXTERIORES",
+          "totalUf": 1742.7,
+          "totalClp": 71450700
+        }
+      ],
+      "totals": {
+        "COSTO DIRECTO": {
+          "totalUf": 194886.81,
+          "totalClp": 7990359070
+        },
+        "Gastos generales": {
+          "totalUf": 25335.28,
+          "totalClp": 1038746679
+        },
+        "Utilidades": {
+          "totalUf": 13642.08,
+          "totalClp": 559325135
+        },
+        "TOTAL NETO": {
+          "totalUf": 233864.17,
+          "totalClp": 9588430884
+        },
+        "IVA": {
+          "totalUf": 44434.19,
+          "totalClp": 1821801868
+        },
+        "TOTAL CON IVA": {
+          "totalUf": 278298.36,
+          "totalClp": 11410232752
+        }
+      },
+      "tasks": [
+        {
+          "wbsCode": "0",
+          "name": "Hito: Inicio de obra (entrega de terreno)",
+          "durationDays": 0,
+          "predecessors": [],
+          "plannedStart": "2027-03-01",
+          "plannedEnd": "2027-03-01",
+          "actualEnd": "2027-03-01",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "1.1",
+          "name": "Instalación de faenas y cierros provisorios",
+          "durationDays": 15,
+          "predecessors": [
+            "0"
+          ],
+          "plannedStart": "2027-03-01",
+          "plannedEnd": "2027-03-19",
+          "actualEnd": "2027-03-19",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "1.2",
+          "name": "Empalmes provisorios (agua, alcantarillado, electricidad)",
+          "durationDays": 20,
+          "predecessors": [
+            "0"
+          ],
+          "plannedStart": "2027-03-08",
+          "plannedEnd": "2027-04-05",
+          "actualEnd": "2027-04-05",
+          "status": "DONE",
+          "isCritical": false,
+          "floatDays": 371,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "2.1",
+          "name": "Trazado y niveles",
+          "durationDays": 3,
+          "predecessors": [
+            "1.1"
+          ],
+          "plannedStart": "2027-03-15",
+          "plannedEnd": "2027-03-17",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 98.0
+        },
+        {
+          "wbsCode": "2.2",
+          "name": "Excavación y hormigonado pilas de socalzado",
+          "durationDays": 35,
+          "predecessors": [
+            "2.1"
+          ],
+          "plannedStart": "2027-03-18",
+          "plannedEnd": "2027-05-06",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 99.0
+        },
+        {
+          "wbsCode": "2.3",
+          "name": "Excavación masiva por etapas",
+          "durationDays": 40,
+          "predecessors": [
+            "2.2"
+          ],
+          "plannedStart": "2027-04-09",
+          "plannedEnd": "2027-06-04",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 97.0
+        },
+        {
+          "wbsCode": "2.4",
+          "name": "Excavación de fundaciones y sello (recepción mecánica de suelos)",
+          "durationDays": 8,
+          "predecessors": [
+            "2.3"
+          ],
+          "plannedStart": "2027-06-07",
+          "plannedEnd": "2027-06-16",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 94.0
+        },
+        {
+          "wbsCode": "3.1",
+          "name": "Montaje grúa torre",
+          "durationDays": 5,
+          "predecessors": [
+            "2.3"
+          ],
+          "plannedStart": "2027-05-24",
+          "plannedEnd": "2027-05-28",
+          "actualEnd": "2027-05-28",
+          "status": "DONE",
+          "isCritical": false,
+          "floatDays": 333,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "3.2",
+          "name": "Emplantillado y fundaciones",
+          "durationDays": 25,
+          "predecessors": [
+            "2.4"
+          ],
+          "plannedStart": "2027-06-14",
+          "plannedEnd": "2027-07-21",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 90.0
+        },
+        {
+          "wbsCode": "3.3",
+          "name": "Muros nivel -2",
+          "durationDays": 20,
+          "predecessors": [
+            "3.2"
+          ],
+          "plannedStart": "2027-07-09",
+          "plannedEnd": "2027-08-06",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 92.0
+        },
+        {
+          "wbsCode": "3.4",
+          "name": "Losa cielo nivel -2",
+          "durationDays": 12,
+          "predecessors": [
+            "3.3"
+          ],
+          "plannedStart": "2027-08-03",
+          "plannedEnd": "2027-08-18",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 90.0
+        },
+        {
+          "wbsCode": "3.5",
+          "name": "Muros nivel -1",
+          "durationDays": 18,
+          "predecessors": [
+            "3.4"
+          ],
+          "plannedStart": "2027-08-19",
+          "plannedEnd": "2027-09-13",
+          "actualEnd": "2027-09-13",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "3.6",
+          "name": "Losa cielo nivel -1 (losa piso 1)",
+          "durationDays": 12,
+          "predecessors": [
+            "3.5"
+          ],
+          "plannedStart": "2027-09-08",
+          "plannedEnd": "2027-09-24",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 93.0
+        },
+        {
+          "wbsCode": "2.5",
+          "name": "Relleno compactado de trasdós y retiro de pilas en voladizo",
+          "durationDays": 10,
+          "predecessors": [
+            "3.6"
+          ],
+          "plannedStart": "2027-09-27",
+          "plannedEnd": "2027-10-08",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 242,
+          "planPct": 100.0,
+          "realPct": 98.0
+        },
+        {
+          "wbsCode": "3.11",
+          "name": "Obra gruesa piso 1 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.6"
+          ],
+          "plannedStart": "2027-09-27",
+          "plannedEnd": "2027-10-07",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 95.0
+        },
+        {
+          "wbsCode": "3.12",
+          "name": "Obra gruesa piso 2 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.11"
+          ],
+          "plannedStart": "2027-10-08",
+          "plannedEnd": "2027-10-21",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 90.0
+        },
+        {
+          "wbsCode": "3.13",
+          "name": "Obra gruesa piso 3 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.12"
+          ],
+          "plannedStart": "2027-10-22",
+          "plannedEnd": "2027-11-04",
+          "actualEnd": "2027-11-04",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "3.14",
+          "name": "Obra gruesa piso 4 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.13"
+          ],
+          "plannedStart": "2027-11-05",
+          "plannedEnd": "2027-11-17",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 91.0
+        },
+        {
+          "wbsCode": "3.15",
+          "name": "Obra gruesa piso 5 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.14"
+          ],
+          "plannedStart": "2027-11-18",
+          "plannedEnd": "2027-11-30",
+          "actualEnd": "2027-11-30",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "3.16",
+          "name": "Obra gruesa piso 6 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.15"
+          ],
+          "plannedStart": "2027-12-01",
+          "plannedEnd": "2027-12-14",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 91.0
+        },
+        {
+          "wbsCode": "3.17",
+          "name": "Obra gruesa piso 7 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.16"
+          ],
+          "plannedStart": "2027-12-15",
+          "plannedEnd": "2027-12-27",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 11.1,
+          "realPct": 8.0
+        },
+        {
+          "wbsCode": "3.18",
+          "name": "Obra gruesa piso 8 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.17"
+          ],
+          "plannedStart": "2027-12-28",
+          "plannedEnd": "2028-01-07",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "3.19",
+          "name": "Obra gruesa piso 9 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.18"
+          ],
+          "plannedStart": "2028-01-10",
+          "plannedEnd": "2028-01-20",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "3.20",
+          "name": "Obra gruesa piso 10 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.19"
+          ],
+          "plannedStart": "2028-01-21",
+          "plannedEnd": "2028-02-02",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "3.21",
+          "name": "Obra gruesa piso 11 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.20"
+          ],
+          "plannedStart": "2028-02-03",
+          "plannedEnd": "2028-02-15",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "3.22",
+          "name": "Obra gruesa piso 12 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.21"
+          ],
+          "plannedStart": "2028-02-16",
+          "plannedEnd": "2028-02-28",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "3.23",
+          "name": "Obra gruesa piso 13 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.22"
+          ],
+          "plannedStart": "2028-02-29",
+          "plannedEnd": "2028-03-10",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "3.24",
+          "name": "Obra gruesa piso 14 (muros + losa)",
+          "durationDays": 9,
+          "predecessors": [
+            "3.23"
+          ],
+          "plannedStart": "2028-03-13",
+          "plannedEnd": "2028-03-23",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "3.30",
+          "name": "Losa cubierta, sala de máquinas y antepechos",
+          "durationDays": 10,
+          "predecessors": [
+            "3.24"
+          ],
+          "plannedStart": "2028-03-24",
+          "plannedEnd": "2028-04-06",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "3.31",
+          "name": "Desmontaje grúa torre",
+          "durationDays": 5,
+          "predecessors": [
+            "3.30"
+          ],
+          "plannedStart": "2028-04-17",
+          "plannedEnd": "2028-04-21",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 106,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.1.1",
+          "name": "Tabiquería y shafts piso 1",
+          "durationDays": 10,
+          "predecessors": [
+            "3.14"
+          ],
+          "plannedStart": "2027-11-18",
+          "plannedEnd": "2027-12-01",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 67,
+          "planPct": 100.0,
+          "realPct": 80.0
+        },
+        {
+          "wbsCode": "4.1.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 1",
+          "durationDays": 8,
+          "predecessors": [
+            "4.1.1"
+          ],
+          "plannedStart": "2027-11-26",
+          "plannedEnd": "2027-12-07",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 178,
+          "planPct": 100.0,
+          "realPct": 81.0
+        },
+        {
+          "wbsCode": "4.1.3",
+          "name": "Cielos, revestimientos y pinturas piso 1",
+          "durationDays": 10,
+          "predecessors": [
+            "4.1.2"
+          ],
+          "plannedStart": "2027-12-09",
+          "plannedEnd": "2027-12-22",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 178,
+          "planPct": 50.0,
+          "realPct": 32.0
+        },
+        {
+          "wbsCode": "4.1.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 1",
+          "durationDays": 8,
+          "predecessors": [
+            "4.1.3"
+          ],
+          "plannedStart": "2027-12-21",
+          "plannedEnd": "2027-12-30",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 178,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.1.5",
+          "name": "Pisos, quincallería y aseo piso 1",
+          "durationDays": 8,
+          "predecessors": [
+            "4.1.4"
+          ],
+          "plannedStart": "2027-12-31",
+          "plannedEnd": "2028-01-11",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 178,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.2.1",
+          "name": "Tabiquería y shafts piso 2",
+          "durationDays": 10,
+          "predecessors": [
+            "3.15",
+            "4.1.1"
+          ],
+          "plannedStart": "2027-12-01",
+          "plannedEnd": "2027-12-15",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 63,
+          "planPct": 100.0,
+          "realPct": 78.0
+        },
+        {
+          "wbsCode": "4.2.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 2",
+          "durationDays": 8,
+          "predecessors": [
+            "4.2.1"
+          ],
+          "plannedStart": "2027-12-10",
+          "plannedEnd": "2027-12-21",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 169,
+          "planPct": 50.0,
+          "realPct": 35.0
+        },
+        {
+          "wbsCode": "4.2.3",
+          "name": "Cielos, revestimientos y pinturas piso 2",
+          "durationDays": 10,
+          "predecessors": [
+            "4.2.2"
+          ],
+          "plannedStart": "2027-12-22",
+          "plannedEnd": "2028-01-04",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 169,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.2.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 2",
+          "durationDays": 8,
+          "predecessors": [
+            "4.2.3"
+          ],
+          "plannedStart": "2028-01-03",
+          "plannedEnd": "2028-01-12",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 169,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.2.5",
+          "name": "Pisos, quincallería y aseo piso 2",
+          "durationDays": 8,
+          "predecessors": [
+            "4.2.4"
+          ],
+          "plannedStart": "2028-01-13",
+          "plannedEnd": "2028-01-24",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 169,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.3.1",
+          "name": "Tabiquería y shafts piso 3",
+          "durationDays": 10,
+          "predecessors": [
+            "3.16",
+            "4.2.1"
+          ],
+          "plannedStart": "2027-12-15",
+          "plannedEnd": "2027-12-28",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 59,
+          "planPct": 10.0,
+          "realPct": 4.0
+        },
+        {
+          "wbsCode": "4.3.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 3",
+          "durationDays": 8,
+          "predecessors": [
+            "4.3.1"
+          ],
+          "plannedStart": "2027-12-23",
+          "plannedEnd": "2028-01-03",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 160,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.3.3",
+          "name": "Cielos, revestimientos y pinturas piso 3",
+          "durationDays": 10,
+          "predecessors": [
+            "4.3.2"
+          ],
+          "plannedStart": "2028-01-04",
+          "plannedEnd": "2028-01-17",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 160,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.3.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 3",
+          "durationDays": 8,
+          "predecessors": [
+            "4.3.3"
+          ],
+          "plannedStart": "2028-01-14",
+          "plannedEnd": "2028-01-25",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 160,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.3.5",
+          "name": "Pisos, quincallería y aseo piso 3",
+          "durationDays": 8,
+          "predecessors": [
+            "4.3.4"
+          ],
+          "plannedStart": "2028-01-26",
+          "plannedEnd": "2028-02-04",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 160,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.4.1",
+          "name": "Tabiquería y shafts piso 4",
+          "durationDays": 10,
+          "predecessors": [
+            "3.17",
+            "4.3.1"
+          ],
+          "plannedStart": "2027-12-28",
+          "plannedEnd": "2028-01-10",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 55,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.4.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 4",
+          "durationDays": 8,
+          "predecessors": [
+            "4.4.1"
+          ],
+          "plannedStart": "2028-01-05",
+          "plannedEnd": "2028-01-14",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 151,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.4.3",
+          "name": "Cielos, revestimientos y pinturas piso 4",
+          "durationDays": 10,
+          "predecessors": [
+            "4.4.2"
+          ],
+          "plannedStart": "2028-01-17",
+          "plannedEnd": "2028-01-28",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 151,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.4.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 4",
+          "durationDays": 8,
+          "predecessors": [
+            "4.4.3"
+          ],
+          "plannedStart": "2028-01-27",
+          "plannedEnd": "2028-02-07",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 151,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.4.5",
+          "name": "Pisos, quincallería y aseo piso 4",
+          "durationDays": 8,
+          "predecessors": [
+            "4.4.4"
+          ],
+          "plannedStart": "2028-02-08",
+          "plannedEnd": "2028-02-17",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 151,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.5.1",
+          "name": "Tabiquería y shafts piso 5",
+          "durationDays": 10,
+          "predecessors": [
+            "3.18",
+            "4.4.1"
+          ],
+          "plannedStart": "2028-01-10",
+          "plannedEnd": "2028-01-21",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 51,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.5.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 5",
+          "durationDays": 8,
+          "predecessors": [
+            "4.5.1"
+          ],
+          "plannedStart": "2028-01-18",
+          "plannedEnd": "2028-01-27",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 142,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.5.3",
+          "name": "Cielos, revestimientos y pinturas piso 5",
+          "durationDays": 10,
+          "predecessors": [
+            "4.5.2"
+          ],
+          "plannedStart": "2028-01-28",
+          "plannedEnd": "2028-02-10",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 142,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.5.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 5",
+          "durationDays": 8,
+          "predecessors": [
+            "4.5.3"
+          ],
+          "plannedStart": "2028-02-09",
+          "plannedEnd": "2028-02-18",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 142,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.5.5",
+          "name": "Pisos, quincallería y aseo piso 5",
+          "durationDays": 8,
+          "predecessors": [
+            "4.5.4"
+          ],
+          "plannedStart": "2028-02-21",
+          "plannedEnd": "2028-03-01",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 142,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.6.1",
+          "name": "Tabiquería y shafts piso 6",
+          "durationDays": 10,
+          "predecessors": [
+            "3.19",
+            "4.5.1"
+          ],
+          "plannedStart": "2028-01-21",
+          "plannedEnd": "2028-02-03",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 47,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.6.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 6",
+          "durationDays": 8,
+          "predecessors": [
+            "4.6.1"
+          ],
+          "plannedStart": "2028-01-31",
+          "plannedEnd": "2028-02-09",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 133,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.6.3",
+          "name": "Cielos, revestimientos y pinturas piso 6",
+          "durationDays": 10,
+          "predecessors": [
+            "4.6.2"
+          ],
+          "plannedStart": "2028-02-10",
+          "plannedEnd": "2028-02-23",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 133,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.6.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 6",
+          "durationDays": 8,
+          "predecessors": [
+            "4.6.3"
+          ],
+          "plannedStart": "2028-02-22",
+          "plannedEnd": "2028-03-02",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 133,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.6.5",
+          "name": "Pisos, quincallería y aseo piso 6",
+          "durationDays": 8,
+          "predecessors": [
+            "4.6.4"
+          ],
+          "plannedStart": "2028-03-03",
+          "plannedEnd": "2028-03-14",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 133,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.7.1",
+          "name": "Tabiquería y shafts piso 7",
+          "durationDays": 10,
+          "predecessors": [
+            "3.20",
+            "4.6.1"
+          ],
+          "plannedStart": "2028-02-03",
+          "plannedEnd": "2028-02-16",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 43,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.7.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 7",
+          "durationDays": 8,
+          "predecessors": [
+            "4.7.1"
+          ],
+          "plannedStart": "2028-02-11",
+          "plannedEnd": "2028-02-22",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 124,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.7.3",
+          "name": "Cielos, revestimientos y pinturas piso 7",
+          "durationDays": 10,
+          "predecessors": [
+            "4.7.2"
+          ],
+          "plannedStart": "2028-02-23",
+          "plannedEnd": "2028-03-07",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 124,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.7.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 7",
+          "durationDays": 8,
+          "predecessors": [
+            "4.7.3"
+          ],
+          "plannedStart": "2028-03-06",
+          "plannedEnd": "2028-03-15",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 124,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.7.5",
+          "name": "Pisos, quincallería y aseo piso 7",
+          "durationDays": 8,
+          "predecessors": [
+            "4.7.4"
+          ],
+          "plannedStart": "2028-03-16",
+          "plannedEnd": "2028-03-27",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 124,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.8.1",
+          "name": "Tabiquería y shafts piso 8",
+          "durationDays": 10,
+          "predecessors": [
+            "3.21",
+            "4.7.1"
+          ],
+          "plannedStart": "2028-02-16",
+          "plannedEnd": "2028-02-29",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 39,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.8.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 8",
+          "durationDays": 8,
+          "predecessors": [
+            "4.8.1"
+          ],
+          "plannedStart": "2028-02-24",
+          "plannedEnd": "2028-03-06",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 115,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.8.3",
+          "name": "Cielos, revestimientos y pinturas piso 8",
+          "durationDays": 10,
+          "predecessors": [
+            "4.8.2"
+          ],
+          "plannedStart": "2028-03-07",
+          "plannedEnd": "2028-03-20",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 115,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.8.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 8",
+          "durationDays": 8,
+          "predecessors": [
+            "4.8.3"
+          ],
+          "plannedStart": "2028-03-17",
+          "plannedEnd": "2028-03-28",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 115,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.8.5",
+          "name": "Pisos, quincallería y aseo piso 8",
+          "durationDays": 8,
+          "predecessors": [
+            "4.8.4"
+          ],
+          "plannedStart": "2028-03-29",
+          "plannedEnd": "2028-04-07",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 115,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.9.1",
+          "name": "Tabiquería y shafts piso 9",
+          "durationDays": 10,
+          "predecessors": [
+            "3.22",
+            "4.8.1"
+          ],
+          "plannedStart": "2028-02-29",
+          "plannedEnd": "2028-03-13",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 35,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.9.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 9",
+          "durationDays": 8,
+          "predecessors": [
+            "4.9.1"
+          ],
+          "plannedStart": "2028-03-08",
+          "plannedEnd": "2028-03-17",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 106,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.9.3",
+          "name": "Cielos, revestimientos y pinturas piso 9",
+          "durationDays": 10,
+          "predecessors": [
+            "4.9.2"
+          ],
+          "plannedStart": "2028-03-20",
+          "plannedEnd": "2028-03-31",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 106,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.9.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 9",
+          "durationDays": 8,
+          "predecessors": [
+            "4.9.3"
+          ],
+          "plannedStart": "2028-03-30",
+          "plannedEnd": "2028-04-10",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 106,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.9.5",
+          "name": "Pisos, quincallería y aseo piso 9",
+          "durationDays": 8,
+          "predecessors": [
+            "4.9.4"
+          ],
+          "plannedStart": "2028-04-11",
+          "plannedEnd": "2028-04-21",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 106,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.10.1",
+          "name": "Tabiquería y shafts piso 10",
+          "durationDays": 10,
+          "predecessors": [
+            "3.23",
+            "4.9.1"
+          ],
+          "plannedStart": "2028-03-13",
+          "plannedEnd": "2028-03-24",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 31,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.10.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 10",
+          "durationDays": 8,
+          "predecessors": [
+            "4.10.1"
+          ],
+          "plannedStart": "2028-03-21",
+          "plannedEnd": "2028-03-30",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 97,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.10.3",
+          "name": "Cielos, revestimientos y pinturas piso 10",
+          "durationDays": 10,
+          "predecessors": [
+            "4.10.2"
+          ],
+          "plannedStart": "2028-03-31",
+          "plannedEnd": "2028-04-13",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 97,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.10.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 10",
+          "durationDays": 8,
+          "predecessors": [
+            "4.10.3"
+          ],
+          "plannedStart": "2028-04-12",
+          "plannedEnd": "2028-04-24",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 97,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.10.5",
+          "name": "Pisos, quincallería y aseo piso 10",
+          "durationDays": 8,
+          "predecessors": [
+            "4.10.4"
+          ],
+          "plannedStart": "2028-04-25",
+          "plannedEnd": "2028-05-05",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 97,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.11.1",
+          "name": "Tabiquería y shafts piso 11",
+          "durationDays": 10,
+          "predecessors": [
+            "3.24",
+            "4.10.1"
+          ],
+          "plannedStart": "2028-03-24",
+          "plannedEnd": "2028-04-06",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 27,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.11.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 11",
+          "durationDays": 8,
+          "predecessors": [
+            "4.11.1"
+          ],
+          "plannedStart": "2028-04-03",
+          "plannedEnd": "2028-04-12",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 88,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.11.3",
+          "name": "Cielos, revestimientos y pinturas piso 11",
+          "durationDays": 10,
+          "predecessors": [
+            "4.11.2"
+          ],
+          "plannedStart": "2028-04-13",
+          "plannedEnd": "2028-04-27",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 88,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.11.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 11",
+          "durationDays": 8,
+          "predecessors": [
+            "4.11.3"
+          ],
+          "plannedStart": "2028-04-26",
+          "plannedEnd": "2028-05-08",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 88,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.11.5",
+          "name": "Pisos, quincallería y aseo piso 11",
+          "durationDays": 8,
+          "predecessors": [
+            "4.11.4"
+          ],
+          "plannedStart": "2028-05-09",
+          "plannedEnd": "2028-05-18",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 88,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.12.1",
+          "name": "Tabiquería y shafts piso 12",
+          "durationDays": 10,
+          "predecessors": [
+            "3.30",
+            "4.11.1"
+          ],
+          "plannedStart": "2028-04-07",
+          "plannedEnd": "2028-04-21",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 22,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.12.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 12",
+          "durationDays": 8,
+          "predecessors": [
+            "4.12.1"
+          ],
+          "plannedStart": "2028-04-18",
+          "plannedEnd": "2028-04-27",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 78,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.12.3",
+          "name": "Cielos, revestimientos y pinturas piso 12",
+          "durationDays": 10,
+          "predecessors": [
+            "4.12.2"
+          ],
+          "plannedStart": "2028-04-28",
+          "plannedEnd": "2028-05-12",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 78,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.12.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 12",
+          "durationDays": 8,
+          "predecessors": [
+            "4.12.3"
+          ],
+          "plannedStart": "2028-05-11",
+          "plannedEnd": "2028-05-22",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 78,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.12.5",
+          "name": "Pisos, quincallería y aseo piso 12",
+          "durationDays": 8,
+          "predecessors": [
+            "4.12.4"
+          ],
+          "plannedStart": "2028-05-23",
+          "plannedEnd": "2028-06-01",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 78,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.13.1",
+          "name": "Tabiquería y shafts piso 13",
+          "durationDays": 10,
+          "predecessors": [
+            "3.30",
+            "4.12.1"
+          ],
+          "plannedStart": "2028-04-17",
+          "plannedEnd": "2028-04-28",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 22,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.13.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 13",
+          "durationDays": 8,
+          "predecessors": [
+            "4.13.1"
+          ],
+          "plannedStart": "2028-04-25",
+          "plannedEnd": "2028-05-05",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 27,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.13.3",
+          "name": "Cielos, revestimientos y pinturas piso 13",
+          "durationDays": 10,
+          "predecessors": [
+            "4.13.2"
+          ],
+          "plannedStart": "2028-05-08",
+          "plannedEnd": "2028-05-19",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 27,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.13.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 13",
+          "durationDays": 8,
+          "predecessors": [
+            "4.13.3"
+          ],
+          "plannedStart": "2028-05-18",
+          "plannedEnd": "2028-05-29",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 27,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.13.5",
+          "name": "Pisos, quincallería y aseo piso 13",
+          "durationDays": 8,
+          "predecessors": [
+            "4.13.4"
+          ],
+          "plannedStart": "2028-05-30",
+          "plannedEnd": "2028-06-08",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 27,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.14.1",
+          "name": "Tabiquería y shafts piso 14",
+          "durationDays": 10,
+          "predecessors": [
+            "3.30",
+            "4.13.1"
+          ],
+          "plannedStart": "2028-04-24",
+          "plannedEnd": "2028-05-08",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 22,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.14.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 14",
+          "durationDays": 8,
+          "predecessors": [
+            "4.14.1"
+          ],
+          "plannedStart": "2028-05-03",
+          "plannedEnd": "2028-05-12",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 22,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.14.3",
+          "name": "Cielos, revestimientos y pinturas piso 14",
+          "durationDays": 10,
+          "predecessors": [
+            "4.14.2"
+          ],
+          "plannedStart": "2028-05-15",
+          "plannedEnd": "2028-05-26",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 22,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.14.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 14",
+          "durationDays": 8,
+          "predecessors": [
+            "4.14.3"
+          ],
+          "plannedStart": "2028-05-25",
+          "plannedEnd": "2028-06-05",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 22,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.14.5",
+          "name": "Pisos, quincallería y aseo piso 14",
+          "durationDays": 8,
+          "predecessors": [
+            "4.14.4"
+          ],
+          "plannedStart": "2028-06-06",
+          "plannedEnd": "2028-06-15",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 22,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "4.90",
+          "name": "Terminaciones subterráneos (afinado, demarcación, bodegas)",
+          "durationDays": 25,
+          "predecessors": [
+            "3.13"
+          ],
+          "plannedStart": "2027-11-05",
+          "plannedEnd": "2027-12-10",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 154,
+          "planPct": 100.0,
+          "realPct": 85.0
+        },
+        {
+          "wbsCode": "4.91",
+          "name": "Fachada: pasta, pintura elastomérica y sellos (andamio colgante)",
+          "durationDays": 45,
+          "predecessors": [
+            "3.30"
+          ],
+          "plannedStart": "2028-04-24",
+          "plannedEnd": "2028-06-28",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 15,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "7.1",
+          "name": "Montaje de ascensores",
+          "durationDays": 60,
+          "predecessors": [
+            "3.30"
+          ],
+          "plannedStart": "2028-04-07",
+          "plannedEnd": "2028-07-05",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "7.2",
+          "name": "Pruebas y certificación ascensores",
+          "durationDays": 10,
+          "predecessors": [
+            "7.1"
+          ],
+          "plannedStart": "2028-07-06",
+          "plannedEnd": "2028-07-19",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "7.3",
+          "name": "Espacios comunes piso 1 y equipamiento de cubierta",
+          "durationDays": 50,
+          "predecessors": [
+            "3.24"
+          ],
+          "plannedStart": "2028-04-24",
+          "plannedEnd": "2028-07-05",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 10,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "5.90",
+          "name": "Sala de bombas, red húmeda/seca y planta elevadora",
+          "durationDays": 30,
+          "predecessors": [
+            "3.14"
+          ],
+          "plannedStart": "2027-11-18",
+          "plannedEnd": "2027-12-30",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 140,
+          "planPct": 63.3,
+          "realPct": 47.0
+        },
+        {
+          "wbsCode": "6.90",
+          "name": "Tableros generales, grupo electrógeno y servicios comunes",
+          "durationDays": 35,
+          "predecessors": [
+            "3.30"
+          ],
+          "plannedStart": "2028-05-02",
+          "plannedEnd": "2028-06-19",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "6.91",
+          "name": "Empalme eléctrico definitivo (tramitación + conexión distribuidora)",
+          "durationDays": 40,
+          "predecessors": [
+            "6.90"
+          ],
+          "plannedStart": "2028-05-23",
+          "plannedEnd": "2028-07-19",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "8.1",
+          "name": "Obras exteriores, pavimentos y paisajismo",
+          "durationDays": 35,
+          "predecessors": [
+            "3.30"
+          ],
+          "plannedStart": "2028-05-23",
+          "plannedEnd": "2028-07-12",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": false,
+          "floatDays": 5,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "9.1",
+          "name": "Recepción interna y levantamiento de observaciones (postventa)",
+          "durationDays": 15,
+          "predecessors": [
+            "4.13.5",
+            "4.14.5",
+            "4.91",
+            "6.91",
+            "8.1",
+            "7.2",
+            "7.3",
+            "4.90",
+            "5.90"
+          ],
+          "plannedStart": "2028-07-20",
+          "plannedEnd": "2028-08-09",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "9.2",
+          "name": "Certificados: TE1 SEC, sanitarios, gas TC6, ascensores",
+          "durationDays": 15,
+          "predecessors": [
+            "9.1"
+          ],
+          "plannedStart": "2028-08-03",
+          "plannedEnd": "2028-08-24",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "9.3",
+          "name": "Solicitud y obtención de Recepción Final DOM",
+          "durationDays": 20,
+          "predecessors": [
+            "9.2"
+          ],
+          "plannedStart": "2028-08-25",
+          "plannedEnd": "2028-09-25",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "9.4",
+          "name": "Hito: Recepción municipal / término de obra",
+          "durationDays": 0,
+          "predecessors": [
+            "9.3"
+          ],
+          "plannedStart": "2028-09-26",
+          "plannedEnd": "2028-09-26",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        }
+      ]
+    },
+    {
+      "code": "BOLD-01",
+      "name": "Condominio Parque Los Boldos",
+      "location": "Los Boldos 320, San Pedro de la Paz, Biobío",
+      "floors": 3,
+      "basements": 0,
+      "units": 12,
+      "areaM2": 945,
+      "ufRateClp": 41000,
+      "startDate": "2027-04-05",
+      "cutoffDate": "2027-10-29",
+      "endDate": "2028-01-03",
+      "workingDays": 180,
+      "siteFixedDailyClp": 610000,
+      "progressRealPct": 85.9,
+      "holidays": [
+        "2027-01-01",
+        "2027-03-26",
+        "2027-03-27",
+        "2027-05-01",
+        "2027-05-21",
+        "2027-06-21",
+        "2027-06-28",
+        "2027-07-16",
+        "2027-08-15",
+        "2027-09-17",
+        "2027-09-18",
+        "2027-09-19",
+        "2027-10-11",
+        "2027-10-31",
+        "2027-11-01",
+        "2027-12-08",
+        "2027-12-25",
+        "2028-01-01",
+        "2028-04-14",
+        "2028-04-15",
+        "2028-05-01",
+        "2028-05-21",
+        "2028-06-20",
+        "2028-06-26",
+        "2028-07-16",
+        "2028-08-15",
+        "2028-09-18",
+        "2028-09-19",
+        "2028-10-09",
+        "2028-10-27",
+        "2028-11-01",
+        "2028-12-08",
+        "2028-12-25",
+        "2029-01-01",
+        "2029-03-30",
+        "2029-03-31",
+        "2029-05-01",
+        "2029-05-21"
+      ],
+      "chapters": [
+        {
+          "cap": "1",
+          "name": "OBRAS PROVISORIAS E INSTALACIÓN DE FAENAS",
+          "totalUf": 1761.4,
+          "totalClp": 72217400
+        },
+        {
+          "cap": "2",
+          "name": "MOVIMIENTO DE TIERRAS Y MEJORAMIENTO DE SUELO",
+          "totalUf": 638.45,
+          "totalClp": 26176560
+        },
+        {
+          "cap": "3",
+          "name": "OBRA GRUESA",
+          "totalUf": 4302.27,
+          "totalClp": 176392989
+        },
+        {
+          "cap": "4",
+          "name": "TERMINACIONES",
+          "totalUf": 6600.5,
+          "totalClp": 270620352
+        },
+        {
+          "cap": "5",
+          "name": "INSTALACIONES SANITARIAS Y GAS",
+          "totalUf": 1594.8,
+          "totalClp": 65386800
+        },
+        {
+          "cap": "6",
+          "name": "INSTALACIONES ELÉCTRICAS Y CORRIENTES DÉBILES",
+          "totalUf": 1562.4,
+          "totalClp": 64058400
+        },
+        {
+          "cap": "8",
+          "name": "OBRAS EXTERIORES",
+          "totalUf": 1303.83,
+          "totalClp": 53456825
+        }
+      ],
+      "totals": {
+        "COSTO DIRECTO": {
+          "totalUf": 17763.64,
+          "totalClp": 728309326
+        },
+        "Gastos generales": {
+          "totalUf": 2664.55,
+          "totalClp": 109246399
+        },
+        "Utilidades": {
+          "totalUf": 1421.09,
+          "totalClp": 58264746
+        },
+        "TOTAL NETO": {
+          "totalUf": 21849.28,
+          "totalClp": 895820471
+        },
+        "IVA": {
+          "totalUf": 4151.36,
+          "totalClp": 170205889
+        },
+        "TOTAL CON IVA": {
+          "totalUf": 26000.64,
+          "totalClp": 1066026361
+        }
+      },
+      "tasks": [
+        {
+          "wbsCode": "0",
+          "name": "Hito: Inicio de obra (entrega de terreno)",
+          "durationDays": 0,
+          "predecessors": [],
+          "plannedStart": "2027-04-05",
+          "plannedEnd": "2027-04-05",
+          "actualEnd": "2027-04-05",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "1.1",
+          "name": "Instalación de faenas y cierros provisorios",
+          "durationDays": 10,
+          "predecessors": [
+            "0"
+          ],
+          "plannedStart": "2027-04-05",
+          "plannedEnd": "2027-04-16",
+          "actualEnd": "2027-04-16",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "1.2",
+          "name": "Empalmes provisorios (agua, alcantarillado, electricidad)",
+          "durationDays": 12,
+          "predecessors": [
+            "0"
+          ],
+          "plannedStart": "2027-04-12",
+          "plannedEnd": "2027-04-27",
+          "actualEnd": "2027-04-27",
+          "status": "DONE",
+          "isCritical": false,
+          "floatDays": 171,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "2.1",
+          "name": "Trazado, escarpe y despeje",
+          "durationDays": 5,
+          "predecessors": [
+            "1.1"
+          ],
+          "plannedStart": "2027-04-14",
+          "plannedEnd": "2027-04-20",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 98.0
+        },
+        {
+          "wbsCode": "2.2",
+          "name": "Excavación y mejoramiento de suelo compactado (control de densidades)",
+          "durationDays": 15,
+          "predecessors": [
+            "2.1"
+          ],
+          "plannedStart": "2027-04-21",
+          "plannedEnd": "2027-05-11",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 99.0
+        },
+        {
+          "wbsCode": "3.2",
+          "name": "Emplantillado y fundaciones corridas",
+          "durationDays": 15,
+          "predecessors": [
+            "2.2"
+          ],
+          "plannedStart": "2027-05-07",
+          "plannedEnd": "2027-05-28",
+          "actualEnd": "2027-05-28",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "3.3",
+          "name": "Radier e instalaciones bajo radier",
+          "durationDays": 8,
+          "predecessors": [
+            "3.2"
+          ],
+          "plannedStart": "2027-05-31",
+          "plannedEnd": "2027-06-09",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 90.0
+        },
+        {
+          "wbsCode": "3.11",
+          "name": "Obra gruesa piso 1 (muros + losa)",
+          "durationDays": 14,
+          "predecessors": [
+            "3.3"
+          ],
+          "plannedStart": "2027-06-10",
+          "plannedEnd": "2027-07-01",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 92.0
+        },
+        {
+          "wbsCode": "3.12",
+          "name": "Obra gruesa piso 2 (muros + losa)",
+          "durationDays": 14,
+          "predecessors": [
+            "3.11"
+          ],
+          "plannedStart": "2027-07-02",
+          "plannedEnd": "2027-07-22",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 90.0
+        },
+        {
+          "wbsCode": "3.13",
+          "name": "Obra gruesa piso 3 (muros + losa)",
+          "durationDays": 14,
+          "predecessors": [
+            "3.12"
+          ],
+          "plannedStart": "2027-07-23",
+          "plannedEnd": "2027-08-11",
+          "actualEnd": "2027-08-11",
+          "status": "DONE",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "3.30",
+          "name": "Losa de techo y antepechos",
+          "durationDays": 8,
+          "predecessors": [
+            "3.13"
+          ],
+          "plannedStart": "2027-08-12",
+          "plannedEnd": "2027-08-23",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 93.0
+        },
+        {
+          "wbsCode": "4.1.1",
+          "name": "Tabiquería y shafts piso 1",
+          "durationDays": 15,
+          "predecessors": [
+            "3.12"
+          ],
+          "plannedStart": "2027-07-23",
+          "plannedEnd": "2027-08-12",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 6,
+          "planPct": 100.0,
+          "realPct": 80.0
+        },
+        {
+          "wbsCode": "4.1.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 1",
+          "durationDays": 10,
+          "predecessors": [
+            "4.1.1"
+          ],
+          "plannedStart": "2027-08-09",
+          "plannedEnd": "2027-08-20",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 63,
+          "planPct": 100.0,
+          "realPct": 83.0
+        },
+        {
+          "wbsCode": "4.1.3",
+          "name": "Cielos, revestimientos y pinturas piso 1",
+          "durationDays": 12,
+          "predecessors": [
+            "4.1.2"
+          ],
+          "plannedStart": "2027-08-23",
+          "plannedEnd": "2027-09-07",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 63,
+          "planPct": 100.0,
+          "realPct": 73.0
+        },
+        {
+          "wbsCode": "4.1.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 1",
+          "durationDays": 9,
+          "predecessors": [
+            "4.1.3"
+          ],
+          "plannedStart": "2027-09-06",
+          "plannedEnd": "2027-09-16",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 63,
+          "planPct": 100.0,
+          "realPct": 78.0
+        },
+        {
+          "wbsCode": "4.1.5",
+          "name": "Pisos, quincallería y aseo piso 1",
+          "durationDays": 10,
+          "predecessors": [
+            "4.1.4"
+          ],
+          "plannedStart": "2027-09-20",
+          "plannedEnd": "2027-10-01",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 63,
+          "planPct": 100.0,
+          "realPct": 70.0
+        },
+        {
+          "wbsCode": "4.2.1",
+          "name": "Tabiquería y shafts piso 2",
+          "durationDays": 15,
+          "predecessors": [
+            "3.13",
+            "4.1.1"
+          ],
+          "plannedStart": "2027-08-12",
+          "plannedEnd": "2027-09-01",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 74.0
+        },
+        {
+          "wbsCode": "4.2.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 2",
+          "durationDays": 10,
+          "predecessors": [
+            "4.2.1"
+          ],
+          "plannedStart": "2027-08-27",
+          "plannedEnd": "2027-09-09",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 8,
+          "planPct": 100.0,
+          "realPct": 71.0
+        },
+        {
+          "wbsCode": "4.2.3",
+          "name": "Cielos, revestimientos y pinturas piso 2",
+          "durationDays": 12,
+          "predecessors": [
+            "4.2.2"
+          ],
+          "plannedStart": "2027-09-10",
+          "plannedEnd": "2027-09-28",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 8,
+          "planPct": 100.0,
+          "realPct": 79.0
+        },
+        {
+          "wbsCode": "4.2.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 2",
+          "durationDays": 9,
+          "predecessors": [
+            "4.2.3"
+          ],
+          "plannedStart": "2027-09-27",
+          "plannedEnd": "2027-10-07",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 8,
+          "planPct": 100.0,
+          "realPct": 74.0
+        },
+        {
+          "wbsCode": "4.2.5",
+          "name": "Pisos, quincallería y aseo piso 2",
+          "durationDays": 10,
+          "predecessors": [
+            "4.2.4"
+          ],
+          "plannedStart": "2027-10-08",
+          "plannedEnd": "2027-10-22",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 8,
+          "planPct": 100.0,
+          "realPct": 81.0
+        },
+        {
+          "wbsCode": "4.3.1",
+          "name": "Tabiquería y shafts piso 3",
+          "durationDays": 15,
+          "predecessors": [
+            "3.30",
+            "4.2.1"
+          ],
+          "plannedStart": "2027-08-24",
+          "plannedEnd": "2027-09-13",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 81.0
+        },
+        {
+          "wbsCode": "4.3.2",
+          "name": "Instalaciones embutidas (sanitarias, eléctricas, gas) piso 3",
+          "durationDays": 10,
+          "predecessors": [
+            "4.3.1"
+          ],
+          "plannedStart": "2027-09-08",
+          "plannedEnd": "2027-09-22",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 79.0
+        },
+        {
+          "wbsCode": "4.3.3",
+          "name": "Cielos, revestimientos y pinturas piso 3",
+          "durationDays": 12,
+          "predecessors": [
+            "4.3.2"
+          ],
+          "plannedStart": "2027-09-23",
+          "plannedEnd": "2027-10-08",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 67.0
+        },
+        {
+          "wbsCode": "4.3.4",
+          "name": "Ventanas, puertas, muebles y artefactos piso 3",
+          "durationDays": 9,
+          "predecessors": [
+            "4.3.3"
+          ],
+          "plannedStart": "2027-10-07",
+          "plannedEnd": "2027-10-20",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 100.0,
+          "realPct": 77.0
+        },
+        {
+          "wbsCode": "4.3.5",
+          "name": "Pisos, quincallería y aseo piso 3",
+          "durationDays": 10,
+          "predecessors": [
+            "4.3.4"
+          ],
+          "plannedStart": "2027-10-21",
+          "plannedEnd": "2027-11-04",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 70.0,
+          "realPct": 56.0
+        },
+        {
+          "wbsCode": "4.91",
+          "name": "Fachada: pasta, pintura y sellos",
+          "durationDays": 20,
+          "predecessors": [
+            "3.30"
+          ],
+          "plannedStart": "2027-08-31",
+          "plannedEnd": "2027-09-28",
+          "actualEnd": null,
+          "status": "IN_PROGRESS",
+          "isCritical": false,
+          "floatDays": 25,
+          "planPct": 100.0,
+          "realPct": 81.0
+        },
+        {
+          "wbsCode": "6.90",
+          "name": "Tablero general y servicios comunes",
+          "durationDays": 12,
+          "predecessors": [
+            "3.30"
+          ],
+          "plannedStart": "2027-09-07",
+          "plannedEnd": "2027-09-23",
+          "actualEnd": "2027-09-23",
+          "status": "DONE",
+          "isCritical": false,
+          "floatDays": 8,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "6.91",
+          "name": "Empalme eléctrico definitivo (tramitación + conexión distribuidora)",
+          "durationDays": 30,
+          "predecessors": [
+            "6.90"
+          ],
+          "plannedStart": "2027-09-09",
+          "plannedEnd": "2027-10-22",
+          "actualEnd": "2027-10-22",
+          "status": "DONE",
+          "isCritical": false,
+          "floatDays": 8,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "8.1",
+          "name": "Obras exteriores, pavimentos y paisajismo",
+          "durationDays": 25,
+          "predecessors": [
+            "3.30"
+          ],
+          "plannedStart": "2027-09-07",
+          "plannedEnd": "2027-10-13",
+          "actualEnd": "2027-10-13",
+          "status": "DONE",
+          "isCritical": false,
+          "floatDays": 15,
+          "planPct": 100.0,
+          "realPct": 100.0
+        },
+        {
+          "wbsCode": "9.1",
+          "name": "Recepción interna y levantamiento de observaciones (postventa)",
+          "durationDays": 10,
+          "predecessors": [
+            "4.2.5",
+            "4.3.5",
+            "4.91",
+            "6.91",
+            "8.1"
+          ],
+          "plannedStart": "2027-11-05",
+          "plannedEnd": "2027-11-18",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "9.2",
+          "name": "Certificados: TE1 SEC, sanitarios y gas TC6",
+          "durationDays": 15,
+          "predecessors": [
+            "9.1"
+          ],
+          "plannedStart": "2027-11-12",
+          "plannedEnd": "2027-12-02",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "9.3",
+          "name": "Solicitud y obtención de Recepción Final DOM",
+          "durationDays": 20,
+          "predecessors": [
+            "9.2"
+          ],
+          "plannedStart": "2027-12-03",
+          "plannedEnd": "2027-12-31",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        },
+        {
+          "wbsCode": "9.4",
+          "name": "Hito: Recepción municipal / término de obra",
+          "durationDays": 0,
+          "predecessors": [
+            "9.3"
+          ],
+          "plannedStart": "2028-01-03",
+          "plannedEnd": "2028-01-03",
+          "actualEnd": null,
+          "status": "PENDING",
+          "isCritical": true,
+          "floatDays": 0,
+          "planPct": 0.0,
+          "realPct": 0.0
+        }
+      ]
+    }
+  ]
+}

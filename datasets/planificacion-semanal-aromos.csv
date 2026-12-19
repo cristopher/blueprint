@@ -1,0 +1,5 @@
+wbs,gantt_ref,partida,fecha_inicio,fecha_fin,duracion,material,cantidad_requerida,unidad,cuadrilla,herramienta,exterior,critical,restriction_1
+S-01,3.17,Obra gruesa piso 7 (muros + losa - hormigonado),2027-12-06,2027-12-10,5,Acero A630S cortado y doblado,6000,kg,Cuadrilla Obra Gruesa A,Grúa Torre 50m,si,true,Falta despacho OC-AROM-104 (4.200 kg acero A630S)
+S-02,4.2.1,Tabiquería y shafts piso 2,2027-12-06,2027-12-09,4,Placa yeso-cartón 15 mm ST/RH + Volcometal 60 mm,480,m2,Cuadrilla Terminaciones Sur,Taladro Percutor Industrial,no,false,Stock insuficiente en bodega (140 m2 vs 480 m2)
+S-03,5.90,Montaje sala de bombas y red húmeda subterráneo -2,2027-12-07,2027-12-09,3,Equipo Presurizador Sala de Bombas y Red Húmeda,2,unidad,Cuadrilla Obra Gruesa A,Grúa Torre 50m,no,true,Choque de Grúa Torre y cuadrilla con piso 7
+S-04,4.3.1,Replanteo tabiquería piso 3,2027-12-08,2027-12-10,3,,0,unidad,Cuadrilla Terminaciones Norte,Taladro Percutor Industrial,no,false,Inicio cae en feriado nacional 2027-12-08

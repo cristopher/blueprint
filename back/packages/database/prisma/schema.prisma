@@ -208,9 +208,9 @@ model BudgetAccount {
   projectId    String
   code         String
   accountType  BudgetAccountType
-  budgetClp    Int?
-  committedClp Int?
-  spentClp     Int?
+  budgetClp    Float?
+  committedClp Float?
+  spentClp     Float?
   updatedAt    DateTime          @updatedAt
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)

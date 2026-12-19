@@ -66,7 +66,7 @@ export const AUTOMATION_TRIGGERS: Record<
     summary: 'Cruza las partidas DEBE de la semana contra el stock real en bodega.',
     defaultParams: { minShortageQty: 1 },
     tokens: [
-      { kind: 'text', text: 'Falte material en bodega para ejecutar una partida del Plan Semanal (mínimo' },
+      { kind: 'text', text: 'Falte material en bodega para una partida del Plan Semanal con al menos' },
       {
         kind: 'param',
         key: 'minShortageQty',
@@ -76,7 +76,7 @@ export const AUTOMATION_TRIGGERS: Record<
         max: 100000,
         suffix: 'unid.',
       },
-      { kind: 'text', text: 'faltantes)' },
+      { kind: 'text', text: 'faltantes' },
     ],
   },
   INBOUND_FIELD_REPORT: {
