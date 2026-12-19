@@ -452,6 +452,7 @@ model PlanningConstraint {
   availableQty Float?
   shortageQty  Float?
   unit         String?
+  erpSku       String?
   erpPoNumber  String?
   erpSummary   String?
   status       String   @default("OPEN")

@@ -67,6 +67,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
 
   const request = useRef(0);
   const busy = uploading || deciding;
+  const erpName = projects.find(p => p.id === projectId)?.erpName;
 
   const loadAlerts = useCallback(async () => {
     const serial = ++request.current;
@@ -90,10 +91,11 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
     setUploading(true);
     setError(null);
     try {
-      await api.uploadWeeklyPlan(projectId, file, true);
+      const upload = await api.uploadWeeklyPlan(projectId, file, true);
+      request.current++;
+      setLatestUpload(upload);
       setFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      await loadAlerts();
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo procesar el archivo.');
@@ -164,8 +166,13 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
           className="h-9 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
         >
           <Upload className="w-3.5 h-3.5" />
-          <span>{uploading ? 'Agente operando...' : 'Subir plan'}</span>
+          <span>{uploading ? 'Procesando…' : 'Subir plan'}</span>
         </button>
+        {erpName && (
+          <p className="basis-full text-[12.5px] text-[#4B525E]">
+            Al subir el plan se consultan las existencias y órdenes de compra de {erpName}.
+          </p>
+        )}
       </form>
 
       {error && (
@@ -177,15 +184,30 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
       {/* Scannable Preventive Alerts */}
       {latestUpload && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between text-[12.5px] text-[#4B525E] px-0.5">
+          <div className="flex flex-wrap gap-1 items-center justify-between text-[12.5px] text-[#4B525E] px-0.5">
             <span>
               <strong className="text-[#17191C]">{latestUpload.projectName}</strong> · Plan v
               {latestUpload.planVersionNumber} · {latestUpload.rowCount} partidas
             </span>
             <span className="font-medium text-[#92400E]">
-              {latestUpload.alertCount} quiebre(s) de material
+              {latestUpload.alertCount === 1 ? '1 traba detectada' : `${latestUpload.alertCount} trabas detectadas`}
             </span>
           </div>
+
+          {latestUpload.erp && (
+            <div className="space-y-1 text-[12.5px] text-[#4B525E]">
+              <p>Consulta a {latestUpload.erp.source} · {new Date(latestUpload.erp.queriedAt).toLocaleString('es-CL')}</p>
+              {latestUpload.erp.unmatched.length > 0 && (
+                <div role="status" className="rounded-md bg-amber-50 p-3 text-amber-900 wrap-anywhere">
+                  <p className="font-medium">Materiales sin coincidencia en el ERP</p>
+                  <p>Estas partidas quedaron sin verificar. Revisa el SKU o el nombre y vuelve a subir el plan.</p>
+                  <ul>{latestUpload.erp.unmatched.map(item => (
+                    <li key={item.wbsCode}>{item.wbsCode} · {item.materialName}</li>
+                  ))}</ul>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 5-Dimension Pre-Commitment Validation Matrix */}
           {latestUpload.validationChecks && latestUpload.validationChecks.length > 0 && (
@@ -261,17 +283,19 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
             </div>
           )}
 
-          {latestUpload.alerts.length === 0 ? (
+          {latestUpload.alerts.length === 0 && !latestUpload.erp?.unmatched.length && (
             <div className="bg-white border border-[#E2E0D8] rounded-[8px] px-4 py-3 text-[13px] text-[#157347] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4" />
               <span>Sin quiebres de material para esta semana.</span>
             </div>
-          ) : (
+          )}
+          {latestUpload.alerts.length > 0 && (
             <div className="space-y-3">
               {latestUpload.alerts.map((alert) => {
                 const visibleActions = alert.actions.filter(
                   (a) => a.targetPhone !== 'Plataforma',
                 );
+                const unit = alert.unit === 'unidad' && alert.shortageQty !== 1 ? 'unidades' : alert.unit;
                 const status = alert.resolutionStatus || 'PENDING_APPROVAL';
 
                 return (
@@ -295,7 +319,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
 
                         <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                           <span className="px-2 py-0.5 rounded bg-[#FEF2F2] text-[#B42318] font-semibold">
-                            Faltan {alert.shortageQty} {alert.unit} · {alert.materialName}
+                            {alert.shortageQty === 1 ? 'Falta' : 'Faltan'} {alert.shortageQty} {unit} · {alert.materialName}
                           </span>
                           <span className="px-2 py-0.5 rounded bg-[#F3F4F6] text-[#374151]">
                             Bodega: {alert.availableQty} / {alert.requiredQty}
@@ -303,9 +327,9 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                           {alert.erpCheck.poNumber ? (
                             <span className="px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] font-medium">
                               {alert.erpCheck.poNumber}
-                              {alert.erpCheck.dispatchRequested === false
-                                ? ' · sin despacho'
-                                : ' · en tránsito'}
+                              {alert.erpCheck.dispatchRequested === undefined
+                                ? ' · despacho por confirmar'
+                                : alert.erpCheck.dispatchRequested ? ' · en tránsito' : ' · sin despacho'}
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E]">
@@ -325,6 +349,8 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                             <CheckCircle2 className="w-4 h-4" />
                             <span>Aprobado</span>
                           </span>
+                        ) : status === 'COVERED' ? (
+                          <span className="text-[12.5px] text-[#157347]">Cubierta por existencias</span>
                         ) : status === 'DISMISSED' ? (
                           <span className="px-3 py-1.5 rounded-[6px] bg-[#F3F4F6] text-[#6B7280] text-[12.5px] font-medium">
                             Descartada

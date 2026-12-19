@@ -1,0 +1,11 @@
+# Disposable provider for regression tests only. Never use the developer's ERP.
+services:
+  api:
+    environment: { QA_DISPOSABLE_ERP: "true" }
+  erp:
+    build: ../erp
+    networks: [erp, console]
+    ports: ['127.0.0.1:0:3910']
+networks:
+  console: {}
+  erp: !override { internal: true }

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cordillera ERP · Abastecimiento</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header><div><strong><svg viewBox="0 0 38 32" width="38" height="32" aria-hidden="true"><path fill="#f5804a" d="M0 29 16 2h7L7 29zm12 0L25 7l4 7-9 15zm13 0 7-11 6 11z"/></svg>Cordillera <span>ERP</span></strong><small>Entorno de simulación</small></div></header>
+<main>
+  <div class="intro"><div><p>Constructora Andes / <b>CORD-01</b></p><h1>Conjunto Cordillera</h1></div>
+  <button id="refresh" class="secondary">Actualizar datos</button></div>
+  <p role="alert" id="error" hidden></p>
+  <section class="supply">
+    <div><h2>Orden de compra <span>OC-412</span></h2><p>Sanitarios del Pacífico S.A.</p>
+      <h3>WC Cerámico Completo</h3>
+      <progress max="20" value="0" aria-label="Recepción de WC"></progress>
+      <div class="row"><b id="count"></b><span id="balance"></span></div>
+      <form id="supply"><label>Unidades recibidas<input id="received" type="number" min="0" max="20" required></label><button>Guardar recepción</button></form>
+      <label class="switch"><input type="checkbox" id="outage"> Simular caída de la consulta de órdenes</label>
+      <p class="note" role="status" id="supplyMessage"></p>
+    </div>
+    <div><h2>Bodega de obra <span>BOD-CORD</span></h2><p>Existencias disponibles para integración</p>
+      <table aria-label="Inventario"><thead><tr><th>Artículo</th><th>Disponible</th></tr></thead><tbody id="items"></tbody></table>
+      <p class="note">Las recepciones actualizan el stock y el saldo de la orden en esta empresa de prueba.</p>
+    </div>
+  </section>
+  <section class="units">
+    <h2>WC por edificio</h2><p>Planificar una unidad no descuenta existencias de bodega.</p>
+    <form id="unit">
+      <label>Edificio<select id="building" required></select></label>
+      <label>Piso<input id="floor" type="number" min="1" value="4" required></label>
+      <label>Código<input id="code" required pattern="WC-[0-9]{1,6}" placeholder="WC-402" maxlength="9" title="WC- seguido de uno a seis dígitos"></label>
+      <button>Crear WC</button>
+    </form>
+    <p class="note" role="status" id="unitMessage"></p>
+    <table aria-label="WC planificados"><thead><tr><th>Código</th><th>Edificio</th><th>Piso</th><th>Artículo</th></tr></thead><tbody id="unitList"></tbody></table>
+  </section>
+</main>
+</body></html>

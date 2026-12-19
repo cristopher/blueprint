@@ -1,6 +1,6 @@
 # Plan de implementación del ERP simulado para construcción
 
-> **Estado** · Implementado y probado en el entorno aislado. [Guía de uso](../../../README.md#probar-el-erp-de-construcción) · [Vista de Cordillera](../../../qa/evidence/erp-cordillera.png)
+> **Plan original archivado** · La gestión de escenarios y WC se trasladó a la [aplicación ERP independiente](../../../erp/README.md). Las rutas y comandos de este plan corresponden a la versión anterior. [Guía de uso](../../../README.md#probar-el-erp-de-construcción) · [Vista de Cordillera](../../../qa/evidence/erp-cordillera.png)
 
 **Objetivo** · Probar la integración de Destraba con un ERP externo usando el abastecimiento de una obra. Consultar existencias y órdenes de compra (OC) y, opcionalmente, contrastarlas con un plan semanal.
 

@@ -7,7 +7,7 @@ import { PrismaClient } from '@destraba/database';
 assert.equal(process.env.NODE_ENV, 'test');
 assert.equal(process.env.WA_CLIENT_ID, 'isolated-qa');
 assert.equal(new URL(process.env.DATABASE_URL).host, 'db:5432');
-assert.equal(process.env.ERP_MOCK_URL, 'http://erp-mock:3910');
+assert.equal(process.env.ERP_BASE_URL, 'http://erp:3910');
 const require = createRequire(import.meta.url);
 const XLSX = require('xlsx');
 const { Queue } = require('bullmq');
@@ -32,9 +32,8 @@ async function request(path, token, body, status = 200, method = body ? 'POST' :
 }
 
 const login = async email => (await request('auth/login', null, { email, password: 'Destraba2026!' }, 201)).accessToken;
-function form(scenario, file, filename = 'cordillera.csv') {
+function form(file, filename = 'cordillera.csv') {
   const body = new FormData();
-  if (scenario !== undefined) body.set('scenario', scenario);
   if (file !== undefined) body.set('file', new Blob([file]), filename);
   return body;
 }
@@ -72,7 +71,9 @@ XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(plan), 'Semanal')
 const xlsx = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
 
 function checkBatch(batch, projectId, receivedQty) {
-  assert.equal(batch.simulated, true);
+  assert.equal(batch.source, 'Cordillera ERP');
+  assert.ok(Number.isFinite(Date.parse(batch.queriedAt)));
+  assert.ok(!('simulated' in batch));
   assert.equal(batch.projectId, projectId);
   assert.deepEqual(batch.items.toSorted((a, b) => a.sku.localeCompare(b.sku)), [
     { sku: 'HER-TAL-01', name: 'Taladro Percutor Industrial', unit: 'unidad', availableQty: 1 },
@@ -85,7 +86,17 @@ function checkBatch(batch, projectId, receivedQty) {
   }]);
 }
 
-let otherBuilding;
+assert.equal(process.env.QA_DISPOSABLE_ERP, 'true');
+async function configure(resource, input) {
+  const response = await fetch(process.env.ERP_BASE_URL + '/console/' + resource, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-ERP-Console': '1' },
+    body: JSON.stringify(input),
+  });
+  assert.ok(response.ok);
+  return response.json();
+}
+const supply = (received, outage = false) => configure('supply', { received, outage });
+const comparable = ({ queriedAt, ...data }) => data;
 try {
   const [admin, manager, member, foreign] = await Promise.all(
     ['admin@andes.cl', 'gerencia@andes.cl', 'jefe@andes.cl', 'admin@litoral.cl'].map(login),
@@ -98,10 +109,7 @@ try {
   assert.equal(north.name, 'Edificio Norte');
   assert.equal(site.stocks.find(s => s.resource.sku === 'SAN-WC-01').availableQty, 5);
 
-  // PON-02 has no seeded buildings. Create a temporary sibling-site fixture for the ownership check.
-  otherBuilding = await db.projectBuilding.create({ data: {
-    projectId: other.id, tenantId: other.tenantId, code: 'QA-' + randomUUID().slice(0, 8), name: 'Torre QA', floors: 7,
-  } });
+  await supply(5);
   const read = () => snapshot([site.tenantId, coast[0].tenantId]);
   const before = await read();
   const root = id => 'projects/' + id + '/erp/';
@@ -112,46 +120,44 @@ try {
   assert.equal(stock.unmatched, null);
 
   for (const list of [projects, await request('projects', manager)]) {
-    assert.equal(list.find(p => p.id === site.id).erpPreviewEnabled, true);
-    assert.ok(list.filter(p => p.id !== site.id).every(p => !('erpPreviewEnabled' in p)));
+    assert.equal(list.find(p => p.id === site.id).erpName, 'Cordillera ERP');
+    assert.ok(list.filter(p => p.id !== site.id).every(p => !('erpName' in p)));
   }
   for (const list of [coast, await request('projects', member)]) {
-    assert.ok(list.length && list.every(p => !('erpPreviewEnabled' in p)));
+    assert.ok(list.length && list.every(p => !('erpName' in p)));
   }
-  const wcPath = (projectId, buildingId = north.id, code = 'WC-411') =>
-    root(projectId) + 'buildings/' + buildingId + '/wcs/' + code;
-  const listWcs = token => request(root(site.id) + 'wcs', token);
-  const initial = await listWcs(admin);
   for (const [token, projectId, status] of [
     [null, site.id, 401], [member, site.id, 403], [foreign, site.id, 404],
     [foreign, coast[0].id, 404], [admin, other.id, 404], [admin, randomUUID(), 404],
   ]) {
-    await request(root(projectId) + 'preview', token, form('outage'), status);
-    await request(root(projectId) + 'wcs', token, undefined, status);
-    await request(wcPath(projectId), token, { floor: 4 }, status, 'PUT');
+    await request(root(projectId) + 'preview', token, form(), status);
   }
   console.log('ERP · optional plan, role visibility, session, tenant and project isolation passed');
 
-  const partial = await preview(form('partial', csv));
+  const partial = await preview(form(csv));
   checkBatch(partial, site.id, 5);
   assert.deepEqual(partial.shortages, [{
     wbsCode: 'SEM-01', materialName: 'WC Cerámico Completo', unit: 'unidad',
     requiredQty: 20, availableQty: 5, shortageQty: 15, poNumber: 'OC-412',
   }]);
   assert.deepEqual(partial.unmatched, []);
-  const complete = await preview(form('complete', csv), 200, manager);
+  await supply(20);
+  const complete = await preview(form(csv), 200, manager);
   checkBatch(complete, site.id, 20);
   assert.deepEqual(complete.shortages, []);
   assert.deepEqual(complete.unmatched, []);
   assert.deepEqual(await read(), before);
-  const outage = await preview(form('outage', csv), 503);
+  await supply(5, true);
+  const outage = await preview(form(csv), 503);
   assert.ok(outage.message);
   for (const key of ['items', 'orders', 'shortages', 'unmatched']) assert.ok(!(key in outage));
-  assert.deepEqual(await preview(form('partial', csv)), partial);
-  assert.deepEqual(await preview(form('partial', xlsx, 'cordillera.xlsx')), partial);
+  await supply(5);
+  assert.deepEqual(comparable(await preview(form(csv))), comparable(partial));
+  assert.deepEqual(comparable(await preview(form(xlsx, 'cordillera.xlsx'))), comparable(partial));
   console.log('ERP · partial 15, complete 0, outage with no fallback, retry and XLSX parity passed');
 
-  const extra = await preview(form('complete', csv.replace(',20,unidad', ',21,unidad').replace(',12,ton', ',13,ton')
+  await supply(20);
+  const extra = await preview(form(csv.replace(',20,unidad', ',21,unidad').replace(',12,ton', ',13,ton')
     + '\nSEM-04,Terminación,2026-12-24,Pintura QA,3,lt'));
   assert.deepEqual(extra.unmatched, [{ wbsCode: 'SEM-04', materialName: 'Pintura QA' }]);
   assert.deepEqual(extra.shortages, [
@@ -159,43 +165,92 @@ try {
     { wbsCode: 'SEM-03', materialName: 'Acero A630-420H', unit: 'kg', requiredQty: 13000,
       availableQty: 12000, shortageQty: 1000, poNumber: null },
   ]);
-  await preview(form('invalid'), 400);
-  await preview(form('partial', csv.replace(',12,ton', ',12,lt')), 400);
-  await preview(form('partial', 'WBS,Cantidad\nA,5'), 400);
-  await preview(form('partial', 'WBS,Partida,Cantidad\nA,Instalación,5'), 400);
-  await preview(form('partial', csv, 'plan.txt'), 400);
+  await supply(5);
+  await preview(form(csv.replace(',12,ton', ',12,lt')), 400);
+  await preview(form('WBS,Cantidad\nA,5'), 400);
+  await preview(form('WBS,Partida,Cantidad\nA,Instalación,5'), 400);
+  await preview(form(csv, 'plan.txt'), 400);
   const maxCsvBytes = 5 * 1024 * 1024;
   const paddedCsv = Buffer.alloc(maxCsvBytes + 1, 32);
   paddedCsv.write(csv, 'utf8');
-  assert.deepEqual(await preview(form('partial', paddedCsv.subarray(0, maxCsvBytes))), partial);
-  await preview(form('partial', paddedCsv), [400, 413]);
-  for (const [key, value] of [['url', 'https://example.invalid'], ['password', 'fixture'], ['autoDispatch', 'true']]) {
-    const invalid = form('partial', csv);
+  assert.deepEqual(comparable(await preview(form(paddedCsv.subarray(0, maxCsvBytes)))), comparable(partial));
+  await preview(form(paddedCsv), [400, 413]);
+  for (const [key, value] of [['scenario', 'outage'], ['url', 'https://example.invalid'], ['password', 'fixture'], ['autoDispatch', 'true']]) {
+    const invalid = form(csv);
     invalid.set(key, value);
     await preview(invalid, 400);
     await request(root(site.id) + 'preview?' + new URLSearchParams({ [key]: value }), admin, form(), 400);
   }
   console.log('ERP · open balance, unknown material, tonne conversion and input validation passed');
 
-  const put = (body, status, buildingId, code) => request(wcPath(site.id, buildingId, code), admin, body, status, 'PUT');
-  for (const floor of [0, 1.5, north.floors + 1, '4']) await put({ floor }, 400);
-  for (const code of ['WC-A', 'WC-1234567', 'XX-411']) await put({ floor: 4 }, 400, north.id, code);
-  await put({ floor: 4, sku: 'HER-TAL-01' }, 400);
-  await put({ floor: 4 }, 404, randomUUID());
-  await put({ floor: 4 }, 404, otherBuilding.id);
-  assert.deepEqual(await listWcs(admin), initial);
-  const wc = { buildingId: north.id, floor: 4, code: 'WC-411', sku: 'SAN-WC-01' };
-  assert.deepEqual(await put({ floor: 4 }), wc);
-  assert.deepEqual(await request(wcPath(site.id), manager, { floor: 4 }, 200, 'PUT'), wc);
-  await put({ floor: 5 }, 409);
-  const saved = await listWcs(manager);
-  const isFixture = w => w.buildingId === north.id && w.code === wc.code;
-  assert.deepEqual(saved.wcs.filter(isFixture), [wc]);
-  assert.deepEqual(saved.wcs.filter(w => !isFixture(w)), initial.wcs.filter(w => !isFixture(w)));
-  assert.deepEqual(await preview(form('partial', csv)), partial);
+  const wc = await configure('units', { buildingCode: north.code, floor: 4, code: 'WC-411' });
+  const after = await preview(form(csv), 200, manager);
+  assert.deepEqual(after.units, [...stock.units, wc]);
+  assert.deepEqual(after.shortages, partial.shortages);
+  await request(root(site.id) + 'buildings/' + north.id + '/wcs/WC-411', admin, { floor: 4 }, 404, 'PUT');
   assert.deepEqual(await read(), before);
-  console.log('ERP · WC-411 in Edificio Norte floor 4, validation, replay, conflict and unchanged data and sends passed');
+  console.log('ERP · independent creation of WC-411 is visible, with unchanged local data and sends');
+
+  // Publish through the normal endpoint with different stock in the ERP and local DB.
+  const upload = (file, token = admin, status = 201, filename) => {
+    const body = form(file, filename);
+    body.set('projectId', site.id);
+    body.set('autoDispatch', 'false');
+    return request('planning/weekly/upload', token, body, status);
+  };
+  const scope = { tenantId: site.tenantId, projectId: site.id };
+  const constraint = id => db.planningConstraint.findFirstOrThrow({ where: { ...scope, id } });
+  const history = () => request('planning/weekly/alerts?projectId=' + site.id, admin);
+  await supply(12);
+  const published = await upload(csv);
+  assert.equal(published.erp.source, 'Cordillera ERP');
+  assert.ok(Number.isFinite(Date.parse(published.erp.queriedAt)));
+  assert.deepEqual(published.erp.unmatched, []);
+  assert.equal(published.alertCount, 1);
+  const [alert] = published.alerts;
+  assert.deepEqual([alert.wbsCode, alert.availableQty, alert.shortageQty, alert.erpCheck.poNumber,
+    alert.erpCheck.remainingQty, alert.erpCheck.dispatchRequested], ['SEM-01', 12, 8, 'OC-412', 8, undefined]);
+  const saved = await constraint(alert.constraintId);
+  assert.deepEqual([saved.erpSku, saved.status, saved.requiredQty, saved.availableQty, saved.shortageQty,
+    saved.erpPoNumber], ['SAN-WC-01', 'OPEN', 20, 12, 8, 'OC-412']);
+  assert.match(saved.erpSummary, /Cordillera ERP/);
+  assert.deepEqual((await history())[0].erp, published.erp);
+  assert.equal((await read()).inventoryStock.find(s => s.id === site.stocks.find(
+    s => s.resource.sku === 'SAN-WC-01').id).availableQty, 5);
+  console.log('Weekly ERP · live stock overrides local DB and persists a linked constraint');
+
+  await supply(20, true);
+  const previous = await read();
+  const previousHistory = await history();
+  await upload(csv, foreign, 404);
+  await upload(csv, admin, 503);
+  assert.deepEqual(await read(), previous);
+  assert.deepEqual(await history(), previousHistory);
+  await supply(14);
+  const revised = await upload(xlsx, member, 201, 'semanal.xlsx');
+  assert.equal(revised.alerts[0].constraintId, saved.id);
+  assert.equal((await constraint(saved.id)).shortageQty, 6);
+  assert.equal(await db.planningConstraint.count({ where: { ...scope, sourceRef: 'SEM-01', status: 'OPEN' } }), 1);
+  const unknown = await upload(csv.replace('WC Cerámico Completo', 'WC sin código'));
+  assert.deepEqual(unknown.erp.unmatched, [{ wbsCode: 'SEM-01', materialName: 'WC sin código' }]);
+  assert.equal(unknown.alertCount, 0);
+  assert.equal((await constraint(saved.id)).status, 'OPEN');
+  await supply(20);
+  const fulfilled = await upload(csv);
+  assert.equal(fulfilled.alertCount, 0);
+  const closed = await constraint(saved.id);
+  assert.deepEqual([closed.shortageQty, closed.status, closed.slipDays], [0, 'RESOLVED', 0]);
+  assert.equal((await history()).find(u => u.id === revised.id).alerts[0].resolutionStatus, 'COVERED');
+  const audit = await db.auditLog.findFirstOrThrow({
+    where: { ...scope, action: 'WEEKLY_PLAN_UPLOADED' }, orderBy: { createdAt: 'desc' },
+  });
+  assert.deepEqual(audit.payloadJson.coveredIds, [saved.id]);
+  assert.deepEqual(audit.payloadJson.erp, fulfilled.erp);
+  const final = await read();
+  for (const key of ['inventoryStock', 'purchaseOrder', 'actionItem', 'sent', 'outbound']) {
+    assert.deepEqual(final[key], before[key]);
+  }
+  console.log('Weekly ERP · outage atomicity, project writer, replay, unmatched material and restored stock passed');
 } finally {
-  if (otherBuilding) await db.projectBuilding.delete({ where: { id: otherBuilding.id } });
-  await Promise.all([outbound.close(), db.$disconnect()]);
+  await Promise.all([supply(5), outbound.close(), db.$disconnect()]);
 }

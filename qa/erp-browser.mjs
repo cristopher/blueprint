@@ -10,13 +10,14 @@ export default async function erpBrowser(page, origin) {
   const table = name => page.getByRole('table', { name, exact: true });
   page.setDefaultTimeout(10000);
   assert.equal((await (await page.request.get(base + 'health')).json()).demo, true);
-  await page.goto(origin + '/dev-test');
+  await page.goto(origin + '/');
   await page.locator('form input').first().fill('admin@andes.cl');
   await page.locator('form input').nth(1).fill('Destraba2026!');
   await button('Entrar a mi constructora').click();
-  await button('ERP simulado').click();
-  await page.waitForURL(origin + '/dev-test/erp');
-  await field('Escenario').waitFor();
+  await page.getByRole('link', { name: 'Abastecimiento ERP' }).click();
+  await page.waitForURL(origin + '/erp');
+  await table('Bodega').waitFor();
+  assert.equal(await field('Escenario').count(), 0);
   assert.match(await field('Obra').locator('option:checked').innerText(), /Cordillera/);
 
   const writes = [];
@@ -31,7 +32,7 @@ export default async function erpBrowser(page, origin) {
     assert.equal(response.status(), status);
     return response.json();
   };
-  assert.equal((await preview('Consultar ERP')).shortages, null);
+  assert.equal((await preview('Actualizar ERP')).shortages, null);
   await table('Bodega').getByText('SAN-WC-01').waitFor();
   await table('Órdenes de compra').getByText('OC-412').waitFor();
   const sample = ext => fileURLToPath(new URL('../datasets/planificacion-semanal-cordillera.' + ext, import.meta.url));
@@ -42,18 +43,43 @@ export default async function erpBrowser(page, origin) {
     [['SEM-01', 5, 15, 'OC-412']]);
   const shortage = table('Faltantes por partida').getByRole('row').filter({ hasText: 'SEM-01' });
   await shortage.getByText('15', { exact: true }).waitFor();
-  await field('Escenario').selectOption('complete');
-  assert.equal(await shortage.count(), 0);
   await field('Plan semanal').setInputFiles(sample('xlsx'));
-  assert.deepEqual((await preview(compare)).shortages, []);
-  await page.getByText(/0 faltantes/).first().waitFor();
-  await field('Escenario').selectOption('outage');
-  await preview(compare, 503);
-  await page.getByRole('alert').first().waitFor();
-  assert.equal(await table('Bodega').count(), 0);
+  assert.equal(await shortage.count(), 0);
+  assert.deepEqual((await preview(compare)).shortages, partial.shortages);
 
-  // A late success must not replace the active scenario.
-  await field('Escenario').selectOption('complete');
+  // Change the remote app through its own UI. Neither page shares application data.
+  const erpOrigin = process.env.QA_ERP_ORIGIN;
+  assert.match(erpOrigin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.notEqual(erpOrigin, origin);
+  const erp = await page.context().newPage();
+  erp.setDefaultTimeout(10000);
+  await erp.goto(erpOrigin);
+  await erp.selectOption('#building', 'ED-S');
+  await erp.fill('#code', 'WC-402');
+  await erp.getByRole('button', { name: 'Crear WC' }).click();
+  await erp.locator('#unitList').getByText('WC-402').waitFor();
+  async function receive(count) {
+    await erp.fill('#received', String(count));
+    await erp.getByRole('button', { name: 'Guardar recepción' }).click();
+    await erp.getByText(count + ' de 20 recibidos', { exact: true }).waitFor();
+  }
+  await receive(20);
+  assert.deepEqual((await preview(compare)).shortages, []);
+  await page.getByText('0 faltantes', { exact: true }).waitFor();
+  await table('Unidades planificadas').getByRole('row').filter({ hasText: 'WC-402' }).getByText('Edificio Sur').waitFor();
+  await erp.check('#outage');
+  await erp.getByText('Consulta de órdenes interrumpida.').waitFor();
+  await preview(compare, 503);
+  await page.getByText('El ERP no está disponible.').waitFor();
+  assert.equal(await table('Bodega').count(), 0);
+  await erp.uncheck('#outage');
+  await erp.getByText('Consulta de órdenes restablecida.').waitFor();
+  await receive(5);
+  await erp.setViewportSize({ width: 320, height: 740 });
+  assert.ok(await erp.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+
+  // A late success must not replace a new file.
   let release;
   const held = new Promise(resolve => { release = resolve; });
   const pending = page.waitForRequest('**/erp/preview');
@@ -64,23 +90,17 @@ export default async function erpBrowser(page, origin) {
   await button(compare).click();
   await pending;
   try {
-    await field('Escenario').selectOption('partial');
+    await field('Plan semanal').setInputFiles(sample('csv'));
     assert.deepEqual((await preview(compare)).shortages, partial.shortages);
     await shortage.waitFor();
   } finally {
     release();
   }
-  assert.match(await field('Edificio').locator('option:checked').innerText(), /Edificio Norte/);
-  assert.equal(await field('Piso').inputValue(), '4');
-  assert.equal(await field('Código').inputValue(), 'WC-401');
-  const created = page.waitForResponse(r => r.url().endsWith('/wcs/WC-401') && r.request().method() === 'PUT');
-  await button('Crear WC').click();
-  assert.equal((await created).status(), 200);
-  const planned = table('WC planificados').getByRole('row').filter({ hasText: 'WC-401' });
+  const planned = table('Unidades planificadas').getByRole('row').filter({ hasText: 'WC-401' });
   await planned.getByText('SAN-WC-01').waitFor();
   await shortage.waitFor();
   await page.setViewportSize({ width: 320, height: 740 });
-  for (const name of ['WC planificados', 'Faltantes por partida', 'Bodega', 'Órdenes de compra']) {
+  for (const name of ['Unidades planificadas', 'Faltantes por partida', 'Bodega', 'Órdenes de compra']) {
     assert.ok(await table(name).evaluate(t => t.scrollWidth <= t.parentElement.clientWidth), name + ' overflows');
   }
   await field('Plan semanal').setInputFiles({
@@ -95,5 +115,39 @@ export default async function erpBrowser(page, origin) {
   await page.setViewportSize({ width: 375, height: 812 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile viewport overflow');
   assert.deepEqual(writes, []);
-  return 'ERP · stock, partial and complete receipts, outage, retry, late response and WC-401 in Edificio Norte passed';
+  // Upload directly from Trabas y Decisiones. Do not run another comparison first.
+  await page.setViewportSize({ width: 1366, height: 950 });
+  await receive(12);
+  await page.getByRole('link', { name: 'Trabas y Decisiones' }).click();
+  await field('Obra').selectOption(partial.projectId);
+  const submit = async (status = 201) => {
+    const response = page.waitForResponse('**/planning/weekly/upload');
+    await button('Subir plan').click();
+    const result = await response;
+    assert.equal(result.status(), status);
+    return result.json();
+  };
+  const file = field('Archivo de planificación semanal');
+  await file.setInputFiles(sample('csv'));
+  const uploaded = await submit();
+  assert.equal(uploaded.alerts[0].shortageQty, 8);
+  await page.getByText(/Consulta a Cordillera ERP/).waitFor();
+  await page.getByText('Faltan 8 unidades · WC Cerámico Completo').waitFor();
+  await page.getByText('OC-412 · despacho por confirmar').waitFor();
+  const active = page.locator('section').filter({ hasText: 'Restricciones activas en Planificación' });
+  await active.getByText(/SEM-01 .Instalación WC/).waitFor();
+  await erp.check('#outage');
+  await erp.getByText('Consulta de órdenes interrumpida.').waitFor();
+  await file.setInputFiles(sample('xlsx'));
+  await submit(503);
+  await page.getByRole('alert').filter({ hasText: 'El ERP no está disponible.' }).waitFor();
+  await erp.uncheck('#outage');
+  await erp.getByText('Consulta de órdenes restablecida.').waitFor();
+  await receive(20);
+  assert.equal((await submit()).alertCount, 0);
+  await page.getByText('Sin quiebres de material para esta semana.').waitFor();
+  await active.getByText(/SEM-01 .Instalación WC/).waitFor({ state: 'hidden' });
+  await receive(5);
+  await erp.close();
+  return 'ERP · weekly upload and constraints, two separate apps, receipt, outage, recovery, plan comparison, stale response and WC by building passed';
 }

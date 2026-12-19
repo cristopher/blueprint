@@ -8,6 +8,7 @@ import {
   useNavigate,
 } from 'react-router';
 import {
+  Warehouse,
   BookUser,
   Building2,
   ChartGantt,
@@ -36,6 +37,9 @@ import {
 // bundle-dynamic-imports + bundle-preload: lazy-load route modules and expose preloaders
 const loadLoginPage = () =>
   import('./components/LoginPage').then((m) => ({ default: m.LoginPage }));
+const loadErpPanel = () =>
+  import('./components/ErpPanel').then((m) => ({ default: m.ErpPanel }));
+const ErpPanel = lazy(loadErpPanel);
 const loadProjectsPanel = () =>
   import('./components/ProjectsPanel').then((m) => ({ default: m.ProjectsPanel }));
 const loadUsersPanel = () =>
@@ -73,6 +77,7 @@ const LookaheadPlanningPanel = lazy(loadLookaheadPlanningPanel);
 
 export type NavTab =
   | 'projects'
+  | 'erp'
   | 'planning'
   | 'decisions'
   | 'automations'
@@ -92,6 +97,7 @@ interface NavItemConfig {
 
 const NAV_ITEMS: NavItemConfig[] = [
   { id: 'projects', to: '/', label: 'Obras y Edificios', icon: Building2, preload: loadProjectsPanel },
+  { id: 'erp', to: '/erp', label: 'Abastecimiento ERP', icon: Warehouse, preload: loadErpPanel },
   { id: 'planning', to: '/portafolio', label: 'Planificación', icon: ChartGantt, preload: loadLookaheadPlanningPanel },
   { id: 'decisions', to: '/trabas', label: 'Trabas y Decisiones', icon: TriangleAlert, preload: loadRealPlanningView },
   { id: 'automations', to: '/automatizaciones', label: 'Automatizaciones', icon: Workflow, preload: loadAutomationsPanel },
@@ -125,6 +131,7 @@ const PANEL_LOADING_FALLBACK = (
 );
 
 function resolveActiveTab(pathname: string): NavTab {
+  if (pathname === '/erp') return 'erp';
   if (DECISIONS_ROUTE_RE.test(pathname)) return 'decisions';
   if (PLANNING_ROUTE_RE.test(pathname)) return 'planning';
   if (pathname.startsWith('/automatizaciones')) return 'automations';
@@ -305,6 +312,8 @@ export function App() {
     );
   }
 
+  if (path === '/dev-test/erp') return <Navigate to="/erp" replace />;
+  const erpProjects = projects.filter(p => p.erpName);
   if (DEV_TEST_ROUTE_RE.test(path)) {
     return (
       <Suspense fallback={AUTH_LOADING_FALLBACK}>
@@ -355,6 +364,7 @@ export function App() {
 
         <nav className="grid grid-cols-2 gap-1 px-2 py-2 lg:block lg:flex-1 lg:px-3 lg:py-4 lg:space-y-1">
           {NAV_ITEMS.map((item) => {
+            if (item.id === 'erp' && !erpProjects.length) return null;
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -521,6 +531,7 @@ export function App() {
                   <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
                 }
               />
+              <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
               <Route path="/portafolio" element={lookaheadRouteElement} />
               <Route path="/trabas" element={planningRouteElement} />
               <Route path="/obras/:projectId" element={planningRouteElement} />

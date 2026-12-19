@@ -735,7 +735,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           unit: c.unit ?? undefined,
           materialName: c.materialName ?? undefined,
           poNumber: c.erpPoNumber ?? undefined,
-          poDispatchRequested: c.erpSummary
+          poDispatchRequested: !c.erpSku && c.erpSummary
             ? !c.erpSummary.toLowerCase().includes('sin despacho')
             : undefined,
           poDelayDays: c.slipDays,

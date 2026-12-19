@@ -30,23 +30,32 @@ test('ERP preview distinguishes unknown items from missing stock and keeps purch
   assert.deepEqual(compareWeeklyPlan(null, batch), { shortages: null, unmatched: null });
 });
 
-test('the ERP simulation requires a configured demo, authorized portfolio role and exact seeded site', () => {
-  const { mockErpUrl } = require('../api/dist/integrations/erp/config');
-  const env = { NODE_ENV: 'test', AUTO_SEED_DEMO: 'true', ERP_MOCK_URL: 'http://erp-mock:3910' };
-  const actor = { tenantSlug: 'andes', tenantRole: 'TENANT_ADMIN' };
-  const site = { code: 'CORD-01', status: 'ACTIVE', demoKey: 'norte' };
-  assert.equal(mockErpUrl(actor, site, env), env.ERP_MOCK_URL);
-  assert.equal(mockErpUrl({ ...actor, tenantRole: 'OPERATIONS_MANAGER' }, site, env), env.ERP_MOCK_URL);
-  for (const change of [{ tenantSlug: 'litoral' }, { tenantRole: 'MEMBER' }]) {
-    assert.equal(mockErpUrl({ ...actor, ...change }, site, env), undefined);
-  }
-  for (const change of [{ code: 'PON-02' }, { demoKey: null }, { status: 'ARCHIVED' }]) {
-    assert.equal(mockErpUrl(actor, { ...site, ...change }, env), undefined);
-  }
-  for (const change of [{ ERP_MOCK_URL: '' }, { AUTO_SEED_DEMO: 'false' },
-    { NODE_ENV: 'production', AUTO_SEED_DEMO: 'false' }, { ERP_MOCK_URL: 'https://api.defontana.com' }]) {
-    assert.equal(mockErpUrl(actor, site, { ...env, ...change }), undefined);
-  }
+test('ERP balances separate checked demand, unmatched materials and shortages by scheduled date', () => {
+  const { evaluateErpPlan } = require('../api/dist/integrations/erp/preview');
+  const rows = parse('B,Losa,2026-12-22,Fierro estriado,0.08,ton', 'A,Muro,2026-12-21,A630,60,kg',
+    'X,Muro,2026-12-21,Fierro,5,kg', 'Y,Terminado,2026-12-20,A630,200,kg');
+  rows[3].status = 'completed';
+  const result = evaluateErpPlan(rows, {
+    items: [{ sku: 'A630', name: 'Fierro estriado', unit: 'kg', availableQty: 100 }], orders: [],
+  });
+  assert.deepEqual(result.covered.map(e => e.row.wbsCode), ['A']);
+  assert.deepEqual(result.unmatched, [{ wbsCode: 'X', materialName: 'Fierro' }]);
+  assert.deepEqual(result.shortages.map(e => [e.row.wbsCode, e.availableQty, e.shortageQty, e.openPo]),
+    [['B', 40, 40, undefined]]);
+});
+
+test('ERP stock is matched by explicit SKU even when the sheet has a separate material label', () => {
+  const { evaluateErpPlan } = require('../api/dist/integrations/erp/preview');
+  const rows = parseWeeklyPlan(Buffer.from([
+    'WBS,Partida,SKU,Material,Cantidad,Unidad',
+    'A,Muro,A630,Acero,10,kg',
+    'B,Muro,OTHER,Fierro estriado,10,kg',
+  ].join('\n')), 'plan.csv');
+  const result = evaluateErpPlan(rows, {
+    items: [{ sku: 'A630', name: 'Fierro estriado', unit: 'kg', availableQty: 6 }], orders: [],
+  });
+  assert.deepEqual(result.shortages.map(e => [e.row.wbsCode, e.shortageQty]), [['A', 4]]);
+  assert.deepEqual(result.unmatched.map(e => e.wbsCode), ['B']);
 });
 
 test('bundled CSV and Excel imports preserve identifiers, dates and UTF-8 with and without BOM', () => {

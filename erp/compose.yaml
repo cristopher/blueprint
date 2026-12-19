@@ -1,0 +1,12 @@
+name: cordillera-erp
+services:
+  erp:
+    build: .
+    ports: ['127.0.0.1:${ERP_PORT:-3910}:3910']
+    volumes: [erp_data:/app/data]
+    environment:
+      ERP_CLIENT: ${ERP_CLIENT:-destraba-demo}
+      ERP_USER: ${ERP_USER:-simulator}
+      ERP_PASSWORD: ${ERP_PASSWORD:-fixture-only}
+volumes:
+  erp_data:

@@ -1,25 +1,33 @@
-import { weeklyShortages, type WeeklyPlanRow } from '../../planning/weekly-import';
+import { weeklyBalances, type WeeklyPlanRow } from '../../planning/weekly-import';
 import type { ErpBatch, ErpProjectRef, ErpProvider } from './provider';
 
 export async function previewSupply(provider: ErpProvider, ref: ErpProjectRef, rows: WeeklyPlanRow[] | null) {
   const batch = await provider.pull(ref);
-  return { items: batch.items, orders: batch.orders, ...compareWeeklyPlan(rows, batch) };
+  return { items: batch.items, orders: batch.orders, units: batch.units, ...compareWeeklyPlan(rows, batch) };
 }
 
-export function compareWeeklyPlan(rows: WeeklyPlanRow[] | null, batch: ErpBatch) {
-  if (!rows) return { shortages: null, unmatched: null };
+export function evaluateErpPlan(rows: WeeklyPlanRow[], batch: ErpBatch) {
   const resources = batch.items.map(item => ({
     ...item, id: item.sku, stocks: [{ availableQty: item.availableQty }],
     purchaseOrders: batch.orders.filter(order => order.sku === item.sku && order.remainingQty > 0),
   }));
-  // The simulated catalogue is deliberately small. Never guess the missing SKUs.
-  const shortages = [];
-  const unmatched = [];
-  for (const entry of weeklyShortages(rows, resources, 'exact')) {
-    const { row, materialName, requiredQty, availableQty, shortageQty, unit, openPo } = entry;
-    const reference = { wbsCode: row.wbsCode, materialName };
-    if (!entry.matchedSku) unmatched.push(reference);
-    else shortages.push({ ...reference, requiredQty, availableQty, shortageQty, unit, poNumber: openPo?.poNumber ?? null });
-  }
-  return { shortages, unmatched };
+  // Never guess an external SKU from a partial material name.
+  const balances = weeklyBalances(rows, resources, 'exact');
+  return {
+    shortages: balances.filter(entry => entry.matchedSku && entry.shortageQty > 0),
+    covered: balances.filter(entry => entry.matchedSku && entry.shortageQty === 0),
+    unmatched: balances.filter(entry => !entry.matchedSku)
+      .map(({ row, materialName }) => ({ wbsCode: row.wbsCode, materialName })),
+  };
+}
+
+export function compareWeeklyPlan(rows: WeeklyPlanRow[] | null, batch: ErpBatch) {
+  if (!rows) return { shortages: null, unmatched: null };
+  const { shortages, unmatched } = evaluateErpPlan(rows, batch);
+  return {
+    shortages: shortages.map(({ row, materialName, requiredQty, availableQty, shortageQty, unit, openPo }) => ({
+      wbsCode: row.wbsCode, materialName, requiredQty, availableQty, shortageQty, unit, poNumber: openPo?.poNumber ?? null,
+    })),
+    unmatched,
+  };
 }
