@@ -54,10 +54,10 @@ export type MaterialReceipt = {
 
 type BuildingInput = { code: string; name: string; floors: number };
 
-export type ErpScenario = 'partial' | 'complete' | 'outage';
-
 export interface ErpPreview {
-  simulated: true;
+  source: string;
+  queriedAt: string;
+  units?: Array<{ buildingCode: string; floor: number; code: string; sku: string }>;
   projectId: string;
   items: Array<{ sku: string; name: string; unit: string; availableQty: number }>;
   orders: Array<{
@@ -80,16 +80,9 @@ export interface ErpPreview {
   unmatched: Array<{ wbsCode: string; materialName: string }> | null;
 }
 
-export interface ErpWc {
-  buildingId: string;
-  floor: number;
-  code: string;
-  sku: 'SAN-WC-01';
-}
-
 export interface ProjectItem {
   id: string;
-  erpPreviewEnabled?: boolean;
+  erpName?: string;
   updatedAt: string;
   code: string;
   name: string;
@@ -415,21 +408,13 @@ export const api = {
     }),
   me: () => request<AuthUser>('/auth/me'),
   listProjects: () => request<ProjectItem[]>('/projects'),
-  erpPreview: (projectId: string, scenario: ErpScenario, file: File | null, signal: AbortSignal) => {
+  erpPreview: (projectId: string, file: File | null, signal: AbortSignal) => {
     const body = new FormData();
-    body.append('scenario', scenario);
     if (file) body.append('file', file);
     return request<ErpPreview>(`/projects/${encodeURIComponent(projectId)}/erp/preview`, {
       method: 'POST', body, signal,
     });
   },
-  erpWcs: (projectId: string, signal: AbortSignal) =>
-    request<{ wcs: ErpWc[] }>(`/projects/${encodeURIComponent(projectId)}/erp/wcs`, { signal }),
-  putErpWc: (projectId: string, { buildingId, code, floor }: Omit<ErpWc, 'sku'>) =>
-    request<ErpWc>(
-      `/projects/${encodeURIComponent(projectId)}/erp/buildings/${encodeURIComponent(buildingId)}/wcs/${encodeURIComponent(code)}`,
-      { method: 'PUT', body: JSON.stringify({ floor }) },
-    ),
   createProject: (payload: { code: string; name: string; location?: string; siteFixedDailyClp: number }) =>
     request<ProjectItem>('/projects', { method: 'POST', body: JSON.stringify(payload) }),
   updateProject: (projectId: string, payload: Pick<ProjectItem, 'name' | 'siteFixedDailyClp'>, expectedUpdatedAt?: string) =>

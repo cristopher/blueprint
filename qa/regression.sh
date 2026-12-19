@@ -5,19 +5,19 @@ cd "$(dirname "$0")/.."
 project="destraba-regression-$$"
 export QA_UI_PORT=0
 compose() {
-  docker compose --env-file /dev/null -p "$project" -f qa/compose.yaml -f qa/browser.yaml "$@"
+  docker compose --env-file /dev/null -p "$project" -f qa/compose.yaml -f qa/browser.yaml -f docker-compose.erp.yml -f qa/erp.yaml "$@"
 }
 trap 'compose down' EXIT
-compose up --build -d --wait web model worker
+compose up --build -d --wait web model worker erp
 compose run --rm --no-deps checks
 compose down
-compose up -d --wait web model worker
+compose up -d --wait web model worker erp
 compose exec -T api npm run db:seed
 compose exec -T api node < qa/d03-scope.cjs
 for suite in d03 projects decisions weekly erp automations dispatch-browser-fixture; do
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done
-node qa/regression-browser.mjs "http://$(compose port web 80)"
+QA_ERP_ORIGIN="http://$(compose port erp 3910)" node qa/regression-browser.mjs "http://$(compose port web 80)"
 for suite in dispatch communications-signals projects-seed; do
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done

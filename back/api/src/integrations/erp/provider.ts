@@ -1,5 +1,3 @@
-export type ErpScenario = 'partial' | 'complete' | 'outage';
-
 export interface ErpProjectRef {
   companyId: string;
   businessCenterId: string;
@@ -25,17 +23,10 @@ export interface ErpOrder {
 export interface ErpBatch {
   items: ErpItem[];
   orders: ErpOrder[];
-  nextCursor: null;
+  units?: Array<{ buildingCode: string; floor: number; code: string; sku: string }>;
+  nextCursor: string | null;
 }
 
 export interface ErpProvider {
   pull(projectRef: ErpProjectRef, cursor?: string): Promise<ErpBatch>;
-}
-
-// Only the simulator supports registering a unit inside a building.
-export interface ErpWc {
-  buildingId: string;
-  floor: number;
-  code: string;
-  sku: 'SAN-WC-01';
 }

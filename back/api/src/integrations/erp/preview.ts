@@ -3,7 +3,7 @@ import type { ErpBatch, ErpProjectRef, ErpProvider } from './provider';
 
 export async function previewSupply(provider: ErpProvider, ref: ErpProjectRef, rows: WeeklyPlanRow[] | null) {
   const batch = await provider.pull(ref);
-  return { items: batch.items, orders: batch.orders, ...compareWeeklyPlan(rows, batch) };
+  return { items: batch.items, orders: batch.orders, units: batch.units, ...compareWeeklyPlan(rows, batch) };
 }
 
 export function compareWeeklyPlan(rows: WeeklyPlanRow[] | null, batch: ErpBatch) {
@@ -12,7 +12,7 @@ export function compareWeeklyPlan(rows: WeeklyPlanRow[] | null, batch: ErpBatch)
     ...item, id: item.sku, stocks: [{ availableQty: item.availableQty }],
     purchaseOrders: batch.orders.filter(order => order.sku === item.sku && order.remainingQty > 0),
   }));
-  // The simulated catalogue is deliberately small. Never guess the missing SKUs.
+  // Never guess an external SKU from a partial material name.
   const shortages = [];
   const unmatched = [];
   for (const entry of weeklyShortages(rows, resources, 'exact')) {

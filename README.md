@@ -1,6 +1,6 @@
 # Destraba — Equipo Blueprint (Hack 2026 CChC)
 
-Implementación inicial separada en **`back/`** y **`front/`**, levantable con Docker Compose (PostgreSQL 16, Redis 7, API NestJS, Worker de WhatsApp aislado y Frontend React).
+Destraba usa PostgreSQL 16, Redis 7, una API NestJS, un worker de WhatsApp y un frontend React. El repositorio también incluye un [ERP independiente para pruebas de integración](erp/README.md).
 
 ---
 
@@ -10,6 +10,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 .
 ├── docker-compose.yml          # Orquesta postgres, redis, api, worker-wa y web
 ├── .env.example                # Plantilla de variables de entorno
+├── erp/                        # Aplicación autónoma Cordillera ERP
 ├── back/                       # Backend (NestJS + Prisma + Worker WhatsApp + Shared)
 │   ├── package.json            # Workspaces del backend
 │   ├── tsconfig.base.json
@@ -75,24 +76,32 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 
 ## Probar el ERP de construcción
 
-La [consola de pruebas](http://127.0.0.1:55285/dev-test/erp) permite crear un WC planificado por edificio y comparar el plan semanal de Cordillera con existencias y órdenes de compra simuladas. Para levantarla desde la raíz con una base temporal y proveedores ficticios, ejecuta
+[Cordillera ERP](erp/README.md) se ejecuta como aplicación independiente con su propia interfaz, proceso y almacenamiento. Destraba consulta al proveedor por HTTP desde el backend. Puedes iniciar cualquiera de las dos aplicaciones por separado.
+
+Para probarlas juntas desde la raíz, ejecuta los dos comandos. El segundo inicia una instancia aislada de Destraba con base temporal y comunicaciones simuladas.
 
 ```sh
+docker compose --env-file /dev/null -f erp/compose.yaml up --build -d --wait
+
 QA_UI_PORT=55285 docker compose --env-file /dev/null -p blueprint-erp-qa \
-  -f qa/compose.yaml -f qa/browser.yaml up --build -d --wait web worker model
+  -f qa/compose.yaml -f qa/browser.yaml -f docker-compose.erp.yml \
+  up --build -d --wait web worker model
 ```
 
-1. Entra con el acceso de demo de administración de Andes (`admin@andes.cl`) o gerencia (`gerencia@andes.cl`). En **ERP simulado**, selecciona **Conjunto Cordillera**.
-2. En **WC planificados**, selecciona **Edificio Norte**, piso **4**, código **WC-401** y pulsa **Crear WC**. El WC usa el artículo `SAN-WC-01`. Si repites la solicitud, verás una sola fila. Para registrar otro WC en el mismo edificio, cambia el código. El simulador conserva los registros en memoria hasta reiniciarse. Crear un WC planificado no descuenta stock ni añade demanda al archivo semanal.
-3. En **Abastecimiento**, pulsa **Consultar ERP** para ver la bodega y la OC-412. Adjunta el [CSV de Cordillera](datasets/planificacion-semanal-cordillera.csv) o su [versión Excel](datasets/planificacion-semanal-cordillera.xlsx) y pulsa **Comparar con plan**. El archivo se procesa en Destraba y solo se usa para esta consulta.
-4. Prueba **Recepción parcial** (5 WC disponibles de 20, faltan 15), **Recepción completa** (20 disponibles, faltan 0) y **ERP caído** (error sin resultados parciales). Cambia el escenario y vuelve a consultar para reintentar.
+1. En [Cordillera ERP](http://127.0.0.1:3910/), crea `WC-402` en el piso 4 del Edificio Sur. El Edificio Norte ya tiene `WC-401`.
+2. En [Destraba](http://127.0.0.1:55285/erp), entra con la cuenta de demo de administración de Andes (`admin@andes.cl`) o gerencia (`gerencia@andes.cl`). Abre **Abastecimiento ERP** y comprueba la bodega, la OC-412 y las unidades por edificio.
+3. Adjunta el [CSV de Cordillera](datasets/planificacion-semanal-cordillera.csv) o su [versión Excel](datasets/planificacion-semanal-cordillera.xlsx). Pulsa **Comparar con plan**. Con 5 WC recibidos de 20 faltan 15. Guarda una recepción de 12 en el ERP y vuelve a comparar para ver que faltan 8.
+4. Activa la caída en el ERP y vuelve a consultar. Destraba informa el error sin mostrar resultados parciales. Desactívala y repite la consulta.
 
-La prueba nunca publica un plan ni solicita despachos. El [conector de lectura](back/api/src/integrations/erp/provider.ts) consume un [simulador HTTP](qa/erp-mock.cjs) en una red interna. Simula cuatro consultas de la [API de Defontana Chile](https://defontana.atlassian.net/wiki/spaces/CDAV2/pages/1168244737/API%2BREST%2BINTEGRACI%2BN%2B-%2BDOCUMENTACI%2BN%2BCHILE) con datos ficticios. La creación de WC es una extensión exclusiva de esta demo. Consulta los [detalles del contrato y las pruebas](qa/README.md#construction-erp).
+El archivo se procesa en Destraba. La integración es de solo lectura y la comparación no publica el plan, altera el inventario local ni envía avisos. El flujo habitual de publicación semanal sigue usando los datos locales.
 
-Para cerrar esta demo y descartar sus datos temporales, ejecuta
+El [complemento de conexión local](docker-compose.erp.yml) conecta solo la API de Destraba a la red del ERP. Puedes omitirlo para ejecutar Destraba sin ERP. Para otro proveedor compatible configura las variables de [la plantilla](.env.example) en el backend. El [adaptador](back/api/src/integrations/erp/defontana.ts) implementa un subconjunto de la [API de Defontana Chile](https://defontana.atlassian.net/wiki/spaces/CDAV2/pages/1168244737/API%2BREST%2BINTEGRACI%2BN%2B-%2BDOCUMENTACI%2BN%2BCHILE). La lectura de unidades es opcional y propia del simulador. La compatibilidad con una cuenta real queda sin validar.
+
+Para detener la demo y descartar la base temporal de Destraba, ejecuta lo siguiente. El volumen del ERP conserva las recepciones y los WC.
 
 ```sh
-docker compose --env-file /dev/null -p blueprint-erp-qa -f qa/compose.yaml -f qa/browser.yaml down
+docker compose --env-file /dev/null -p blueprint-erp-qa -f qa/compose.yaml -f qa/browser.yaml -f docker-compose.erp.yml down
+docker compose --env-file /dev/null -f erp/compose.yaml down
 ```
 
 ## Solicitar despacho por WhatsApp

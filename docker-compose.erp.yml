@@ -1,0 +1,20 @@
+# Local connection only. Start the independent ERP first.
+services:
+  api:
+    networks: [default, erp]
+    environment:
+      ERP_PROVIDER: defontana
+      ERP_BASE_URL: http://erp:3910
+      ERP_ALLOW_HTTP: 'true'
+      ERP_CLIENT: ${ERP_CLIENT:-destraba-demo}
+      ERP_USER: ${ERP_USER:-simulator}
+      ERP_PASSWORD: ${ERP_PASSWORD:-fixture-only}
+      ERP_COMPANY_ID: ANDES
+      ERP_TENANT_SLUG: andes
+      ERP_PROJECT_CODE: CORD-01
+      ERP_BUSINESS_CENTER_ID: CORD-01
+      ERP_STORAGE_ID: BOD-CORD
+      ERP_INCLUDE_UNITS: 'true'
+      ERP_DISPLAY_NAME: Cordillera ERP
+networks:
+  erp: { external: true, name: cordillera-erp_default }

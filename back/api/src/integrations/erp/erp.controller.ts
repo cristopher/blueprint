@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, Put, Query,
+  BadRequestException, Body, Controller, HttpCode, Param, Post, Query,
   UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -25,21 +25,5 @@ export class ErpController {
   ) {
     if (Object.keys(query).length) throw new BadRequestException('La vista previa solo acepta datos de formulario.');
     return this.erp.preview(user, id, body, file);
-  }
-
-  @Get('wcs')
-  @Header('Cache-Control', 'no-store')
-  @RequireTenantRoles(...ERP_ROLES)
-  listWcs(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    return this.erp.listWcs(user, id);
-  }
-
-  @Put('buildings/:buildingId/wcs/:code')
-  @RequireTenantRoles(...ERP_ROLES)
-  putWc(
-    @CurrentUser() user: AuthUserContext, @Param('id') id: string,
-    @Param('buildingId') buildingId: string, @Param('code') code: string, @Body() body: unknown,
-  ) {
-    return this.erp.putWc(user, id, buildingId, code, body);
   }
 }
