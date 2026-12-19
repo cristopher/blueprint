@@ -31,7 +31,14 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
 
   // Registro nueva constructora
   const [companyName, setCompanyName] = useState('');
-  const [companySlug, setCompanySlug] = useState('');
+  const [customSlug, setCustomSlug] = useState<string | null>(null);
+  const companySlug = customSlug ?? companyName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 40)
+    .replace(/^-|-$/g, '');
   const [fullName, setFullName] = useState('');
   const [initialProjectName, setInitialProjectName] = useState('');
 
@@ -118,7 +125,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
           </div>
 
           {error && (
-            <div className="mb-4 px-3.5 py-2.5 rounded-[6px] bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[13px]">
+            <div role="alert" className="mb-4 px-3.5 py-2.5 rounded-[6px] bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[13px]">
               {error}
             </div>
           )}
@@ -134,19 +141,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                     type="text"
                     required
                     value={companyName}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCompanyName(val);
-                      if (!companySlug) {
-                        setCompanySlug(
-                          val
-                            .toLowerCase()
-                            .replace(/[^a-z0-9]+/g, '-')
-                            .replace(/^-|-$/g, '')
-                            .slice(0, 30),
-                        );
-                      }
-                    }}
+                    onChange={(e) => setCompanyName(e.target.value)}
                     placeholder="Ej. Constructora Pacífico SpA"
                     className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[15px]"
                   />
@@ -160,7 +155,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                     type="text"
                     required
                     value={companySlug}
-                    onChange={(e) => setCompanySlug(e.target.value)}
+                    onChange={(e) => setCustomSlug(e.target.value)}
                     placeholder="ej. pacifico"
                     className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[15px] font-numeric"
                   />
@@ -216,7 +211,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
               <input
                 type="password"
                 required
-                minLength={6}
+                minLength={mode === 'register' ? 8 : 6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Mínimo 8 caracteres"
