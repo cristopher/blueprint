@@ -48,7 +48,7 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await button('Entrar a mi constructora').waitFor();
     assert.equal(await fields.nth(0).inputValue(), 'admin@andes.cl');
     assert.equal(await fields.nth(1).inputValue(), 'Destraba2026!');
-    await see('Cuentas de prueba');
+    await click('Cuentas de prueba');
     await page.getByRole('button', { name: /admin@litoral.cl/ }).click();
     await click('Entrar a mi constructora');
     await see('Obra Puerto');
@@ -192,30 +192,61 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   }
 
   async function register() {
+    const field = name => page.locator('form input[name="' + name + '"]');
+    const slug = field('companySlug');
+    const company = field('companyName');
+    const email = tag + '@example.test';
+    const password = 'QA-Demo-2026!';
+    const finish = async project => {
+      await click('Crear constructora');
+      await page.getByRole('heading', { name: 'Tu obra está lista' }).waitFor();
+      await page.locator('.summary').getByText(project, { exact: true }).waitFor();
+      await click('Ver mi obra');
+      await page.getByRole('heading', { name: project, exact: true }).waitFor();
+    };
+
     await click('Crear constructora');
-    await fields.nth(0).pressSequentially('Constructora Ejemplo');
-    assert.equal(await fields.nth(1).inputValue(), 'constructora-ejemplo');
-    await fields.nth(0).fill('Constructora Pacífico');
-    assert.equal(await fields.nth(1).inputValue(), 'constructora-pacifico');
-    await fill('Empresa Nueva QA', 'c', 'QA Test', 'QA Inicial', tag + '@example.test', 'QA-Demo-2026!');
-    await click('Crear constructora y entrar');
-    await see('Identificador corto — mínimo 2');
-    await fields.nth(1).fill('nueva-qa-' + tag);
-    await fields.nth(0).pressSequentially(' SpA');
-    assert.equal(await fields.nth(1).inputValue(), 'nueva-qa-' + tag);
+    await company.pressSequentially('Constructora Ejemplo');
+    const edit = button('Editar identificador');
+    assert.match(await edit.innerText(), /constructora-ejemplo/);
+    await company.fill('Constructora Pacífico');
+    assert.match(await edit.innerText(), /constructora-pacifico/);
+    await edit.click();
+    await slug.fill('c');
+    await click('Continuar');
+    await see('Usa entre 2 y 40');
+    await slug.fill('andes');
+    await company.fill('Empresa Nueva QA SpA');
+    assert.equal(await slug.inputValue(), 'andes');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
-    await click('Crear constructora y entrar');
-    await see('QA Inicial');
+    await field('initialProjectName').fill('QA Inicial');
+    await click('Continuar');
+    await fill('QA Test', email, 'corta');
+    await click('Crear constructora');
+    await see('Tu contraseña debe tener al menos 8');
+    await field('password').fill(password);
+    await click('Volver a constructora');
+    assert.equal(await slug.inputValue(), 'andes');
+    await click('Continuar');
+    assert.equal(await field('email').inputValue(), email);
+    await click('Crear constructora');
+    await see('Ya existe una constructora con ese identificador');
+    await slug.fill('nueva-qa-' + tag);
+    await click('Continuar');
+    assert.equal(await field('password').inputValue(), password);
+    await finish('QA Inicial');
     await page.locator('summary').filter({ hasText: 'Edificio 1' }).getByText('5 pisos').waitFor();
     await noForeignMessages();
     await signOut();
     await click('Crear constructora');
-    await fields.nth(0).pressSequentially('Constructora Ejemplo ' + tag);
-    for (const [i, value] of [
-      'QA Ejemplo', 'QA Ejemplo Norte', 'qa-ejemplo-' + tag + '@example.test', 'QA-Demo-2026!',
-    ].entries()) await fields.nth(i + 2).fill(value);
-    await click('Crear constructora y entrar');
-    await see('QA Ejemplo Norte');
+    await company.pressSequentially('Constructora Ejemplo ' + tag);
+    await field('initialProjectName').fill('QA Ejemplo Norte');
+    await click('Continuar');
+    await fill('QA Ejemplo', email, password);
+    await click('Crear constructora');
+    await see('Ya existe una cuenta registrada con ese correo');
+    await field('email').fill('qa-ejemplo-' + tag + '@example.test');
+    await finish('QA Ejemplo Norte');
   }
 
   async function projects() {

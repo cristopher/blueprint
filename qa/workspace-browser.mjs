@@ -101,6 +101,7 @@ export default async function workspaceQA(page, origin) {
   }
   await page.getByText('Cuentas de prueba').waitFor();
   await page.route(api + 'projects', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await click('Cuentas de prueba');
   await page.getByRole('button', { name: /admin@litoral.cl/ }).click();
   await click('Entrar a mi constructora');
   await page.getByText('No pudimos cargar las obras.').waitFor();
