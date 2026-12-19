@@ -1,0 +1,85 @@
+import { useState } from 'react';
+import { ArrowLeft, MessageSquare, PhoneCall, Terminal } from 'lucide-react';
+import type { AuthUser, ProjectItem } from '../lib/api';
+import { VoicePanel } from './VoicePanel';
+import { WhatsappPanel } from './WhatsappPanel';
+
+interface DevTestPageProps {
+  user: AuthUser;
+  projects: ProjectItem[];
+  onBackToApp: () => void;
+}
+
+type DevChannelTab = 'voice' | 'whatsapp';
+
+export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
+  const [channel, setChannel] = useState<DevChannelTab>('voice');
+
+  return (
+    <div className="min-h-screen bg-[#F6F5F1] flex flex-col">
+      <header className="bg-[#132347] text-[#F1F5F9] border-b border-[#24407D] px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-[6px] bg-[#24407D] flex items-center justify-center">
+            <Terminal className="w-4 h-4 text-[#93C5FD]" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-[15px] font-semibold tracking-[-0.01em]">
+                Destraba · Dev Test Omnicanal
+              </h1>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-[#1C3263] text-[#93C5FD]">
+                /dev-test
+              </span>
+            </div>
+            <p className="text-[12px] text-[#9FB0CE]">
+              Consola interna de pruebas y depuración para Twilio Voice + WhatsApp ({user.tenant.name})
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onBackToApp}
+          className="h-9 px-3.5 rounded-[6px] bg-[#1C3263] hover:bg-[#24407D] text-[#F1F5F9] text-[13px] font-medium inline-flex items-center gap-2 transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Volver a Destraba</span>
+        </button>
+      </header>
+
+      <div className="bg-white border-b border-[#E2E0D8] px-6">
+        <div className="max-w-[1280px] mx-auto flex gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => setChannel('voice')}
+            className={`px-4 py-2.5 text-[13px] font-medium border-b-2 inline-flex items-center gap-2 transition-colors ${
+              channel === 'voice'
+                ? 'border-[#132347] text-[#132347]'
+                : 'border-transparent text-[#6B7280] hover:text-[#17191C]'
+            }`}
+          >
+            <PhoneCall className="w-4 h-4" />
+            <span>Twilio Voice (OpenAI Realtime)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setChannel('whatsapp')}
+            className={`px-4 py-2.5 text-[13px] font-medium border-b-2 inline-flex items-center gap-2 transition-colors ${
+              channel === 'whatsapp'
+                ? 'border-[#132347] text-[#132347]'
+                : 'border-transparent text-[#6B7280] hover:text-[#17191C]'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>WhatsApp de obra</span>
+          </button>
+        </div>
+      </div>
+
+      <main className="flex-1 px-6 py-7 max-w-[1280px] w-full mx-auto">
+        {channel === 'voice' ? <VoicePanel projects={projects} /> : <WhatsappPanel />}
+      </main>
+    </div>
+  );
+}

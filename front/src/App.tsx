@@ -3,7 +3,6 @@ import {
   Building2,
   ChartGantt,
   Users,
-  MessageSquare,
   Search,
   LogOut,
 } from 'lucide-react';
@@ -19,20 +18,23 @@ import {
 import { LoginPage } from './components/LoginPage';
 import { ProjectsPanel } from './components/ProjectsPanel';
 import { UsersPanel } from './components/UsersPanel';
-import { WhatsappPanel } from './components/WhatsappPanel';
 import { AssistantPanel } from './components/AssistantPanel';
+import { DevTestPage } from './components/DevTestPage';
 import { LocalClient } from './planning/client';
 import { Planning } from './planning/Planning';
 
-type NavTab = 'projects' | 'planning' | 'users' | 'whatsapp' | 'assistant';
+type NavTab = 'projects' | 'planning' | 'users' | 'assistant';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Building2 }> = [
   { id: 'projects', label: 'Obras y Edificios', icon: Building2 },
   { id: 'planning', label: 'Planificación', icon: ChartGantt },
   { id: 'users', label: 'Equipo y permisos', icon: Users },
-  { id: 'whatsapp', label: 'WhatsApp de obra', icon: MessageSquare },
   { id: 'assistant', label: 'Consultas rápidas', icon: Search },
 ];
+
+function isDevTestPath(pathname: string): boolean {
+  return pathname === '/dev-test' || pathname.startsWith('/dev-test/');
+}
 
 export function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -118,6 +120,16 @@ export function App() {
 
   if (!user) {
     return <LoginPage onSuccess={handleLoginSuccess} />;
+  }
+
+  if (isDevTestPath(path)) {
+    return (
+      <DevTestPage
+        user={user}
+        projects={projects}
+        onBackToApp={() => navigate('/')}
+      />
+    );
   }
 
   return (
@@ -208,7 +220,6 @@ export function App() {
               onRefresh={loadWorkspaceData}
             />
           )}
-          {activeTab === 'whatsapp' && <WhatsappPanel />}
           {activeTab === 'assistant' && (
             <AssistantPanel defaultProjectName={projects[0]?.name} />
           )}

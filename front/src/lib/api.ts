@@ -343,6 +343,67 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
+  voiceStatus: () =>
+    request<{
+      configured: boolean;
+      openaiConfigured: boolean;
+      accountSid: string | null;
+      twimlAppSid: string | null;
+      phoneNumber: string | null;
+      publicBaseUrl: string | null;
+      incomingWebhookUrl: string;
+      mediaStreamUrl: string;
+      realtimeModel: string;
+      recentCalls: Array<{
+        id: string;
+        tenantName: string;
+        projectName?: string;
+        objective?: string;
+        voice: string;
+        direction: 'outbound' | 'inbound';
+        to: string;
+        from: string;
+        callSid?: string;
+        streamSid?: string;
+        status: string;
+        summary?: string;
+        endedReason?: string;
+        createdAt: string;
+        endedAt?: string;
+        transcript: Array<{
+          role: 'user' | 'assistant';
+          text: string;
+          timestamp: string;
+        }>;
+        logs: Array<{
+          timestamp: string;
+          source: 'twilio' | 'openai' | 'system';
+          event: string;
+          detail?: string;
+        }>;
+      }>;
+    }>('/voice/status'),
+  voiceCall: (payload: {
+    to: string;
+    projectId?: string;
+    objective?: string;
+    voice?: string;
+  }) =>
+    request<{
+      id: string;
+      callSid?: string;
+      status: string;
+      to: string;
+      from: string;
+      createdAt: string;
+    }>('/voice/call', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  voiceHangup: (id: string) =>
+    request<{ id: string; status: string }>(`/voice/calls/${id}/hangup`, {
+      method: 'POST',
+    }),
 };
 
 export const TENANT_ROLE_TEXT: Record<string, string> = {
