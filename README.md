@@ -55,7 +55,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 * **Base de datos y semilla (`back/packages/database/`):**
   * PostgreSQL 16 + Prisma (`Tenant`, `User`, `RefreshToken`, `Project`, `ProjectBuilding`, `UserProjectRole`, `BudgetAccount`, `ResourceItem`, `InventoryStock`, `PurchaseOrder`, `SiteEvent`, `AuditLog`).
   * Semilla idempotente (`AUTO_SEED_DEMO=true`) con 2 constructoras aisladas para pruebas.
-* **Planificación y costos (D02)** en [`@destraba/shared`](back/packages/shared/src/index.ts). El motor calcula la ruta crítica y compara escenarios en memoria. La API y las pantallas aún no lo invocan.
+* **Planificación y costos (D02)** en [`@destraba/shared`](back/packages/shared/src/index.ts). La consola web usa el motor directamente en el navegador. La API aún no publica escenarios.
 
 ### Frontend (`front/`)
 * **Login y creación de constructora:** acceso con correo/contraseña, registro de nueva constructora y accesos rápidos a cuentas de prueba.
@@ -63,12 +63,24 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 * **Equipo y permisos:** listado de usuarios de la constructora, alta de usuarios y cambio de roles según permisos.
 * **WhatsApp de obra:** estado en vivo, render del código QR escaneable, envío de mensajes de prueba y bandeja de mensajes recibidos.
 * **Consultas rápidas:** consulta a las obras del tenant y probador de clasificación de avisos de terreno conectados al backend IA.
+* **Planificación (D04)** con portafolio, carta Gantt, consulta local con citas y simulador de flete.
 
 ---
 
+## Recorrido de planificación
+
+1. Entra con `admin@andes.cl` y abre [Planificación](http://localhost:5173/portafolio). En esta demo, los permisos de Conjunto Cordillera (`CORD-01`) habilitan Torre Norte y los de Obra Poniente (`PON-02`) habilitan Torre Sur. Las obras sin plan muestran «Sin datos».
+2. Abre [Torre Norte](http://localhost:5173/obras/norte). Selecciona una fila de la carta Gantt para comparar fechas y ver holguras. Cambia la partida afectada entre **B · Losa** y **C · Pintura**. La losa mueve el último día del 20 al 23 de diciembre. La pintura consume dos días de holgura y mantiene la fecha.
+3. Abre [Simular flete](http://localhost:5173/obras/norte/decisiones/flete) con la losa seleccionada. Ajusta el flete y los días por recuperar. El ejemplo inicial cuesta $400.000, recupera dos días y reduce el sobrecosto proyectado de $3.600.000 a $1.600.000. «Ver reporte» abre la fuente y Esc vuelve al cálculo.
+4. El administrador de obra puede aprobar o rechazar. Aprobar actualiza el vigente simulado y deja una tarea pendiente para Adquisiciones. Con `jefe@andes.cl` puedes confirmar una partida sin aprobar costos.
+
+Los datos, las consultas y las decisiones de este recorrido son locales y simulados. Recargar, salir de la sesión o actualizar los datos de las obras reinicia la demo. No se envían mensajes ni se producen órdenes de compra. Las tareas compartidas y la persistencia se integrarán en D09–D11.
+
+La compilación de `front/` necesita la carpeta `back/packages/shared/src` del mismo repositorio. Docker Compose la incluye mediante `additional_contexts`. Para una compilación web independiente usa `docker buildx build --build-context shared=./back/packages/shared/src ./front` desde la raíz.
+
 ## Probar el motor de planificación y costos
 
-Con las dependencias de `back/` instaladas, ejecuta este ejemplo desde la raíz. Usa los [datos ficticios de Norte](back/test/fixtures/norte.cjs) sin conectarse a PostgreSQL, Redis, WhatsApp ni IA.
+Con las dependencias de `back/` instaladas, ejecuta este ejemplo desde la raíz. Usa los [datos ficticios de Norte](back/packages/shared/src/fixtures/norte.ts) sin conectarse a PostgreSQL, Redis, WhatsApp ni IA.
 
 ```sh
 cd back
@@ -76,7 +88,7 @@ npm run build --workspace=@destraba/shared
 node --test test/d02-*.test.cjs
 node <<'JS'
 const { schedule, simulate } = require('@destraba/shared');
-const { norteFixture } = require('./test/fixtures/norte.cjs');
+const { norteFixture } = require('@destraba/shared/dist/fixtures/norte');
 const { input, steel, express } = norteFixture();
 console.log(schedule(input.baseline).criticalWbs); // A, B, D
 const result = simulate({ ...input, constraints: [steel], intervention: express });

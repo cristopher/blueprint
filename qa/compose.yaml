@@ -29,7 +29,10 @@ services:
       db: { condition: service_healthy }
       redis: { condition: service_started }
   web:
-    build: { context: ../front }
+    build:
+      context: ../front
+      additional_contexts:
+        shared: ../back/packages/shared/src
     depends_on: [api]
   worker:
     build: { context: ../back, dockerfile: worker-wa/Dockerfile }

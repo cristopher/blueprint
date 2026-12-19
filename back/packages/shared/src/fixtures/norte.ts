@@ -1,6 +1,9 @@
+import type { PlanInput } from '../planning/contracts';
+import type { PlanningConstraint, ScenarioInput } from '../finance/contracts';
+
 // Synthetic inputs only. PLAN.md §2 uses local dates and exclusive ends.
-function norteFixture() {
-  const baseline = {
+export function norteFixture() {
+  const baseline: PlanInput = {
     projectId: 'norte', version: 1, calendar: 'CALENDAR_DAYS', startDate: '2026-12-14',
     tasks: [
       { wbs: 'A', durationDays: 2, predecessors: [] },
@@ -12,12 +15,12 @@ function norteFixture() {
   const current = structuredClone(baseline);
   current.version = 2;
   current.tasks[0].progress = { actualStart: '2026-12-14', actualEndExclusive: '2026-12-16' };
-  const input = {
+  const input: ScenarioInput = {
     baseline, current, constraints: [], approvedCosts: [],
     siteFixedDailyClp: '1200000', costVersion: 1, valuationDate: '2026-12-16',
     ufRate: { date: '2026-12-16', clpPerUf: '40000', source: 'Ficticia' },
   };
-  const steel = {
+  const steel: PlanningConstraint = {
     id: 'steel', version: 1, projectId: 'norte', wbs: 'B', planVersion: 2,
     state: 'ASSIGNED', earliestStart: '2026-12-19', isHardGate: false,
   };
@@ -25,5 +28,3 @@ function norteFixture() {
   const express = { constraintId: 'steel', recoverDays: 2, costClp: '400000' };
   return { input, steel, paint, express };
 }
-
-module.exports = { norteFixture };

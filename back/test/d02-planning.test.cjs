@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { schedule } = require('@destraba/shared');
-const { norteFixture } = require('./fixtures/norte.cjs');
+const { norteFixture } = require('@destraba/shared/dist/fixtures/norte');
 
 const plan = () => norteFixture().input.current;
 const task = (result, wbs) => result.tasks.find(row => row.wbs === wbs);

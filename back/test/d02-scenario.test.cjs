@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { simulate } = require('@destraba/shared');
-const { norteFixture } = require('./fixtures/norte.cjs');
+const { norteFixture } = require('@destraba/shared/dist/fixtures/norte');
 
 function delayed() {
   const { input, steel, paint, express } = norteFixture();

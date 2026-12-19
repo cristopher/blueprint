@@ -1,0 +1,17 @@
+{
+  "typography": {
+    "body": "IBM Plex Sans",
+    "numbers": "IBM Plex Mono",
+    "sizesPx": [12, 13, 14, 16, 20, 26]
+  },
+  "colors": {
+    "canvas": "#F6F5F1",
+    "paper": "#FFFFFF",
+    "ink": "#132347",
+    "action": "#1C3D8C",
+    "critical": "#B43C21",
+    "recovered": "#087661"
+  },
+  "spacingPx": [4, 8, 12, 16, 20, 24, 32],
+  "radiusPx": [4, 6, 10]
+}
