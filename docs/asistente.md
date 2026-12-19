@@ -1,6 +1,6 @@
-# Asistente de obra
+# Destrabito, asistente de obra
 
-Entra a tu constructora y pulsa el búho de casco blanco, abajo a la derecha. Si tapa un control, arrástralo o enfócalo con el teclado y usa las flechas izquierda y derecha. Con **Esc** puedes minimizar el panel y conservar la conversación.
+Entra a tu constructora y pulsa el búho de casco blanco, abajo a la derecha. Arrástralo y suéltalo para acercarlo a la esquina más próxima. Con un movimiento rápido puedes lanzarlo hacia otra esquina. También puedes enfocarlo con el teclado y usar las cuatro flechas. Con **Esc** puedes minimizar el panel y conservar la conversación.
 
 Escribe una instrucción o usa el micrófono si tu navegador admite dictado. El dictado deja un borrador que puedes corregir antes de enviarlo. **Enter** envía y **Mayús + Enter** inserta un salto de línea.
 

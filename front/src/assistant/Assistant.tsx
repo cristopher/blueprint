@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
   ArrowUp,
+  ArrowUpLeft,
   ArrowUpRight,
   AudioLines,
   Check,
   ChevronDown,
-  ChevronUp,
+  CircleHelp,
   CircleStop,
   FileSpreadsheet,
   History,
   Paperclip,
-  PanelRightClose,
   SquarePen,
   X,
 } from 'lucide-react';
@@ -20,6 +20,8 @@ import type { NavTab } from '../App';
 import type { Outcome, Result } from './tools';
 import { confidential, prepareCommand } from './engine';
 import { Owl } from './Owl';
+import { ReplyMarkdown } from './ReplyMarkdown';
+import { useOwlDrag } from './useOwlDrag';
 import { useDictation } from './dictation';
 import './assistant.css';
 
@@ -62,11 +64,6 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
   const location = useLocation();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [compact, setCompact] = useState(false);
-  const [position, move] = useState<CSSProperties>();
-  const [flight, setFlight] = useState('');
-  const drag = useRef<{ x: number; y: number; right: number; bottom: number } | null>(null);
-  const moved = useRef(false);
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [projectId, select] = useState('');
@@ -81,7 +78,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
   const input = useRef<HTMLTextAreaElement>(null);
   const uploader = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const launcher = useRef<HTMLButtonElement>(null);
+  const { launcher, flight, corner, handlers } = useOwlDrag(show);
   const task = useRef<AbortController | null>(null);
   const action = useRef('');
   const locked = useRef(false);
@@ -89,15 +86,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
   const locationApplied = useRef<string | undefined>(undefined);
   const role = user.tenantRole !== 'MEMBER';
   const project = projects.find((p) => p.id === projectId);
-  const status = speech.listening
-    ? 'Escuchando…'
-    : working === 'execute'
-      ? 'Ejecutando…'
-      : working
-        ? 'Consultando…'
-        : pending
-          ? 'Revisa la acción'
-          : 'Asistente de obra';
+  const welcome = !turns.length || help;
 
   useEffect(() => {
     if (working || pending || locationApplied.current === location.key) return;
@@ -117,9 +106,30 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
   useEffect(() => {
     const container = log.current;
     const last = container?.lastElementChild;
-    if (container && last)
-      container.scrollTop = container.scrollHeight - Math.max(container.clientHeight, last.clientHeight + 32);
-  }, [turns, open, working, pending, notice]);
+    if (!container || !last) return;
+    container.scrollTop = welcome
+      ? 0
+      : container.scrollHeight - Math.max(container.clientHeight, last.clientHeight + 32);
+  }, [turns, open, working, pending, notice, welcome, help]);
+  useEffect(() => {
+    const container = log.current;
+    if (!container || welcome) return;
+    // Keep the latest reply visible as the draft grows, unless the reader scrolled back.
+    let atEnd = true;
+    const track = () => {
+      atEnd = container.scrollHeight - container.scrollTop - container.clientHeight < 2;
+    };
+    track();
+    const observer = new ResizeObserver(() => {
+      if (atEnd) container.scrollTop = container.scrollHeight;
+    });
+    observer.observe(container);
+    container.addEventListener('scroll', track);
+    return () => {
+      observer.disconnect();
+      container.removeEventListener('scroll', track);
+    };
+  }, [open, welcome]);
   useEffect(() => {
     if (open || working || pending) {
       sleep(false);
@@ -134,11 +144,10 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
     return () => clearTimeout(id);
   }, [pose, pending, working]);
 
-  function show(dictate = false) {
+  function show() {
     setOpen(true);
     if (!pending && !working) {
       setPose(sleeping ? 'wake' : 'wave');
-      if (dictate) speech.toggle(draft, setDraft);
       requestAnimationFrame(() => input.current?.focus());
     }
   }
@@ -223,6 +232,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
         section,
         projectId,
         logout,
+        pending: pending?.draft,
         previous: recent.current,
         onAction: (name) => {
           action.current = name;
@@ -284,93 +294,27 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
     }
   }
   const animation = speech.listening ? 'listen' : sleeping ? 'sleep' : draft && !working ? 'type' : pose;
-  const voiceButton = (
-    <button
-      type="button"
-      className="owl-icon"
-      aria-pressed={speech.listening}
-      title={speech.listening ? 'Detener dictado' : 'Dictar una instrucción'}
-      aria-label={speech.listening ? 'Detener dictado' : 'Dictar una instrucción'}
-      disabled={!!working || !!pending}
-      onClick={() => (open ? speech.toggle(draft, setDraft) : show(true))}
-    >
-      {speech.listening ? <CircleStop size={20} /> : <AudioLines size={21} />}
-    </button>
-  );
 
   if (!open)
     return (
-      <div className="owl-launcher" data-compact={compact} style={position} onPointerEnter={() => sleep(false)}>
+      <div
+        className="owl-launcher"
+        data-corner={corner}
+        onPointerEnter={() => sleep(false)}
+      >
         <button
           type="button"
           ref={launcher}
           className="owl-character"
-          title="Abrir asistente de obra · Arrastra para mover"
+          title="Abrir Destrabito · Arrastra o usa las flechas para cambiar de esquina"
+          aria-description="Destrabito. Usa las flechas para cambiar de esquina."
           aria-label="Abrir asistente de obra"
           aria-expanded={false}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft') move({ left: 12, right: 'auto' });
-            if (event.key === 'ArrowRight') move(undefined);
-          }}
-          onPointerDown={(event) => {
-            if (!event.isPrimary || event.button !== 0) return;
-            const box = event.currentTarget.parentElement!.getBoundingClientRect();
-            moved.current = false;
-            drag.current = {
-              x: event.clientX,
-              y: event.clientY,
-              right: innerWidth - box.right,
-              bottom: innerHeight - box.bottom,
-            };
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            const start = drag.current;
-            if (!event.isPrimary || !start) return;
-            const dx = start.x - event.clientX,
-              dy = start.y - event.clientY;
-            if (!moved.current && Math.hypot(dx, dy) < 6) return;
-            moved.current = true;
-            if (event.movementX) setFlight(event.movementX < 0 ? 'fly-left' : 'fly-right');
-            move({
-              right: 'clamp(8px,' + (start.right + dx) + 'px,100vw - 144px)',
-              bottom: 'clamp(var(--owl-bottom),' + (start.bottom + dy) + 'px,100dvh - 152px)',
-            });
-          }}
-          onLostPointerCapture={() => {
-            drag.current = null;
-            setFlight('');
-          }}
-          onClick={(event) => {
-            if (!moved.current || event.detail === 0) show();
-          }}
+          {...handlers}
         >
           <Owl action={flight || animation} />
           {(working || pending) && <i />}
         </button>
-        {!compact && (
-          <div className="owl-bar">
-            <button
-              type="button"
-              className="owl-icon"
-              onClick={() => show()}
-              title="Escribir"
-              aria-label="Escribir al asistente"
-            >
-              <SquarePen size={19} />
-            </button>
-            {voiceButton}
-            <button
-              type="button"
-              className="owl-icon"
-              onClick={() => show()}
-              title="Ver conversación"
-              aria-label="Ver conversación del asistente"
-            >
-              <ChevronUp size={21} />
-            </button>
-          </div>
-        )}
       </div>
     );
 
@@ -384,7 +328,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
     <section
       className="owl-panel"
       role="dialog"
-      aria-label="Asistente de obra"
+      aria-label="Destrabito, asistente de obra"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
@@ -393,11 +337,41 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
       }}
     >
       <header>
-        <Owl action={animation} />
-        <div>
-          <strong>Tu asistente</strong>
-          <span role="status">{status}</span>
+        {!welcome && <Owl action={animation} />}
+        <div className="owl-context">
+          <strong>Destrabito</strong>
+          <label>
+            <select
+              aria-label="Obra de referencia"
+              value={projectId}
+              disabled={!!pending || !!working}
+              onChange={(e) => {
+                select(e.target.value);
+                recent.current = [];
+              }}
+            >
+              <option value="">Todas mis obras</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} · {p.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} />
+          </label>
         </div>
+        {!!turns.length && !pending && !working && (
+          <button
+            type="button"
+            className="owl-icon"
+            aria-pressed={help}
+            title="Ejemplos"
+            aria-label="Ejemplos"
+            onClick={() => setHelp(!help)}
+          >
+            <CircleHelp size={18} />
+          </button>
+        )}
         <button
           type="button"
           className="owl-icon"
@@ -411,18 +385,6 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
         <button
           type="button"
           className="owl-icon"
-          title={compact ? 'Mostrar controles' : 'Ocultar controles'}
-          aria-label={compact ? 'Mostrar controles' : 'Ocultar controles'}
-          onClick={() => {
-            setCompact(!compact);
-            close();
-          }}
-        >
-          <PanelRightClose size={18} />
-        </button>
-        <button
-          type="button"
-          className="owl-icon"
           aria-label="Minimizar asistente"
           title="Minimizar asistente"
           onClick={close}
@@ -430,36 +392,16 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
           <ChevronDown size={22} />
         </button>
       </header>
-      <div className="owl-context">
-        <select
-          aria-label="Obra de referencia"
-          value={projectId}
-          disabled={!!pending || !!working}
-          onChange={(e) => {
-            select(e.target.value);
-            recent.current = [];
-          }}
-        >
-          <option value="">Todas mis obras</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.code} · {p.name}
-            </option>
-          ))}
-        </select>
-        <button type="button" aria-pressed={help} onClick={() => setHelp(!help)}>
-          {help ? 'Volver' : 'Ejemplos'}
-        </button>
-      </div>
       <div className="owl-log" ref={log} role="log" aria-label="Conversación">
-        {(!turns.length || help) && (
+        {welcome && (
           <div className="owl-welcome">
-            <h2>{help ? 'Prueba una instrucción' : 'Hola, ' + user.fullName.split(' ')[0]}</h2>
-            <p>
-              {help
-                ? 'Puedes cambiar los nombres y las cantidades antes de enviar.'
-                : '¿Qué necesitas hacer hoy? Revisaremos los cambios antes de aplicarlos.'}
-            </p>
+            {!help && (
+              <div className="owl-portrait">
+                <Owl action={animation} />
+              </div>
+            )}
+            <h2>{help ? 'Ejemplos' : 'Hola, ' + user.fullName.split(' ')[0]}</h2>
+            <p>{help ? 'Elige una instrucción y edítala antes de enviar.' : '¿Qué necesitas hacer hoy?'}</p>
             {(help
               ? [
                   ...examples,
@@ -476,7 +418,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
                 <button
                   type="button"
                   key={s}
-                  disabled={!!working || !!pending}
+                  disabled={speech.listening}
                   onClick={() => {
                     setDraft(s);
                     setHelp(false);
@@ -484,9 +426,12 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
                   }}
                 >
                   {s}
-                  <ArrowUpRight size={15} />
+                  <ArrowUpLeft size={16} />
                 </button>
               ))}
+            <button type="button" className="owl-examples" onClick={() => setHelp(!help)}>
+              {help ? 'Volver' : 'Más ejemplos'}
+            </button>
           </div>
         )}
         {!help &&
@@ -495,7 +440,11 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
               key={i}
               className={'owl-turn' + (turn.fromUser ? ' owl-user' : '') + (turn.failed ? ' owl-error' : '')}
             >
-              <p>{turn.text}</p>
+              {turn.format ? (
+                <ReplyMarkdown text={turn.text} report={turn.format === 'report'} />
+              ) : (
+                <p>{turn.text}</p>
+              )}
               {turn.path && (
                 <button type="button" onClick={() => visit(turn.path!)}>
                   Ver en la app <ArrowUpRight size={14} />
@@ -511,7 +460,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
         {working && (
           <p className="owl-busy">
             <History size={15} />
-            {status}
+            {working === 'execute' ? 'Ejecutando…' : 'Consultando…'}
           </p>
         )}
         {pending && (
@@ -561,34 +510,6 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
             )}
           </div>
         )}
-        <textarea
-          ref={input}
-          aria-label="Instrucción para el asistente"
-          rows={2}
-          maxLength={2000}
-          readOnly={!!working || speech.listening}
-          value={draft}
-          placeholder={
-            speech.listening
-              ? 'Escuchando…'
-              : pending
-                ? 'O escribe una corrección…'
-                : project
-                  ? 'Pide algo para ' + project.name + '…'
-                  : 'Escribe una pregunta o una tarea…'
-          }
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setNotice('');
-            speech.reset();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send(draft);
-            }
-          }}
-        />
         <div className="owl-controls">
           <input
             ref={uploader}
@@ -608,27 +529,68 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
               }
             }}
           />
-          <button
-            type="button"
-            title="Adjuntar CSV, XLS o XLSX"
-            aria-label="Adjuntar CSV, XLS o XLSX"
-            className="owl-icon"
-            disabled={!!pending || !!working}
-            onClick={() => uploader.current?.click()}
-          >
-            <Paperclip size={19} />
-          </button>
-          {voiceButton}
-          <button
-            type="button"
-            aria-label="Enviar instrucción"
-            title="Enviar instrucción"
-            className="owl-icon owl-send"
-            disabled={!draft.trim() || !!working || speech.listening}
-            onClick={() => void send(draft)}
-          >
-            <ArrowUp size={20} />
-          </button>
+          {!pending && !working && (
+            <button
+              type="button"
+              title="Adjuntar CSV, XLS o XLSX"
+              aria-label="Adjuntar CSV, XLS o XLSX"
+              className="owl-icon"
+              onClick={() => uploader.current?.click()}
+            >
+              <Paperclip size={19} />
+            </button>
+          )}
+          <textarea
+            ref={input}
+            aria-label="Instrucción para el asistente"
+            rows={1}
+            maxLength={2000}
+            readOnly={!!working || speech.listening}
+            value={draft}
+            placeholder={
+              speech.listening
+                ? 'Escuchando…'
+                : pending
+                  ? 'Escribe una corrección…'
+                  : project
+                    ? 'Pregunta por ' + project.code + '…'
+                    : 'Escribe un mensaje…'
+            }
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setNotice('');
+              speech.reset();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send(draft);
+              }
+            }}
+          />
+          {!pending && !working && (
+            <button
+              type="button"
+              className="owl-icon"
+              aria-pressed={speech.listening}
+              title={speech.listening ? 'Detener dictado' : 'Dictar una instrucción'}
+              aria-label={speech.listening ? 'Detener dictado' : 'Dictar una instrucción'}
+              onClick={() => speech.toggle(draft, setDraft)}
+            >
+              {speech.listening ? <CircleStop size={20} /> : <AudioLines size={21} />}
+            </button>
+          )}
+          {draft.trim() && !working && !speech.listening && (
+            <button
+              type="button"
+              aria-label="Enviar instrucción"
+              title="Enviar instrucción"
+              className="owl-icon owl-send"
+              onClick={() => void send(draft)}
+            >
+              <ArrowUp size={20} />
+            </button>
+          )}
         </div>
       </footer>
     </section>

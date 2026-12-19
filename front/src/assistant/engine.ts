@@ -53,9 +53,11 @@ export function resolveProject(
 }
 
 type Selection =
-  { tool: string; args: Args; question?: undefined } | { tool: 'clarify'; question: string; args?: undefined };
+  | { tool: string; args: Args; revision?: boolean; question?: undefined }
+  | { tool: 'clarify'; question: string; args?: undefined };
 export type Command = {
   message: string;
+  pending?: Outcome['draft'];
   previous: string[];
   section: Section;
   projectId?: string;
@@ -91,6 +93,7 @@ async function choose(c: Command): Promise<Selection> {
         section: c.section,
         attached: !!c.file,
         scoped: !!c.projectId,
+        pendingTool: c.pending?.tool,
         previous: c.previous.slice(-4),
       }),
     });
@@ -115,27 +118,56 @@ async function choose(c: Command): Promise<Selection> {
 
 function help(user: AuthUser) {
   const readOnly = user.tenantRole === 'MEMBER' && user.projectRoles.every((r) => r.role === 'AUDITOR_ITO');
-  return (
-    'Puedo consultar obras, revisar stock, buscar alertas y abrir la planificación. ' +
-    (readOnly
-      ? 'Tu acceso a las obras es de lectura.'
-      : 'Según tus permisos también puedo preparar cambios, alertas, mensajes, llamadas y automatizaciones. Verás una vista previa antes de confirmar.') +
-    ' Pídeme una acción a la vez.'
-  );
+  return [
+    'Soy **Destrabito**, tu asistente de obra.',
+    '- Puedo consultar obras, revisar stock y buscar alertas.\n' +
+      '- También puedo abrir la planificación.' +
+      (readOnly ? '' : '\n- Según tus permisos, puedo preparar cambios, mensajes, llamadas y automatizaciones.'),
+    readOnly ? 'Tu acceso a las obras es de lectura.' : 'Verás una vista previa antes de confirmar cualquier cambio.',
+    'Pídeme una acción a la vez.',
+  ].join('\n\n');
+}
+
+function isRecord(input: unknown): input is Args {
+  return !!input && typeof input === 'object' && !Array.isArray(input);
+}
+
+function revise(draft: Args, changes: Args): Args {
+  const result = { ...draft, ...changes };
+  const prev = draft.trigger;
+  const next = changes.trigger;
+  // A threshold edit may contain only params. A different trigger uses its
+  // own defaults. Action and condition lists are always replaced as a unit.
+  if (isRecord(prev) && isRecord(next) && (next.type === undefined || next.type === prev.type)) {
+    const trigger = { ...prev, ...next };
+    if (isRecord(prev.params) && isRecord(next.params)) trigger.params = { ...prev.params, ...next.params };
+    result.trigger = trigger;
+  }
+  return result;
 }
 
 export async function prepareCommand(c: Command): Promise<Outcome> {
   const message = c.message.trim();
   if (!message || message.length > 2000 || confidential.test(message))
     throw new Error('Escribe una instrucción sin claves ni contraseñas.');
-  if (/^(hola|ayuda|que (puedes|sabes) hacer|help|hello)[!?.]*$/.test(normalize(message).replace(/^¿/, ''))) {
-    return { text: help(c.user), animation: 'wave' };
+  const greeting = normalize(message).replace(/^[¿¡]|[!?.]+$/g, '');
+  if (/^(como te llamas|quien eres)$/.test(greeting)) {
+    return { text: 'Soy **Destrabito**, tu asistente de obra.', format: 'markdown', animation: 'wave' };
+  }
+  if (/^(hola(?:,? destrabito)?|ayuda|que (puedes|sabes) hacer|help|hello)$/.test(greeting)) {
+    return { text: help(c.user), format: 'markdown', animation: 'wave' };
   }
   const choice = await choose(c);
   c.signal.throwIfAborted();
   if (choice.tool === 'clarify' && choice.question) return { text: choice.question, animation: 'question' };
   const entry = byName.get(choice.tool);
   if (!entry || !choice.args) throw new Error('No reconocí la acción. Indica qué quieres hacer.');
+  if (choice.revision) {
+    if (choice.tool !== c.pending?.tool) throw new Error('No hay un borrador de esa acción para corregir.');
+    // Only the operation name is sent. Re-resolve the merged proposal with
+    // today's records, permissions, strict input schema and a new confirmation.
+    choice.args = revise(c.pending.args, choice.args);
+  }
   c.onAction(entry.name);
 
   // Resolve names and IDs from the current principal's filtered API responses,
@@ -148,11 +180,30 @@ export async function prepareCommand(c: Command): Promise<Outcome> {
   c.signal.throwIfAborted();
   let current = projects.find((p) => p.id === c.projectId);
   if (c.projectId && !current) throw new Error('La obra seleccionada ya no está disponible.');
+  if (entry.name !== 'create_project') checkProjectCode(projects, message);
   if (entry.name === 'ask' && !choice.args.project) {
-    checkProjectCode(projects, message);
     // Let the scoped question API compare all explicitly named sites.
     const named = namedProjects(projects, message);
     if (named.length) current = named.length === 1 ? named[0] : undefined;
+  } else if (
+    choice.args.project === undefined &&
+    [
+      'list_users',
+      'list_contacts',
+      'whatsapp_messages',
+      'hse_alerts',
+      'list_calls',
+      'download_whatsapp',
+      'list_automations',
+      'list_runs',
+      'list_missions',
+    ].includes(entry.name)
+  ) {
+    const named = namedProjects(projects, message);
+    if (named.length) {
+      current = findOne(named, undefined, (p) => [p.code, p.name], 'la obra');
+      if (entry.name === 'list_users') choice.args.project = current.code;
+    }
   }
   // Only constrain the primary project. Some tools list additional projects
   // or explicitly transfer a contact or rule to another worksite.
@@ -180,6 +231,7 @@ export async function prepareCommand(c: Command): Promise<Outcome> {
   let used = false;
   return {
     ...outcome,
+    draft: { tool: entry.name, args: choice.args },
     async execute(secret) {
       if (used || Date.now() > deadline) throw new Error('La confirmación venció. Vuelve a pedir la acción.');
       used = true;

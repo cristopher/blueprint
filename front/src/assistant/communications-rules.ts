@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { report } from './report';
 import {
   api, type AgentMissionItem, type AutomationCatalogResponse, type AutomationRuleItem,
   type AutomationRunResult, type AutomationStepItem, type CatalogBlockItem, type UpsertAutomationPayload,
@@ -103,8 +104,9 @@ export const automationTools: Tool[] = [
       }
       const items = await api.listAutomations(scope(ctx, args.project));
       const rows = items.filter(r => args.enabled === undefined || r.enabled === args.enabled)
-        .map(r => [r.name, r.projectName || 'Global', state(r), r.id].join(' · '));
-      return { path, text: list(rows, 'No encontré reglas para esa consulta.') };
+        .map(r => ({ name: r.name, detail: [r.projectName || 'Global', state(r)].join(' · ') }));
+      if (!rows.length) return { path, text: 'No encontré reglas para esa consulta.' };
+      return report('Automatizaciones', rows, path, 15);
     }, raw => {
       const { value, project } = splitScope(raw);
       const m = normalize(value).match(/^(?:(?:lista|muestra|muestrame|ver|dame) (?:las )?)?(?:automatizaciones|reglas|flujos)(?: (activas|inactivas))?$/);

@@ -15,6 +15,7 @@ export interface Context {
 
 export interface Result {
   text: string;
+  format?: 'markdown' | 'report';
   path?: string;
   animation?: string;
   links?: Array<{ label: string; path: string }>;
@@ -23,6 +24,7 @@ export interface Result {
 }
 
 export interface Outcome extends Result {
+  draft?: { tool: string; args: Args };
   execute?: (secret?: string) => Promise<Result>;
   passwordRequired?: boolean;
   secretLabel?: string;
