@@ -1,3 +1,5 @@
+import { canReportHse } from './lib/hse';
+import { HsePanel } from './components/HsePanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   NavLink,
@@ -18,7 +20,6 @@ import {
   Users,
   Search,
   LogOut,
-  ShieldAlert,
   Workflow,
   X,
 } from 'lucide-react';
@@ -147,7 +148,6 @@ export function App() {
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [hseAlerts, setHseAlerts] = useState<LiveHseEvent[]>([]);
   const [liveToast, setLiveToast] = useState<{
     text: string;
     kind: 'constraint' | 'notification' | 'mission';
@@ -166,20 +166,12 @@ export function App() {
 
   // rerender-dependencies: depend on primitive userId rather than user object reference
   useEffect(() => {
-    if (!userId) {
-      setHseAlerts([]);
-      return;
-    }
-
-    void api.recentHseAlerts().then(setHseAlerts).catch(() => undefined);
-
+    if (!userId) return;
     return subscribeToEvents((data) => {
       try {
         const evt = JSON.parse(data) as LiveHseEvent;
         window.dispatchEvent(new CustomEvent('destraba:sse-event', { detail: evt }));
-        if (evt.type === 'hse_alert') {
-          setHseAlerts((prev) => [evt, ...prev.filter((p) => p.id !== evt.id)].slice(0, 5));
-        } else if (evt.type === 'constraint_created') {
+        if (evt.type === 'constraint_created') {
           setLiveToast({
             text: `${evt.folio ? `[${evt.folio}] ` : ''}${evt.title}`,
             kind: 'constraint',
@@ -198,13 +190,8 @@ export function App() {
       } catch {
         // ignore malformed SSE event
       }
-    });
+    }, () => window.dispatchEvent(new Event('destraba:stream-open')));
   }, [userId]);
-
-  const handleDismissHse = useCallback(async (id: string) => {
-    setHseAlerts((prev) => prev.filter((a) => a.id !== id));
-    await api.dismissHseAlert(id).catch(() => undefined);
-  }, []);
 
   const navigateTo = useCallback(
     (next: string, section?: NavTab) => {
@@ -326,7 +313,7 @@ export function App() {
     workspace === 'loading' ? (
       <p role="status">Cargando planificación…</p>
     ) : workspace === 'ready' ? (
-      <RealPlanningView projects={projects} path={path} navigate={navigateTo} />
+      <RealPlanningView user={user} projects={projects} path={path} navigate={navigateTo} />
     ) : null;
 
   return (
@@ -402,42 +389,15 @@ export function App() {
           </div>
         </header>
 
-        {hseAlerts.length > 0 ? (
-          <div
-            role="alert"
-            className="bg-[#991B1B] text-white px-4 lg:px-6 py-2.5 shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-[#7F1D1D]"
-          >
-            <div className="flex items-center gap-2.5 min-w-0 text-[13px]">
-              <ShieldAlert className="w-5 h-5 shrink-0 text-[#FDE68A]" />
-              <div className="min-w-0">
-                <span className="font-bold uppercase tracking-wide mr-2">
-                  Alerta Seguridad (HSE){hseAlerts[0].folio ? ` · ${hseAlerts[0].folio}` : ''}
-                </span>
-                <span className="text-[#FEE2E2]">
-                  {hseAlerts[0].projectName ? `[${hseAlerts[0].projectName}] ` : ''}
-                  {hseAlerts[0].detail}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => routerNavigate('/whatsapp')}
-                className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-[12px] font-medium"
-              >
-                Ver chat
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDismissHse(hseAlerts[0].id)}
-                className="p-1 rounded hover:bg-white/15"
-                title="Acusar recibo"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        ) : null}
+        {activeTab === 'projects' && user.projectRoles.some(r => r.role === 'SITE_CHIEF') &&
+          <NavLink to="/trabas#bloqueos" className="lg:hidden flex items-center min-h-11 bg-blue-900 text-white px-4">
+            Ver bloqueos
+          </NavLink>}
+        <HsePanel key={user.id} user={user} projects={projects} users={users}
+          decisions={path === '/trabas' || path === '/trabas/'}
+          quickAction={activeTab === 'projects' || activeTab === 'decisions' ||
+            (!isFullBleed && activeTab !== 'assistant' && user.projectRoles.some(r => r.role === 'HSE_OFFICER'))}
+          onDecisions={() => routerNavigate('/trabas')} />
 
         {liveToast ? (
           <div className="bg-[#132347] text-white px-4 lg:px-6 py-2 shrink-0 flex items-center justify-between gap-3 text-[12.5px]">
@@ -565,6 +525,8 @@ export function App() {
                 path="/consultas"
                 element={
                   <AssistantPanel
+                    key={JSON.stringify([user.tenant.id, user.id, projects.map(p => p.id)])}
+                    allowHse={canReportHse(user)}
                     defaultProjectName={projects[0]?.name}
                     onNavigate={navigateTo}
                   />

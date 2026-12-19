@@ -1,3 +1,4 @@
+import { canReportHse, openHseReport } from '../lib/hse';
 import { PublishedPlan } from './PublishedPlan';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  type AuthUser,
   type ProjectItem,
   type RealPlanningConstraint,
   type RealPlanningProject,
@@ -21,6 +23,7 @@ import {
 import { WeeklyPlanPanel } from '../components/WeeklyPlanPanel';
 
 interface Props {
+  user: AuthUser;
   projects: ProjectItem[];
   path: string;
   navigate: (next: string, section?: 'projects' | 'planning' | 'decisions' | 'whatsapp' | 'calls' | 'users' | 'assistant') => void;
@@ -457,7 +460,7 @@ function DecisionEvaluator({
   );
 }
 
-export function RealPlanningView({ projects, path, navigate }: Props) {
+export function RealPlanningView({ user, projects, path, navigate }: Props) {
   const [portfolio, setPortfolio] = useState<RealPlanningProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -623,6 +626,22 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                     </div>
                   </div>
 
+                  {constraint.materialName && (
+                    <p className="basis-full text-[13px] text-[#4B525E]">
+                      {constraint.cause} {constraint.erpSummary}
+                    </p>
+                  )}
+                  {canReportHse(user, project.id) && (
+                    <button type="button"
+                      className="min-h-11 rounded-md border border-[#E4B9B9] px-3 text-[13px] font-medium text-[#991B1B]"
+                      onClick={() => openHseReport({
+                        projectId: project.id, constraintId: constraint.id,
+                        front: (constraint.wbsCode + ' · ' + constraint.taskName).slice(0, 160),
+                        description: constraint.cause.slice(0, 2000),
+                      })}>
+                      Reportar urgencia HSE
+                    </button>
+                  )}
                   {!project.scenario || project.scenario.unmodeledConstraintIds.includes(constraint.id) ? (
                     <span className="text-[13px] text-[#92400E]">Sin partida vinculada · fuera del pronóstico</span>
                   ) : <button

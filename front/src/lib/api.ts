@@ -308,7 +308,7 @@ async function fetchAuthorized(path: string, options: RequestInit = {}, defaultH
 
 // Native EventSource cannot set an Authorization header. Reconnect through
 // fetchAuthorized so a stream ending at JWT expiry uses the normal token rotation.
-export function subscribeToEvents(onMessage: (data: string) => void) {
+export function subscribeToEvents(onMessage: (data: string) => void, onOpen?: () => void) {
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, lifetime.signal]);
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -321,6 +321,7 @@ export function subscribeToEvents(onMessage: (data: string) => void) {
         throw new Error('No se pudo abrir el canal de eventos.');
       }
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      if (!signal.aborted) onOpen?.();
       let pending = '';
       while (!signal.aborted) {
         const { value, done } = await reader.read();
@@ -349,7 +350,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   // The browser sets the multipart boundary when sending FormData.
   const headers = options.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' };
   const { res, signal } = await fetchAuthorized(path, options, headers);
@@ -650,11 +651,6 @@ export const api = {
       `/planning/projects/${encodeURIComponent(projectId)}/decisions`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
-  recentHseAlerts: () => request<LiveHseEvent[]>('/events/hse'),
-  dismissHseAlert: (id: string) =>
-    request<{ ok: boolean }>(`/events/hse/${encodeURIComponent(id)}/dismiss`, {
-      method: 'POST',
-    }),
   contactTypes: () =>
     request<Array<{ value: string; label: string; category4m: string }>>('/contacts/types'),
   listContacts: (params?: { projectId?: string; contactType?: string; search?: string }) => {

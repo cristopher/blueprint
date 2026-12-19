@@ -92,6 +92,7 @@ model Tenant {
   automationRuns      AutomationRun[]
   agentMissions       AgentMission[]
   missionAttempts     MissionAttempt[]
+  hseAlerts           HseAlert[]
 }
 
 model User {
@@ -112,6 +113,11 @@ model User {
   projectRoles      UserProjectRole[]
   refreshTokens     RefreshToken[]
   notificationRules NotificationRule[]
+
+  hseReports          HseAlert[] @relation("HseReporter")
+  hseAssignments      HseAlert[] @relation("HseAssignee")
+  hseAcknowledgements HseAlert[] @relation("HseAcknowledgement")
+  hseResolutions      HseAlert[] @relation("HseResolution")
 
   @@unique([tenantId, id])
   @@index([tenantId])
@@ -162,6 +168,7 @@ model Project {
   automationRules     AutomationRule[]
   automationRuns      AutomationRun[]
   agentMissions       AgentMission[]
+  hseAlerts           HseAlert[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -462,6 +469,7 @@ model PlanningConstraint {
   tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   project   Project            @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
   decisions PlanningDecision[]
+  hseAlerts HseAlert[]
 
   @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId, status])
@@ -672,4 +680,41 @@ model UserTenantRole {
 model AuditCounter {
   id       String @id
   sequence Int
+}
+
+model HseAlert {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  projectId          String?
+  projectName        String?
+  constraintId       String?
+  requestId          String
+  source             String
+  folio              String
+  front              String
+  description        String
+  reporterId         String?
+  reporterName       String
+  assigneeId         String?
+  assigneeName       String?
+  status             String    @default("OPEN")
+  createdAt          DateTime  @default(now())
+  acknowledgedById   String?
+  acknowledgedByName String?
+  acknowledgedAt     DateTime?
+  resolvedById       String?
+  resolvedByName     String?
+  resolvedAt         DateTime?
+  resolution         String?
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project      Project?            @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  constraint   PlanningConstraint? @relation(fields: [tenantId, projectId, constraintId], references: [tenantId, projectId, id], onDelete: NoAction)
+  reporter     User?               @relation("HseReporter", fields: [tenantId, reporterId], references: [tenantId, id], onDelete: NoAction)
+  assignee     User?               @relation("HseAssignee", fields: [tenantId, assigneeId], references: [tenantId, id], onDelete: NoAction)
+  acknowledged User?               @relation("HseAcknowledgement", fields: [tenantId, acknowledgedById], references: [tenantId, id], onDelete: NoAction)
+  resolved     User?               @relation("HseResolution", fields: [tenantId, resolvedById], references: [tenantId, id], onDelete: NoAction)
+
+  @@unique([tenantId, projectId, requestId])
+  @@index([tenantId, projectId, status, createdAt])
 }

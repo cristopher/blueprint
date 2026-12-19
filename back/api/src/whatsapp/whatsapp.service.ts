@@ -37,6 +37,7 @@ import { TransportModes } from '../omnichannel/transport-mode';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
 import { AutomationsService } from '../automations/automations.service';
+import { HseAlertsService } from '../governance/hse-alerts.service';
 import { GovernanceService } from '../governance/governance.service';
 import {
   RealtimeEventsService,
@@ -105,6 +106,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(forwardRef(() => AutomationsService))
     private readonly automationsService?: AutomationsService,
+    @Optional() private readonly hse?: HseAlertsService,
   ) {}
 
   private async evaluateOperationalSignal(params: {
@@ -113,6 +115,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     senderName: string;
     text: string;
     sourceRef: string;
+    siteEventId?: string;
     actorEmail?: string;
   }) {
     const { tenantId, senderName, text, sourceRef, actorEmail } = params;
@@ -140,28 +143,12 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       : null;
 
     if (isHse) {
-      const audit = this.governance
-        ? await this.governance
-            .appendAuditEntry(this.prisma, {
-              tenantId,
-              projectId: targetProject?.id ?? null,
-              actorEmail: actorEmail || senderName,
-              folioPrefix: 'HSE',
-              action: 'HSE_PRIORITY_ALERT',
-              payload: { senderName, sourceRef, text: text.slice(0, 300) },
-            })
-            .catch(() => null)
-        : null;
-
-      this.realtimeEvents?.emit({
-        tenantId,
-        projectId: targetProject?.id ?? null,
-        projectName: targetProject?.name,
-        type: 'hse_alert',
-        folio: audit?.folio ?? undefined,
-        title: `Alerta de Seguridad (HSE) · ${senderName}`,
-        detail: text.slice(0, 240),
+      if (!this.hse || !params.siteEventId) throw new ServiceUnavailableException('No se pudo guardar la alerta HSE.');
+      const { alert: audit, created } = await this.hse.signal({
+        tenantId, projectId: targetProject?.id ?? null, source: 'WHATSAPP',
+        eventKey: 'SITE_EVENT:' + params.siteEventId, reporterName: senderName, description: text,
       });
+      if (!created) return { isHseCritical: true };
 
       // Notify every configured person (WhatsApp / Call) for HSE_CRITICAL
       void this.notificationDispatcher
@@ -440,9 +427,16 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     if (typeof this.prisma.siteEvent.findUnique === 'function') {
       const existing = await this.prisma.siteEvent.findUnique({
         where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
-        select: { id: true },
+        select: { id: true, isHseCritical: true, rawText: true, projectId: true, senderName: true },
       });
-      if (existing) return;
+      if (existing) {
+        // Recover an interrupted ingest between storing the message and committing its alert.
+        if (existing.isHseCritical) await this.evaluateOperationalSignal({
+          tenantId, projectId: existing.projectId, senderName: existing.senderName || 'WhatsApp',
+          text: existing.rawText, sourceRef: 'WA-' + msg.externalId.slice(-6), siteEventId: existing.id,
+        });
+        return;
+      }
     }
 
     let rawText = msg.body || '';
@@ -541,6 +535,14 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         .catch(() => false);
     }
 
+    await this.evaluateOperationalSignal({
+      tenantId,
+      projectId,
+      senderName: resolvedSenderName,
+      text: rawText, siteEventId: savedEvent?.id,
+      sourceRef: `WA-${msg.externalId.slice(-6)}`,
+    }).catch(error => { if (isHse) throw error; });
+
     if (savedEvent?.id && projectId) {
       void this.automationsService
         ?.triggerByEvent({
@@ -552,16 +554,8 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         .catch(() => []);
     }
 
-    await this.evaluateOperationalSignal({
-      tenantId,
-      projectId,
-      senderName: resolvedSenderName,
-      text: rawText,
-      sourceRef: `WA-${msg.externalId.slice(-6)}`,
-    }).catch(() => undefined);
-
     this.logger.log(
-      `Mensaje WA guardado (${channel}) de ${senderRef}` +
+      `Mensaje WA guardado (${channel})` +
         (storedMedia ? ` [${storedMedia.kind}, IA=${storedMedia.aiStatus}]` : ' [texto]'),
     );
 

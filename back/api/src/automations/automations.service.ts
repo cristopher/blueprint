@@ -48,6 +48,7 @@ import {
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContactsService } from '../contacts/contacts.service';
+import { HseAlertsService } from '../governance/hse-alerts.service';
 import { GovernanceService } from '../governance/governance.service';
 import { RealtimeEventsService } from '../governance/realtime-events.service';
 import { EmailChannelService } from '../omnichannel/email-channel.service';
@@ -213,6 +214,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(forwardRef(() => WhatsappService))
     private readonly whatsappService?: WhatsappService,
+    @Optional() private readonly hse?: HseAlertsService,
   ) {}
 
   getCatalog() {
@@ -1318,13 +1320,22 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       }
 
       case 'EMIT_LIVE_ALERT': {
-        const isHse = p.severity === 'HSE_URGENT';
+        if (p.severity === 'HSE_URGENT') {
+          if (!this.hse) return { failed: true, summary: 'No se pudo guardar la alerta HSE.' };
+          const { alert, created } = await this.hse.signal({
+            tenantId: ctx.tenantId, projectId: item.projectId,
+            eventKey: item.entityType + ':' + item.entityId,
+            reporterName: ctx.fullName, actorId: ctx.userId,
+            source: 'AUTOMATION', description: item.subtitle || item.title,
+          });
+          return { summary: (created ? 'Urgencia publicada ' : 'Urgencia ya registrada ') + alert.folio };
+        }
         this.realtimeEvents.emit({
           tenantId: ctx.tenantId,
           projectId: item.projectId,
           projectName: item.projectName,
-          type: isHse ? 'hse_alert' : 'mission_updated',
-          title: `${isHse ? 'Urgencia Seguridad' : 'Alerta Automatizada'} · ${item.title}`,
+          type: 'mission_updated',
+          title: 'Alerta Automatizada · ' + item.title,
           detail: item.subtitle,
         });
         return { summary: `Alerta en vivo emitida en pantalla` };
