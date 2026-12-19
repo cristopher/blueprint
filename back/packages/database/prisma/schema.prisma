@@ -392,7 +392,9 @@ model PlanVersion {
   tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   project Project     @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
   tasks   GanttTask[]
+  constraints PlanningConstraint[]
 
+  @@unique([tenantId, projectId, versionNumber])
   @@unique([projectId, versionNumber])
   @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId])
@@ -432,6 +434,8 @@ model UfDailyRate {
 }
 
 model PlanningConstraint {
+  planVersion  Int?
+  citedPlan    PlanVersion? @relation(fields: [tenantId, projectId, planVersion], references: [tenantId, projectId, versionNumber], onDelete: Restrict)
   id           String   @id @default(cuid())
   tenantId     String
   projectId    String

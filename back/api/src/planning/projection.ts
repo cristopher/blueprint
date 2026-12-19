@@ -14,29 +14,41 @@ export function addDays(isoDate: string, delta: number): string {
 
 export function projectScenario(
   projectId: string, baseline: SavedPlan, current: SavedPlan,
-  constraints: Pick<PlanningConstraint, 'id' | 'status' | 'wbsCode' | 'slipDays'>[],
+  constraints: Pick<PlanningConstraint, 'id' | 'status' | 'wbsCode' | 'slipDays' | 'planVersion'>[],
   decisions: Pick<PlanningDecision, 'id' | 'status' | 'costClp'>[],
   intervention?: { constraintId: string; costClp: string; recoverDays: number },
+  citedPlans: SavedPlan[] = [],
 ) {
   const ufRate = current.ufRate && { ...current.ufRate, date: current.valuationDate };
   const basePlan = toPlan(projectId, baseline);
   const currentPlan = toPlan(projectId, current);
-  const currentSchedule = schedule(currentPlan);
-  const startByWbs = new Map(currentSchedule.tasks.map(t => [t.wbs, t.earlyStart]));
+  const plans = new Map([...citedPlans, baseline, current].map(p => [p.version, p]));
+  const starts = new Map<number, Map<string, string>>();
+  function startsFor(version: number) {
+    const cached = starts.get(version);
+    if (cached) return cached;
+    const plan = plans.get(version);
+    if (!plan) throw new RangeError('Falta la versión citada por una restricción.');
+    const tasks = schedule(toPlan(projectId, plan)).tasks;
+    const dates = new Map(tasks.map(t => [t.wbs, t.earlyStart]));
+    starts.set(version, dates);
+    return dates;
+  }
 
   const activeConstraints = constraints
     .filter((c) => c.status === 'OPEN' || c.status === 'CONFIRMED')
     .map((c) => {
-      const targetWbs = startByWbs.has(c.wbsCode)
-        ? c.wbsCode
-        : null;
-      const baseStart = targetWbs && startByWbs.get(targetWbs);
+      // Reports before the first publication use the baseline once available.
+      const planVersion = c.planVersion ?? baseline.version;
+      const baseStart = startsFor(planVersion).get(c.wbsCode);
+      const targetWbs = baseStart && startsFor(current.version).has(c.wbsCode) ? c.wbsCode : null;
       const slip = Math.max(0, c.slipDays);
       return {
         id: c.id,
         projectId,
         version: 1,
-        planVersion: currentPlan.version,
+        planVersion,
+        referenceStart: baseStart,
         wbs: targetWbs,
         earliestStart: !baseStart ? null : slip > 0 ? addDays(baseStart, slip) : baseStart,
         state: 'OPEN' as const,

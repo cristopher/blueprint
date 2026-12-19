@@ -59,10 +59,11 @@ function recover(
   }
   // Never measure the original slip from a forecast that already includes it.
   const cited = [current, baseline].find(s => s.version === target.planVersion);
-  const original = cited?.tasks.find(t => t.wbs === target.wbs);
+  // Intermediate revisions are immutable and loaded by the project repository.
+  const original = cited ? cited.tasks.find(t => t.wbs === target.wbs)?.earlyStart : target.referenceStart;
   if (!original) throw new RangeError('Falta la partida en la versión citada');
   const adjusted = day(target.earliestStart) - option.recoverDays;
-  if (adjusted < day(original.earlyStart)) {
+  if (adjusted < day(original)) {
     throw new RangeError('La recuperación excede el atraso declarado');
   }
   return { wbs: target.wbs, id: target.id, earliestStart: dateOf(adjusted) };

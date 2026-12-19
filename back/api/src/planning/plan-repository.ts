@@ -8,7 +8,7 @@ import { schedule } from '@destraba/shared/dist/planning/cpm';
 import { GovernanceService } from '../governance/governance.service';
 import { ProjectGuard } from '../auth/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
-import { validationError } from '../common/validation';
+import { validationMessages } from '../common/validation';
 import { PrismaService } from '../prisma/prisma.service';
 
 const PublicationSchema = z.object({
@@ -48,15 +48,26 @@ export class PlanRepository {
       const first = await tx.planVersion.findFirst({ where: published, orderBy: { versionNumber: 'asc' }, include });
       const last = first && await tx.planVersion.findFirst({ where: published, orderBy: { versionNumber: 'desc' }, include });
       const byDate = { orderBy: { createdAt: 'desc' as const } };
+      const baseline = first && snapshot(first);
+      const current = last && snapshot(last);
+      const planningConstraints = await tx.planningConstraint.findMany(byDate);
+      const versions = [...new Set(planningConstraints
+        .filter(c => c.status === 'OPEN' || c.status === 'CONFIRMED')
+        .map(c => c.planVersion)
+        .filter((v): v is number => v !== null && v !== baseline?.version && v !== current?.version))];
+      const references = versions.length ? await tx.planVersion.findMany({
+        where: { ...published, versionNumber: { in: versions } }, include,
+      }) : [];
       const actionItems = await tx.actionItem.findMany(byDate);
       const decisions = await tx.planningDecision.findMany(byDate);
       return {
         ...project, canPublish: ctx.permissions.includes('plan.publish'),
-        baseline: first?.tasks.length ? snapshot(first) : null,
-        current: last?.tasks.length ? snapshot(last) : null,
+        baseline, current, citedPlans: references.map(snapshot).filter(v => v !== null),
+        planError: first && (!baseline || !current)
+          ? 'Plan incompleto. Revisa las partidas y la fecha de inicio del plan importado.' : null,
         buildingsCount: await tx.projectBuilding.count(),
         budgetAccounts: await tx.budgetAccount.findMany({ orderBy: { code: 'asc' } }),
-        planningConstraints: await tx.planningConstraint.findMany(byDate),
+        planningConstraints,
         planningDecisions: decisions.map(d => ({ ...d, actionItems: actionItems.filter(a => a.decisionId === d.id) })),
         actionItems, auditLogs: await tx.auditLog.findMany({ ...byDate, take: 15 }),
       };
@@ -66,7 +77,7 @@ export class PlanRepository {
   async publish(user: AuthUserContext, projectId: string, body: unknown) {
     const ctx = await this.guard.authorize(user, projectId, 'plan.publish');
     const parsed = PublicationSchema.safeParse(body);
-    if (!parsed.success) throw validationError(parsed.error);
+    if (!parsed.success) throw new UnprocessableEntityException(validationMessages(parsed.error));
     const { expectedVersion, ...plan } = parsed.data;
     const version = expectedVersion + 1;
     try {

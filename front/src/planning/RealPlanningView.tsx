@@ -491,10 +491,12 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
     const [, projId, constraintId] = decisionMatch;
     const proj = projectById.get(projId);
     const constraint = proj?.constraints.find((c) => c.id === constraintId);
-    if (!proj || !constraint) {
+    if (!proj || !constraint || !proj.scenario || proj.scenario.unmodeledConstraintIds.includes(constraint.id)) {
       return (
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
-          <div className="font-semibold text-[#17191C]">Traba no encontrada</div>
+          <div className="font-semibold text-[#17191C]">
+            {constraint ? 'Falta vincular la traba a una partida del plan.' : 'Traba no encontrada'}
+          </div>
           <button
             type="button"
             onClick={() => navigate('/trabas', 'decisions')}
@@ -543,7 +545,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
             </button>
           </div>
         )}
-        <WeeklyPlanPanel projects={projects} onChanged={() => void loadPortfolio()} />
+        <WeeklyPlanPanel projects={projects} decisionProjects={portfolio.filter(p => p.canDecide).map(p => p.id)} onChanged={() => void loadPortfolio()} />
 
         <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
           <div className="flex items-center justify-between">
@@ -594,7 +596,9 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                     </div>
                   </div>
 
-                  <button
+                  {!project.scenario || project.scenario.unmodeledConstraintIds.includes(constraint.id) ? (
+                    <span className="text-[13px] text-[#92400E]">Sin partida vinculada · fuera del pronóstico</span>
+                  ) : <button
                     type="button"
                     onClick={() =>
                       navigate(`/obras/${project.id}/decisiones/${constraint.id}`, 'decisions')
@@ -603,7 +607,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
                     <span>Evaluar destrabe</span>
-                  </button>
+                  </button>}
                 </div>
               ))}
             </div>
@@ -662,7 +666,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
         <PublishedPlan key={proj.id} view={proj} reload={loadPortfolio} />
         {!proj.scenario ? (
           <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 text-[14px] text-[#4B525E]">
-            Esta obra aún no tiene una planificación base publicada.
+            {proj.planError ?? 'Esta obra aún no tiene una planificación base publicada.'}
           </div>
         ) : (
           <>
@@ -862,7 +866,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                 </>
               ) : (
                 <div className="col-span-7 text-[13px] text-[#9CA3AF]">
-                  Sin planificación base cargada
+                  {p.planError ?? 'Sin planificación base cargada'}
                 </div>
               )}
             </button>

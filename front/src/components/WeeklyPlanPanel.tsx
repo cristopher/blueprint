@@ -13,10 +13,11 @@ import { api, type ProjectItem, type WeeklyUploadRecord } from '../lib/api';
 
 interface WeeklyPlanPanelProps {
   projects: ProjectItem[];
+  decisionProjects: string[];
   onChanged?: () => void;
 }
 
-export function WeeklyPlanPanel({ projects, onChanged }: WeeklyPlanPanelProps) {
+export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: WeeklyPlanPanelProps) {
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -214,7 +215,7 @@ export function WeeklyPlanPanel({ projects, onChanged }: WeeklyPlanPanelProps) {
                           <span className="px-3 py-1.5 rounded-[6px] bg-[#F3F4F6] text-[#6B7280] text-[12.5px] font-medium">
                             Descartada
                           </span>
-                        ) : (
+                        ) : decisionProjects.includes(latestUpload.projectId) && (
                           <>
                             <button
                               type="button"

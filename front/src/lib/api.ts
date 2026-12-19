@@ -867,6 +867,7 @@ export interface RealSchedule {
 }
 
 export interface RealScenario {
+  unmodeledConstraintIds: string[];
   baseline: RealSchedule;
   current: RealSchedule;
   forecast: RealSchedule;
@@ -908,6 +909,7 @@ export interface RealPlanningConstraint {
 }
 
 export interface RealPlanningProject {
+  planError: string | null;
   canPublish: boolean;
   baseline: SavedPlan | null;
   current: SavedPlan | null;

@@ -12,7 +12,11 @@ const labels: Record<string, string> = {
 };
 
 export function validationError(error: ZodError) {
-  return new BadRequestException(error.issues.map(issue => {
+  return new BadRequestException(validationMessages(error));
+}
+
+export function validationMessages(error: ZodError) {
+  return error.issues.map(issue => {
     const field = [...issue.path].reverse().find(part => typeof part === 'string');
     const label = labels[String(field)] ?? 'Campo';
     let message = issue.message;
@@ -25,7 +29,7 @@ export function validationError(error: ZodError) {
       message = 'ingresa una dirección válida';
     }
     return label + ' — ' + message;
-  }));
+  });
 }
 
 export function onDuplicate(message: string) {

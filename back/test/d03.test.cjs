@@ -94,3 +94,83 @@ test('the live event stream rechecks project access per event, including after r
     subscription.unsubscribe();
   }
 });
+
+const { WeeklyPlanningService } = require('../api/dist/planning/weekly-planning.service');
+const { VoiceService } = require('../api/dist/voice/voice.service');
+const { projectScenario } = require('../api/dist/planning/projection');
+const { PlanningApiService } = require('../api/dist/planning/planning-api.service');
+
+function weekly(roles = []) {
+  const service = Object.create(WeeklyPlanningService.prototype);
+  const alert = { id:'a', projectId:'norte', managerContact:{phone:'old'}, warehouseContact:{phone:'old'}, actions:[], erpCheck:{} };
+  service.uploads = [{ tenantId:'andes', alerts:[alert] }];
+  service.persistToDisk = () => {};
+  service.prisma = { userProjectRole: { findMany: async ({where}) =>
+    roles.filter(r => !where.user?.isActive || r.user.isActive) } };
+  return service;
+}
+
+test('weekly approval and dismissal require the assigned site administrator', async () => {
+  for (const role of ['WAREHOUSE_KEEPER', 'SITE_CHIEF', 'OPERATIONS_MANAGER']) {
+    const viewer = { ...principal, tenantRole:role === 'OPERATIONS_MANAGER' ? role : 'MEMBER',
+      projectRoles:[{projectId:'norte', role}] };
+    for (const action of ['approve','dismiss']) {
+      await assert.rejects(weekly().executeAlertAction(viewer,'a',action), {status:403});
+    }
+  }
+  assert.equal((await weekly().executeAlertAction(principal,'a','approve')).status, 'ok');
+});
+
+test('weekly dispatch never reuses removed, inactive or cleared recipients', async () => {
+  for (const user of [null, {phone:'old',isActive:false}, {phone:null,isActive:true}]) {
+    const service = weekly(user ? ['SITE_CHIEF','WAREHOUSE_KEEPER'].map(role => ({role,user})) : []);
+    for (const action of ['whatsapp_manager','call_manager','call_warehouse']) {
+      await assert.rejects(service.executeAlertAction(principal,'a',action), {status:400});
+    }
+  }
+});
+
+test('voice creation, history and hangup respect the current project roles', async () => {
+  const service = Object.create(VoiceService.prototype);
+  Object.assign(service,{recentCalls:[],callContexts:new Map(),transportMode:'sim',persistToDisk:()=>{},
+    prisma:{project:{findFirst:async()=>({name:'Norte'})}}});
+  const body = {projectId:'norte', to:'+56911112222', objective:'Solo norte'};
+  const call = await service.createOutboundCall(principal,body);
+  const revoked = {...principal,projectRoles:[]};
+  assert.equal(service.getStatus(principal).recentCalls[0].projectId, 'norte');
+  assert.deepEqual(service.getStatus(revoked).recentCalls, []);
+  await assert.rejects(service.hangupByContextId(revoked,call.id), {status:404});
+  await assert.rejects(service.createOutboundCall(revoked,body), {status:403});
+  await assert.rejects(service.createOutboundCall(principal,{...body,projectId:'sur'}), {status:403});
+});
+
+const basePlan = {version:1,calendar:'CALENDAR_DAYS',startDate:'2026-12-16',valuationDate:'2026-12-16',
+  siteFixedDailyClp:'1200000',tasks:[{wbs:'B',name:'Acero',durationDays:4,predecessors:[]}]};
+test('a revision absorbing an open constraint does not count its slip twice', () => {
+  const current = {...basePlan, version:3,startDate:'2026-12-19'};
+  const c = {id:'a',status:'OPEN',wbsCode:'B',slipDays:3,planVersion:1};
+  const project = (constraint,option) => projectScenario('p',basePlan,current,[constraint],[],option,[{...basePlan,version:2}]);
+  assert.equal(project(c).totalClp,'3600000');
+  assert.equal(project({...c,planVersion:2},{constraintId:'a',costClp:'0',recoverDays:3}).totalClp,'3600000');
+  assert.throws(()=>project({...c,planVersion:2},{constraintId:'a',costClp:'0',recoverDays:4}), /excede/);
+});
+
+test('invalid legacy dates flag one project without breaking the rest of the portfolio', async () => {
+  const plans = {read:async (_,id) => ({id,name:id,baseline:basePlan,
+    current:id === 'old' ? {...basePlan,startDate:''} : basePlan,
+    planningConstraints:[],planningDecisions:[],budgetAccounts:[],auditLogs:[]})};
+  const api = new PlanningApiService({project:{findMany:async()=>[{id:'old'},{id:'valid'}]}},plans);
+  const [valid,old] = await api.getPortfolio(principal);
+  assert.ok(valid.scenario);
+  assert.equal(old.scenario,null);
+  assert.match(old.planError,/plan/i);
+  const legacy = db.snapshot({versionNumber:1,createdAt:new Date(),siteFixedDailyClp:1n,tasks:[{plannedStart:null}]});
+  assert.equal(legacy,null);
+});
+
+test('invalid publication data returns the same 422 as an invalid schedule', async () => {
+  const { PlanRepository } = require('../api/dist/planning/plan-repository');
+  const plans = Object.create(PlanRepository.prototype);
+  plans.guard = {authorize:async()=>projectContext(principal,'norte','plan.publish')};
+  await assert.rejects(plans.publish(principal,'norte',{expectedVersion:0, tasks:[]}), {status:422});
+});

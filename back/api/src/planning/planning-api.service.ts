@@ -77,19 +77,22 @@ export class PlanningApiService {
     });
 
     let scenario: Scenario | null = null;
+    let planError = project.planError;
 
     if (baseline && current) {
       try {
-        scenario = projectScenario(project.id, baseline, current, project.planningConstraints, project.planningDecisions, intervention);
+        scenario = projectScenario(project.id, baseline, current, project.planningConstraints, project.planningDecisions, intervention, project.citedPlans);
       } catch (err) {
-        throw new BadRequestException(
+        if (intervention) throw new BadRequestException(
           err instanceof Error ? err.message : 'No se pudo simular el escenario con el motor CPM.',
         );
+        if (!(err instanceof RangeError || err instanceof z.ZodError)) throw err;
+        planError = 'No se pudo calcular el plan. Revisa las fechas, las partidas y sus dependencias.';
       }
     }
 
     return {
-      baseline, current, canPublish, canDecide: canPublish,
+      baseline, current, planError, canPublish: canPublish && !planError, canDecide: canPublish && !planError,
       id: project.id,
       code: project.code,
       name: project.name,

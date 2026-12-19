@@ -141,12 +141,13 @@ export class AiService {
 
     const obrasContext = projects.map((p) => {
       let motorCpm: Record<string, unknown> | null = null;
-      const published = (p.planVersions || []).filter(v => v.tasks.length > 0);
+      const published = p.planVersions.map(snapshot);
       const base = published[0];
       const latest = published.at(-1);
       if (base && latest) {
         try {
-          const sim = projectScenario(p.id, snapshot(base), snapshot(latest), p.planningConstraints, p.planningDecisions);
+          const sim = projectScenario(p.id, base, latest, p.planningConstraints, p.planningDecisions,
+            undefined, published.filter(v => v !== null));
           motorCpm = {
             finBase: sim.baseline.lastWorkDay,
             finPrevisto: sim.forecast?.lastWorkDay ?? null,
@@ -189,7 +190,7 @@ export class AiService {
         nombre: p.name,
         ubicacion: p.location,
         costoFijoDiarioClp: String(latest?.siteFixedDailyClp ?? p.siteFixedDailyClp),
-        tasaUfVigente: latest?.ufRateJson ?? null,
+        tasaUfVigente: latest?.ufRate ?? null,
         fechaCorte: latest?.valuationDate ?? null,
         motorPlanificacionCpm: motorCpm,
         edificios: p.buildings.map((b) => `${b.name} (${b.floors} pisos)`),

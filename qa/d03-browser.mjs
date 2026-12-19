@@ -76,6 +76,18 @@ export default async function projectQA(page, origin = 'http://127.0.0.1:55176')
   assert.equal(await page.getByText('Datos simulados').count(), 0);
   await fits();
   await page.screenshot({ path:'qa/evidence/d03-publication.png' });
+  // Another publisher wins while SSE refreshes the open draft.
+  await btn('Nueva versión').click();
+  const endpoint = base + 'planning/projects/' + projectId;
+  const { current } = await (await request.get(endpoint, {headers})).json();
+  const { version, authorId, createdAt, ...plan } = current;
+  assert.equal((await request.post(endpoint + '/plans', {headers, data:{...plan, expectedVersion:version}})).status(),201);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('destraba:sse-event',{detail:{type:'constraint_created'}})));
+  await see('Plan vigente · v3');
+  const attempt = page.waitForResponse(r => r.url() === endpoint + '/plans');
+  await btn('Publicar versión').click();
+  assert.equal((await attempt).status(),409);
+  await btn('Cancelar').click();
   await btn('Portafolio de obras').click();
   await see('$4.350.000');
   const viewer = await request.post(base + 'users', { headers, data: {
@@ -99,7 +111,7 @@ export default async function projectQA(page, origin = 'http://127.0.0.1:55176')
   await btn('Cerrar sesión').click();
   await login(auditor.email);
   await page.goto(url);
-  await see('Plan vigente · v2');
+  await see('Plan vigente · v3');
   assert.equal(await btn('Nueva versión').count(), 0);
   const revoke = await request.patch(base + 'users/' + auditor.id + '/roles', {
     headers, data: { projectAssignments:[] },

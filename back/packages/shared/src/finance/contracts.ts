@@ -9,6 +9,7 @@ const ConstraintSchema = z.object({
   projectId: IdSchema,
   version: VersionSchema,
   planVersion: VersionSchema,
+  referenceStart: LocalDateSchema.optional(),
   wbs: IdSchema.nullable(),
   earliestStart: LocalDateSchema.nullable(),
   state: z.enum(['OPEN', 'ASSIGNED', 'RESOLVED', 'VERIFIED']),

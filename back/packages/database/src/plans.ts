@@ -3,10 +3,10 @@ import type { Publication, SavedPlan } from '@destraba/shared/dist/planning/publ
 
 type PlanRow = Prisma.PlanVersionGetPayload<{ include: { tasks: true } }>;
 
-export function snapshot(row: PlanRow): SavedPlan {
+export function snapshot(row: PlanRow): SavedPlan | null {
   // Older imports stored the first day on their tasks.
   const startDate = row.startDate ?? row.tasks.map(t => t.plannedStart).filter((d): d is string => !!d).sort()[0];
-  if (!startDate) throw new Error('Plan sin fecha de inicio.');
+  if (!startDate || !row.tasks.length) return null;
   return {
     version: row.versionNumber, authorId: row.authorId, createdAt: row.createdAt.toISOString(),
     startDate, valuationDate: row.valuationDate ?? startDate,

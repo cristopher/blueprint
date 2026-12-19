@@ -68,7 +68,7 @@ const data = {
 for (const extra of [
   { projectId: north }, { tasks: [{ ...data.tasks[0], plan: { connect: { projectId: north } } }] },
   { ufRate: { clpPerUf: '1.12345678901', source: 'Prueba' } }, { siteFixedDailyClp: '0.5' },
-]) await request(plans(id), admin, { ...data, ...extra }, 400);
+]) await request(plans(id), admin, { ...data, ...extra }, 422);
 for (const tasks of [[...data.tasks, ...data.tasks], [{ ...data.tasks[0], predecessors: ['01'] }]]) {
   await request(plans(id), admin, { ...data, tasks }, 422);
 }
@@ -119,6 +119,7 @@ upload.append('projectId', id);
 upload.append('autoDispatch', 'false');
 upload.append('file', new Blob([
   'WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable\n',
+  'ZZ,Sin referencia,2027-01-14,2027-01-17,4,Clavos,20,unidad,Jefe de Terreno\n',
   '02,Losa,2027-01-14,2027-01-17,4,Acero,20,unidad,Jefe de Terreno\n',
 ], {type: 'text/csv'}), 'qa.csv');
 const response = await fetch('http://web/api/v1/planning/weekly/upload', {
@@ -130,6 +131,28 @@ assert.equal(record.planVersionNumber, 3);
 assert.equal((await read()).current.version, 2);
 assert.equal((await request('planning/weekly/alerts', admin)).length, 1);
 assert.ok(!(await request('planning/weekly/alerts', jefe)).some(u => u.projectId === id));
-await request(plans(id), admin, { ...data, expectedVersion: 2, tasks: next.current.tasks });
+const before = await read();
+const constraint = before.constraints.find(c => c.sourceRef === '02');
+const unknown = before.constraints.find(c => c.sourceRef === 'ZZ');
+assert.deepEqual(before.scenario.unmodeledConstraintIds, [unknown.id]);
+assert.equal(constraint.planVersion, 2);
+assert.equal(constraint.wbsCode,'02');
+const revised = next.current.tasks.map(t => t.wbs === '02'
+  ? {...t, earliestStart:'2027-01-' + (14 + constraint.slipDays)} : t);
+await request(plans(id), admin, { ...data, expectedVersion: 2, tasks: revised });
+const after = await read();
+assert.equal(after.constraints.find(c => c.id === constraint.id).planVersion,2);
+assert.equal(after.scenario.delayDays, before.scenario.delayDays);
+await request(planning(id) + '/simulate',admin,{constraintId:constraint.id, costClp:'0', recoverDays:1},[200,201]);
+const alertAction = 'planning/weekly/alerts/' + record.alerts.find(a => a.wbsCode === '02').id + '/action';
+const chief = await request('users', admin, {
+  fullName:'Jefe temporal', email:'chief-' + slug + '@example.com', password,
+  projectAssignments:[{projectId:id,role:'SITE_CHIEF'}],
+});
+const chiefToken = await login(chief.email);
+await request(alertAction, chiefToken, {action:'approve'},403);
+await request(alertAction, chiefToken, {action:'dismiss'},403);
+await request(alertAction, admin, {action:'approve'});
+await request(alertAction, admin, {action:'approve'},409);
 assert.equal((await read()).current.version, 4);
 console.log('D03 · Weekly import and revision share a sequence without replacing the base');

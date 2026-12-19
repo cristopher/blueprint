@@ -12,6 +12,7 @@ import twilio from 'twilio';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
+import { authorizeProjectAccess } from '../common/guards/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
 
 export interface VoiceTranscriptEntry {
@@ -31,6 +32,7 @@ export interface VoiceCallContext {
   id: string;
   tenantId?: string;
   tenantName: string;
+  projectId?: string;
   projectName?: string;
   objective?: string;
   voice: string;
@@ -57,7 +59,7 @@ export interface CreateOutboundCallInput {
 
 const createCallSchema = z.object({
   to: z.string().min(6, 'Ingresa un número de teléfono válido'),
-  projectId: z.string().optional(),
+  projectId: z.string().min(1).optional(),
   objective: z.string().max(1000).optional(),
   voice: z
     .enum(['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'])
@@ -172,9 +174,16 @@ export class VoiceService {
     return this.callContexts.get(contextId);
   }
 
-  getRecentCalls(limit = 20, tenantId?: string): VoiceCallContext[] {
-    if (!tenantId) return this.recentCalls.slice(0, limit);
-    return this.recentCalls.filter((c) => c.tenantId === tenantId).slice(0, limit);
+  private canAccessCall(user: AuthUserContext, call: VoiceCallContext, action: 'read' | 'write') {
+    if (call.tenantId !== user.tenantId) return false;
+    // Legacy logs have no stable project ID. Never infer access from a name.
+    if (!call.projectId) return user.tenantRole === 'TENANT_ADMIN';
+    try {
+      authorizeProjectAccess(user, call.projectId, action);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   createInboundContext(streamSid?: string, callSid?: string): VoiceCallContext {
@@ -277,7 +286,7 @@ export class VoiceService {
 
   async hangupByContextId(user: AuthUserContext, contextId: string) {
     const ctx = this.callContexts.get(contextId);
-    if (!ctx || (ctx.tenantId && ctx.tenantId !== user.tenantId)) {
+    if (!ctx || !this.canAccessCall(user, ctx, 'write')) {
       throw new NotFoundException('Llamada no encontrada');
     }
     if (!ctx.callSid) {
@@ -303,7 +312,7 @@ export class VoiceService {
       incomingWebhookUrl: `${base}/api/v1/voice/incoming`,
       mediaStreamUrl: `${wsBase}/api/v1/voice/media-stream`,
       realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime',
-      recentCalls: this.getRecentCalls(20, user.tenantId),
+      recentCalls: this.recentCalls.filter(call => this.canAccessCall(user, call, 'read')).slice(0, 20),
     };
   }
 
@@ -340,12 +349,17 @@ export class VoiceService {
     const to = this.normalizePhone(parsed.data.to);
     let projectName: string | undefined;
 
+    if (!parsed.data.projectId && user.tenantRole !== 'TENANT_ADMIN') {
+      throw new BadRequestException('Selecciona una obra para llamar.');
+    }
     if (parsed.data.projectId) {
+      authorizeProjectAccess(user, parsed.data.projectId, 'write');
       const project = await this.prisma.project.findFirst({
-        where: { id: parsed.data.projectId, tenantId: user.tenantId },
+        where: { id: parsed.data.projectId, tenantId: user.tenantId, status: 'ACTIVE' },
         select: { name: true },
       });
-      projectName = project?.name;
+      if (!project) throw new NotFoundException('Obra no disponible.');
+      projectName = project.name;
     }
 
     const contextId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -353,6 +367,7 @@ export class VoiceService {
       id: contextId,
       tenantId: user.tenantId,
       tenantName: user.tenantName,
+      projectId: parsed.data.projectId,
       projectName,
       objective: parsed.data.objective?.trim() || undefined,
       voice: parsed.data.voice || process.env.OPENAI_REALTIME_VOICE || 'coral',

@@ -499,7 +499,9 @@ export class AutomationsService {
 
       if (baseVer && baseVer.tasks.length > 0) {
         try {
-          const cpm = schedule(toPlan(proj.id, snapshot(baseVer)));
+          const plan = snapshot(baseVer);
+          if (!plan) throw new Error('Plan sin fecha de inicio.');
+          const cpm = schedule(toPlan(proj.id, plan));
           for (const w of cpm.criticalWbs) criticalWbs.add(w);
           const firstCrit = baseVer.tasks.find((t) => criticalWbs.has(t.wbsCode)) || baseVer.tasks[0];
           if (firstCrit) {

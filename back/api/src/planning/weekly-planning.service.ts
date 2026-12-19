@@ -1,9 +1,11 @@
 import type { Prisma } from '@destraba/database';
+import { projectContext } from '../auth/project.guard';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -290,9 +292,6 @@ export class WeeklyPlanningService {
             purchaseOrders: { where: { status: 'OPEN' } },
           },
         },
-        userRoles: {
-          include: { user: true },
-        },
       },
     });
 
@@ -329,38 +328,7 @@ export class WeeklyPlanningService {
       return versionNumber;
     });
 
-    // Resolve real contacts by role (Warehouse Keeper & Site Chief / Admin)
-    const warehouseBinding = project.userRoles.find(
-      (r) => r.role === 'WAREHOUSE_KEEPER' && r.user.phone,
-    );
-    const managerBinding =
-      project.userRoles.find((r) => r.role === 'SITE_CHIEF' && r.user.phone) ||
-      project.userRoles.find((r) => r.role === 'SITE_ADMIN' && r.user.phone);
-
-    const tenantAdmin = !managerBinding
-      ? await this.prisma.user.findFirst({
-          where: { tenantId: ctx.tenantId, membership: { role: 'TENANT_ADMIN' }, phone: { not: null } },
-        })
-      : null;
-
-    const warehouseContact = warehouseBinding?.user.phone
-      ? { name: warehouseBinding.user.fullName, phone: warehouseBinding.user.phone }
-      : undefined;
-
-    const managerContact = managerBinding?.user.phone
-      ? { name: managerBinding.user.fullName, phone: managerBinding.user.phone }
-      : tenantAdmin?.phone
-        ? { name: tenantAdmin.fullName, phone: tenantAdmin.phone }
-        : undefined;
-
-    // Load base plan WBS codes so weekly alerts bind directly to real Gantt tasks in Postgres
-    const basePlan = await this.prisma.planVersion.findFirst({
-      where: { projectId: project.id, tenantId: ctx.tenantId, kind: { in: ['BASE', 'REVISION'] } },
-      orderBy: { versionNumber: 'desc' },
-      include: { tasks: { orderBy: { wbsCode: 'asc' } } },
-    });
-    const baseWbsSet = new Set((basePlan?.tasks || []).map((t) => t.wbsCode));
-    const fallbackWbs = basePlan?.tasks.find((t) => t.wbsCode === 'B' || t.wbsCode === 'G-04')?.wbsCode || basePlan?.tasks[0]?.wbsCode;
+    const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, project.id);
 
     // Cross-check every pending/at-risk DEBE row requiring material against real InventoryStock & PurchaseOrders (ERP)
     const alerts: PreventiveAlert[] = [];
@@ -403,11 +371,8 @@ export class WeeklyPlanningService {
         }
       }
 
-      const targetWbs =
-        (row.ganttRef && baseWbsSet.has(row.ganttRef) ? row.ganttRef : undefined) ||
-        (baseWbsSet.has(row.wbsCode) ? row.wbsCode : undefined) ||
-        fallbackWbs ||
-        row.wbsCode;
+      // Keep unmatched references visible but outside CPM until assigned.
+      const targetWbs = row.ganttRef || row.wbsCode;
 
       // Persist as real PlanningConstraint in Postgres so Planificación (CPM D02) reflects impact immediately
       const existingConstraint = await this.prisma.planningConstraint.findFirst({
@@ -626,6 +591,25 @@ export class WeeklyPlanningService {
     return list;
   }
 
+  private async contacts(tenantId: string, projectId: string) {
+    const roles = await this.prisma.userProjectRole.findMany({
+      where: {
+        tenantId, projectId, project: { status: 'ACTIVE' },
+        user: { isActive: true, membership: { isNot: null }, phone: { not: null } },
+      },
+      select: { role: true, user: { select: { fullName: true, phone: true } } },
+      orderBy: { id: 'asc' },
+    });
+    const contact = (role: string) => {
+      const user = roles.find(r => r.role === role && r.user.phone?.trim())?.user;
+      return user?.phone ? { name: user.fullName, phone: user.phone } : undefined;
+    };
+    return {
+      warehouseContact: contact('WAREHOUSE_KEEPER'),
+      managerContact: contact('SITE_CHIEF') ?? contact('SITE_ADMIN'),
+    };
+  }
+
   private findAlert(ctx: AuthUserContext, alertId: string): PreventiveAlert {
     for (const u of this.uploads) {
       if (u.tenantId !== ctx.tenantId) continue;
@@ -644,19 +628,22 @@ export class WeeklyPlanningService {
     authorizeProjectAccess(ctx, alert.projectId, 'write');
 
     if (action === 'approve' || action === 'dismiss') {
-      alert.resolutionStatus = action === 'approve' ? 'APPROVED' : 'DISMISSED';
-      alert.resolvedAt = new Date().toISOString();
+      projectContext(ctx, alert.projectId, 'plan.publish');
 
       if (alert.constraintId) {
         await this.prisma.$transaction(async (tx) => {
-          await tx.planningConstraint.updateMany({
-            where: { id: alert.constraintId, tenantId: ctx.tenantId },
+          const updated = await tx.planningConstraint.updateMany({
+            where: {
+              id: alert.constraintId, tenantId: ctx.tenantId, projectId: alert.projectId,
+              status: { in: ['OPEN', 'CONFIRMED'] },
+            },
             data: {
               status: action === 'approve' ? 'RESOLVED' : 'DISMISSED',
               ...(action === 'approve' ? { slipDays: 0 } : {}),
             },
           });
 
+          if (!updated.count) throw new ConflictException('Esta alerta ya fue atendida.');
           if (action === 'approve') {
             await tx.actionItem.create({
               data: {
@@ -690,6 +677,8 @@ export class WeeklyPlanningService {
         });
       }
 
+      alert.resolutionStatus = action === 'approve' ? 'APPROVED' : 'DISMISSED';
+      alert.resolvedAt = new Date().toISOString();
       const entry: AlertActionLog = {
         id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         action: 'whatsapp_manager',
@@ -707,35 +696,14 @@ export class WeeklyPlanningService {
       return entry;
     }
 
-    // Refresh latest phone numbers from DB in case user edited them in Equipo y permisos
-    const projectRoles = await this.prisma.userProjectRole.findMany({
-      where: { projectId: alert.projectId, tenantId: ctx.tenantId },
-      include: { user: true },
-    });
-    const freshWarehouse = projectRoles.find(
-      (r) => r.role === 'WAREHOUSE_KEEPER' && r.user.phone,
-    );
-    const freshManager =
-      projectRoles.find((r) => r.role === 'SITE_CHIEF' && r.user.phone) ||
-      projectRoles.find((r) => r.role === 'SITE_ADMIN' && r.user.phone);
-
-    if (freshWarehouse?.user.phone) {
-      alert.warehouseContact = {
-        name: freshWarehouse.user.fullName,
-        phone: freshWarehouse.user.phone,
-      };
-    }
-    if (freshManager?.user.phone) {
-      alert.managerContact = {
-        name: freshManager.user.fullName,
-        phone: freshManager.user.phone,
-      };
-    }
+    const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, alert.projectId);
+    alert.warehouseContact = warehouseContact;
+    alert.managerContact = managerContact;
 
     const logId = `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
     if (action === 'call_warehouse') {
-      const contact = alert.warehouseContact;
+      const contact = warehouseContact;
       if (!contact?.phone) {
         throw new BadRequestException(
           'No hay teléfono configurado para el Bodeguero de esta obra. Agrégalo en Equipo y permisos.',
@@ -783,7 +751,7 @@ export class WeeklyPlanningService {
     }
 
     if (action === 'whatsapp_manager') {
-      const contact = alert.managerContact;
+      const contact = managerContact;
       if (!contact?.phone) {
         throw new BadRequestException(
           'No hay teléfono configurado para el Jefe de Obra / Administrador. Agrégalo en Equipo y permisos.',
@@ -840,7 +808,7 @@ export class WeeklyPlanningService {
     }
 
     // call_manager
-    const contact = alert.managerContact;
+    const contact = managerContact;
     if (!contact?.phone) {
       throw new BadRequestException(
         'No hay teléfono configurado para el Jefe de Obra / Administrador.',

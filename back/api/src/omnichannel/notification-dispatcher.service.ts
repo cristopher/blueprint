@@ -91,6 +91,7 @@ export class NotificationDispatcherService {
         enabled: true,
         user: {
           isActive: true,
+          membership: { isNot: null },
           phone: { not: null },
         },
       },

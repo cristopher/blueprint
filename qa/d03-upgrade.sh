@@ -30,6 +30,10 @@ INSERT INTO "PlanVersion" (id,"tenantId","projectId","versionNumber",label,"cale
  VALUES ('legacy','t','p',1,'Primera versión','{}',1234);
 INSERT INTO "GanttTask" (id,"tenantId","projectId","planVersionId","wbsCode",name,"durationDays","predecessorsJson","plannedStart","updatedAt")
  VALUES ('task','t','p','legacy','A','Fundaciones',3,'[]','2026-04-03',now());
+INSERT INTO "PlanningConstraint" (id,"tenantId","projectId","wbsCode","taskName",cause,"sourceRef","sourceText","updatedAt")
+ VALUES ('delay','t','p','A','Fundaciones','Demora','test','Test',now());
+INSERT INTO "PlanVersion" (id,"tenantId","projectId","versionNumber",label,"calendarJson","siteFixedDailyClp",kind,"createdAt")
+ VALUES ('revision','t','p',2,'Revisión','{}',1234,'REVISION',now() + interval '1 day');
 SQL
 fi
 for run in 1 2; do
@@ -45,6 +49,7 @@ SQL
 )
 if [ "${FROM_MAIN:-0}" = 1 ]; then
   test "$(echo 'SELECT name FROM "GanttTask" WHERE "planVersionId"=$$legacy$$' | sql)" = Fundaciones
+  test "$(echo 'SELECT "planVersion" FROM "PlanningConstraint" WHERE id=$$delay$$' | sql)" = 1
 fi
 test "$result" = 'TENANT_ADMIN|SITE_ADMIN|12345|f|t'
 test "$(echo 'SELECT "isDemo" FROM "User" WHERE id=$$s$$' | sql)" = t

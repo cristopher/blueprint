@@ -18,7 +18,8 @@ function taskRow(task?: NamedTask) {
 }
 
 function PlanForm({ view, reload, cancel }: Props & { cancel: () => void }) {
-  const { id: projectId, current } = view;
+  // Live updates must not advance the optimistic lock of an open draft.
+  const [{ id: projectId, current, siteFixedDailyClp }] = useState(view);
   const [tasks, setTasks] = useState(() => current?.tasks.map(taskRow) ?? [taskRow()]);
   const [price, setPrice] = useState(current?.ufRate?.clpPerUf ?? '');
   const [source, setSource] = useState(current?.ufRate?.source ?? '');
@@ -64,7 +65,7 @@ function PlanForm({ view, reload, cancel }: Props & { cancel: () => void }) {
           setSource('');
         }} /></label>
         <label>Costo diario en CLP<input inputMode="numeric" required name="daily" pattern="0|[1-9][0-9]{0,17}"
-          defaultValue={current?.siteFixedDailyClp ?? view.siteFixedDailyClp} /></label>
+          defaultValue={current?.siteFixedDailyClp ?? siteFixedDailyClp} /></label>
         <label>UF al corte en CLP<input inputMode="decimal" value={price} onChange={e => setPrice(e.target.value)}
           placeholder="Opcional" pattern="[0-9]{1,14}([.,][0-9]{1,10})?" /></label>
         <label>Fuente de la UF<input value={source} onChange={e => setSource(e.target.value)}
