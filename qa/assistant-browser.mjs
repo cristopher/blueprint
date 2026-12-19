@@ -27,17 +27,24 @@ export default async function assistantQA(page, origin = 'http://127.0.0.1:55586
     await button('Abrir asistente de obra').waitFor();
     if (email === 'admin@andes.cl') {
       const owl = button('Abrir asistente de obra');
+      assert.equal(await page.locator('.owl-launcher button').count(), 1);
       const box = await owl.boundingBox();
       assert.ok(box.x > 1000 && box.y > 600);
       await page.mouse.move(box.x + 40, box.y + 40);
       await page.mouse.down();
-      await page.mouse.move(box.x - 180, box.y - 40, { steps: 6 });
+      await page.mouse.move(320, 260, { steps: 6 });
       await owl.locator('[data-motion="fly-left"]').waitFor();
       await page.mouse.up();
-      await page.waitForFunction(
-        (x) => document.querySelector('.owl-character')?.getBoundingClientRect().x < x - 150,
-        box.x,
-      );
+      await page.waitForFunction(() => {
+        const button = document.querySelector('.owl-character');
+        return button?.closest('[data-corner="top-left"]') && !button.getAnimations().length;
+      });
+      const landed = await owl.boundingBox();
+      assert.ok(landed.x < 40 && landed.y < 110);
+      assert.equal(await panel.count(), 0);
+      await owl.press('ArrowRight');
+      await owl.press('ArrowDown');
+      assert.deepEqual(await owl.boundingBox(), box);
     }
     await button('Abrir asistente de obra').click();
     await draft.waitFor();
