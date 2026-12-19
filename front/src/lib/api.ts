@@ -530,7 +530,7 @@ export const api = {
       citations?: Array<{
         label: string;
         path: string;
-        section: 'planning' | 'decisions';
+        section: 'planning' | 'decisions' | 'projects';
         detail: string;
       }>;
     }>('/ai/ask', {

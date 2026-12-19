@@ -1,3 +1,5 @@
+import { normalized } from '../common/normalized';
+import { describeSupply, type SupplyFact } from '../planning/supply-facts';
 import { GovernanceService } from '../governance/governance.service';
 import { BadRequestException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { createOpenAI } from '@ai-sdk/openai';
@@ -16,7 +18,7 @@ import type { AuthUserContext } from '../common/tenant-context';
 export interface AnswerCitation {
   label: string;
   path: string;
-  section: 'planning' | 'decisions';
+  section: 'planning' | 'decisions' | 'projects';
   detail: string;
 }
 
@@ -90,7 +92,9 @@ export class AiService {
       throw new BadRequestException('Escribe una pregunta válida.');
     }
 
-    const { model, modelName } = this.getModel();
+    const question = normalized(parsed.data.question);
+    const priorities = /prioridad|prioritari|destrabar|que acciones/.test(question);
+    const structured = priorities || /abastecimiento|obras activas|situacion actual|bloqueos|faltantes?|stock|existencias|insumos|ordenes de compra|saldo de (la )?oc|\bwc\b|\boc-\d/.test(question);
 
     // Contexto estrictamente aislado al tenantId del usuario autenticado
     const isPortfolioRole =
@@ -105,7 +109,7 @@ export class AiService {
     const projects = await this.prisma.project.findMany({
       where: {
         tenantId: ctx.tenantId,
-        id: projectFilter,
+        id: projectFilter, status: 'ACTIVE',
       },
       include: {
         buildings: true,
@@ -132,8 +136,18 @@ export class AiService {
       throw new BadRequestException('Obra no encontrada en tu constructora.');
     }
 
-    const events = await this.prisma.siteEvent.findMany({
-      where: { tenantId: ctx.tenantId, projectId: projectFilter },
+    const named = projects.filter(p => question.includes(normalized(p.name)) || question.includes(normalized(p.code)));
+    const scope = named.length ? named : projects;
+    const weekly = await this.prisma.planVersion.findMany({
+      where: { tenantId: ctx.tenantId, projectId: { in: scope.map(p => p.id) }, kind: 'WEEKLY_UPLOAD' },
+      distinct: ['projectId'], orderBy: { versionNumber: 'desc' },
+      select: { projectId: true, versionNumber: true, supplyJson: true },
+    });
+    const facts = new Map(weekly.map(v => [v.projectId, Array.isArray(v.supplyJson)
+      ? (v.supplyJson as unknown as SupplyFact[]).filter(f => f.projectId === v.projectId && f.version === v.versionNumber)
+      : []]));
+    const events = structured ? [] : await this.prisma.siteEvent.findMany({
+      where: { tenantId: ctx.tenantId, projectId: { in: scope.map(p => p.id) } },
       orderBy: { createdAt: 'desc' },
       take: 30,
     });
@@ -142,7 +156,7 @@ export class AiService {
 
     const citations: AnswerCitation[] = [];
 
-    const obrasContext = projects.map((p) => {
+    const obrasContext = scope.map((p) => {
       let motorCpm: Record<string, unknown> | null = null;
       const published = p.planVersions.map(snapshot);
       const base = published[0];
@@ -189,6 +203,7 @@ export class AiService {
       }
 
       return {
+        abastecimientoSemanal: facts.get(p.id)?.slice(0, 25),
         codigo: p.code,
         nombre: p.name,
         ubicacion: p.location,
@@ -252,6 +267,66 @@ export class AiService {
       };
     });
 
+    if (structured) {
+      const evidence: AnswerCitation[] = [];
+      const lines = scope.map((p, i) => {
+        const cpm = obrasContext[i].motorPlanificacionCpm;
+        const report = ['**' + p.name + ' (' + p.code + ')**', cpm?.diasAtraso == null
+          ? 'Sin cálculo CPM disponible.'
+          : 'Atraso CPM de ' + cpm.diasAtraso + ' días al ' + (obrasContext[i].fechaCorte ?? 'corte vigente') + '.'];
+        const current = facts.get(p.id) ?? [];
+        const mentioned = current.filter(f => question.includes(normalized(f.wbs)));
+        const rows = (mentioned.length ? mentioned : current).slice()
+          .sort((a, b) => a.plannedStart.localeCompare(b.plannedStart));
+        const open = p.planningConstraints.filter(c => ['OPEN', 'CONFIRMED'].includes(c.status));
+        const blocked = rows.filter(f => f.shortageQty !== 0);
+        report.push(open.length + ' restricciones abiertas o confirmadas. El atraso se calcula con las partidas vinculadas a la Gantt.');
+        if (rows.length) {
+          const first = rows[0];
+          report.push('Plan semanal v' + first.version + ' · ' + first.source + ' · ' +
+            new Date(first.queriedAt).toLocaleString('es-CL', { timeZone: 'America/Santiago' }) + ' (Santiago).');
+          const selected = priorities ? blocked.slice(0, 3) : rows.slice(0, 15);
+          for (const fact of selected) {
+            report.push(describeSupply(fact));
+            if (priorities) report.push((fact.owner || 'Jefatura de obra') + ' · ' + (!fact.sku
+              ? 'Identificar el SKU con bodega.' : fact.poNumber
+                ? 'Confirmar fecha y cantidad con el proveedor antes de programar la cuadrilla.'
+                : 'Revisar cobertura con compras y bodega.'));
+            const constraint = open.find(c => c.sourceRef === fact.wbs && c.erpPoNumber === fact.poNumber);
+            evidence.push({
+              label: [p.code, fact.wbs, fact.sku, fact.poNumber].filter(Boolean).join(' · '),
+              path: constraint ? '/trabas#traba-' + constraint.id : '/trabas',
+              section: 'decisions', detail: describeSupply(fact) + ' ' + fact.source + ' · ' + fact.queriedAt,
+            });
+          }
+          if (priorities && !blocked.length) report.push('Sin faltantes en las partidas consultadas.');
+          if (!priorities && rows.length > selected.length) report.push('Se muestran las primeras ' + selected.length + ' de ' + rows.length + ' partidas.');
+        } else {
+          report.push('Sin plan semanal con cantidades verificadas. El saldo de una OC no determina el faltante por frente.');
+          for (const po of p.purchaseOrders.filter(o => o.status === 'OPEN').slice(0, 5)) {
+            const stock = p.stocks.find(st => st.resourceId === po.resourceId);
+            const detail = 'Registro local · ' + po.resource.name + ' · disponible ' + (stock?.availableQty ?? 'sin verificar') +
+              ' · ' + po.poNumber + ' · saldo ' + po.remainingQty + ' ' + po.resource.unit + ' · ' + po.supplierName +
+              ' · ' + (po.promisedDate?.toISOString().slice(0, 10) ?? 'fecha sin confirmar');
+            report.push(detail);
+            evidence.push({ label: p.code + ' · ' + po.poNumber, path: '/', section: 'projects', detail });
+          }
+          if (priorities) report.push('Jefatura de obra · cotejar la demanda por partida con bodega y confirmar fechas con compras.');
+        }
+        for (const c of open.filter(c => !current.some(f => f.wbs === c.sourceRef)).slice(0, 3)) {
+          report.push(c.wbsCode + ' · ' + c.taskName + ' · ' + c.cause);
+        }
+        return report.join('\n');
+      });
+      const model = 'Datos verificados de obra';
+      await this.governance.appendAuditEntry(this.prisma, {
+        tenantId: ctx.tenantId, projectId, actorUserId: ctx.userId, actorEmail: ctx.email,
+        action: 'AI_ASK', folioPrefix: 'AI', payload: { model },
+      });
+      return { answer: lines.join('\n\n') || 'Sin obras activas disponibles.', model,
+        contextProjectCount: scope.length, citations: [...evidence, ...citations].slice(0, 12) };
+    }
+    const { model, modelName } = this.getModel();
     const contextSummary = {
       constructora: ctx.tenantName,
       usuario: `${ctx.fullName} (${ctx.tenantRole})`,
@@ -274,7 +349,7 @@ export class AiService {
       system: [
         'Eres Destraba, asistente ejecutivo y operativo para constructoras en Chile.',
         'Habla en español claro de obra en Chile, directo y sin jerga informática.',
-        'Usa EXCLUSIVAMENTE las cifras entregadas por el motorPlanificacionCpm, presupuesto7CuentasClp, bodegaCompartida, ordenesCompra y decisionesBitacora.',
+        'Usa EXCLUSIVAMENTE las cifras entregadas por el motorPlanificacionCpm, presupuesto7CuentasClp, abastecimientoSemanal, bodegaCompartida, ordenesCompra y decisionesBitacora.',
         'Cuando menciones decisiones o eventos auditables, cita su folio exacto (ej. DEC-001, PLN-001, HSE-001). Nunca inventes cifras.',
       ].join(' '),
       prompt: `Contexto verificado de la constructora:\n${JSON.stringify(contextSummary, null, 2)}\n\nPregunta del usuario:\n${parsed.data.question}`,
@@ -294,7 +369,7 @@ export class AiService {
       answer: result.text,
       model: modelName,
       usage: result.usage,
-      contextProjectCount: projects.length,
+      contextProjectCount: scope.length,
       citations: citations.slice(0, 6),
     };
   }

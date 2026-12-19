@@ -148,6 +148,38 @@ export default async function erpBrowser(page, origin) {
   await page.getByText('Sin quiebres de material para esta semana.').waitFor();
   await active.getByText(/SEM-01 .Instalación WC/).waitFor({ state: 'hidden' });
   await receive(5);
+  await file.setInputFiles(sample('csv'));
+  assert.equal((await submit()).alerts[0].shortageQty, 15);
+  await page.getByRole('link', { name: 'Consultas rápidas' }).click();
+  const questions = [
+    "¿Qué obras activas tenemos y cuál es su situación actual?",
+    "¿Qué problemas de abastecimiento o bloqueos críticos hay en Conjunto Cordillera?",
+    "¿Qué acciones prioritarias debería tomar hoy para destrabar la obra?"
+];
+  for (const question of questions) {
+    const times = [];
+    for (let i = 0; i < 5; i++) {
+      await page.locator('textarea').first().fill(question);
+      const answer = page.getByTestId('assistant-answer');
+      const done = page.waitForResponse('**/ai/ask');
+      const start = Date.now();
+      await button('Consultar ahora').click();
+      const response = await done;
+      assert.equal(response.status(), 201);
+      await answer.waitFor();
+      times.push(Date.now() - start);
+      const text = await answer.innerText();
+      assert.match(text, /SEM-01.*requiere 20, disponible 5, faltante 15.*OC-412.*saldo 15.*fecha sin confirmar/);
+      assert.doesNotMatch(text, /faltante 10|PTO-01/);
+      if (question.includes('en Conjunto')) assert.doesNotMatch(text, /PON-02/);
+      await page.getByRole('button', { name: /SEM-01.*OC-412/ }).first().waitFor();
+    }
+    console.log('Verified weekly answer', questions.indexOf(question) + 1, 'ms', times.join(','));
+    assert.ok(Math.max(...times) < 10000);
+  }
+  await page.getByRole('button', { name: /SEM-01.*OC-412/ }).first().click();
+  await page.waitForURL(/trabas#traba-/);
+  await page.locator('[id^=traba-][aria-current=location]').filter({ hasText: 'OC-412' }).waitFor();
   await erp.close();
   return 'ERP · weekly upload and constraints, two separate apps, receipt, outage, recovery, plan comparison, stale response and WC by building passed';
 }

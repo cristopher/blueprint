@@ -20,7 +20,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 interface AssistantPanelProps {
   defaultProjectName?: string;
   allowHse?: boolean;
-  onNavigate?: (path: string, section: 'planning' | 'decisions') => void;
+  onNavigate?: (path: string, section: 'planning' | 'decisions' | 'projects') => void;
 }
 
 const BOLD_TOKEN_RE = /(\*\*[^*]+\*\*)/g;
@@ -53,7 +53,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
   );
   const [answer, setAnswer] = useState<string | null>(null);
   const [citations, setCitations] = useState<
-    Array<{ label: string; path: string; section: 'planning' | 'decisions'; detail: string }>
+    Array<{ label: string; path: string; section: 'planning' | 'decisions' | 'projects'; detail: string }>
   >([]);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
@@ -187,7 +187,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
 
           {answer && (
             <div className="space-y-3">
-              <div className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] text-[14px] text-[#17191C] leading-relaxed space-y-1">
+              <div data-testid="assistant-answer" className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] text-[14px] text-[#17191C] leading-relaxed space-y-1">
                 {renderFormattedAnswer(answer)}
               </div>
               {citations.length > 0 && (

@@ -365,6 +365,8 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await see('QA Valle');
     await see('QA Ejemplo Norte');
     await navigate('Consultas rápidas');
+    // This assertion specifically covers the generative path. Supply uses verified facts.
+    await page.locator('textarea').first().fill('Mostrar contexto');
     await click('Consultar ahora');
     await see('QA respuesta');
     await click('Clasificar aviso');

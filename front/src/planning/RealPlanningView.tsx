@@ -503,6 +503,12 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
   const projectMatch = !decisionMatch ? path.match(PROJECT_PATH_RE) : null;
   const isTrabas = path === '/trabas' || path === '/trabas/';
 
+  useEffect(() => {
+    if (!loading && isTrabas && /^#(bloqueos|traba-[a-z0-9_-]+)$/i.test(window.location.hash)) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: 'start' });
+    }
+  }, [isTrabas, loading]);
+
   if (loading) {
     return <div className="text-[14px] text-[#4B525E]">Cargando planificación real desde Postgres...</div>;
   }
@@ -577,8 +583,8 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
         )}
         <WeeklyPlanPanel projects={projects} decisionProjects={portfolio.filter(p => p.canDecide).map(p => p.id)} onChanged={() => void loadPortfolio()} />
 
-        <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
-          <div className="flex items-center justify-between">
+        <section id="bloqueos" className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
+          <div className="flex flex-wrap gap-2 items-center justify-between">
             <h2 className="text-[15px] font-semibold text-[#17191C]">
               Restricciones activas en Planificación ({openConstraints.length})
             </h2>
@@ -599,8 +605,9 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
             <div className="divide-y divide-[#ECEAE3]">
               {openConstraints.map(({ project, constraint }) => (
                 <div
-                  key={constraint.id}
-                  className="py-3 flex flex-wrap items-center justify-between gap-3"
+                  key={constraint.id} id={'traba-' + constraint.id}
+                  aria-current={window.location.hash === '#traba-' + constraint.id ? 'location' : undefined}
+                  className="aria-[current=location]:bg-amber-50 py-3 flex flex-wrap items-center justify-between gap-3"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-[14px] font-semibold text-[#17191C]">
@@ -613,7 +620,7 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
                       <span className="px-2 py-0.5 rounded bg-[#FEF2F2] text-[#B42318] font-medium">
                         +{daysText(constraint.slipDays)}
                       </span>
-                      {project.scenario && (
+                      {project.scenario && !project.scenario.unmodeledConstraintIds.includes(constraint.id) && (
                         <span className="font-semibold text-[#17191C]">
                           {formatClpString(project.scenario.totalClp)} ({formatUf(project.scenario.totalUf)})
                         </span>
