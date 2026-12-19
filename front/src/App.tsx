@@ -3,6 +3,7 @@ import './industrial/industrial.css';
 import { QuickFind } from './industrial/QuickFind';
 import { reveal } from './industrial/motion';
 import { canReportHse } from './lib/hse';
+import { identity as assistantIdentity } from './assistant/identity';
 import { HsePanel } from './components/HsePanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -69,6 +70,7 @@ const loadLookaheadPlanningPanel = () =>
   }));
 
 const LoginPage = lazy(loadLoginPage);
+const FloatingAssistant = lazy(() => import('./assistant/Assistant'));
 const ProjectsPanel = lazy(loadProjectsPanel);
 const UsersPanel = lazy(loadUsersPanel);
 const AssistantPanel = lazy(loadAssistantPanel);
@@ -149,6 +151,7 @@ export function App() {
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [assistantRevision, refreshView] = useState(0);
   const [liveToast, setLiveToast] = useState<{
     text: string;
     kind: 'constraint' | 'notification' | 'mission';
@@ -213,9 +216,9 @@ export function App() {
   );
 
   // Navigation, order polling and post-save refreshes may complete out of order.
-  const loadWorkspaceData = useCallback(async (refreshIdentity = true) => {
+  const loadWorkspaceData = useCallback(async (refreshIdentity = true, background = false) => {
     const version = ++workspaceVersion.current;
-    setWorkspace('loading');
+    if (!background) setWorkspace('loading');
     try {
       const [p, u, me] = await Promise.all([
         api.listProjects(), api.listUsers(), refreshIdentity ? api.me() : undefined,
@@ -227,7 +230,7 @@ export function App() {
       setWorkspace('ready');
     } catch (error) {
       if (version !== workspaceVersion.current) return;
-      setWorkspace('error');
+      if (!background) setWorkspace('error');
       throw error;
     }
   }, []);
@@ -290,6 +293,19 @@ export function App() {
     clearWorkspace();
     routerNavigate('/', { replace: true });
   }, [clearWorkspace, routerNavigate]);
+
+  async function refreshAfterAction(action: string) {
+    if (/project|building|working_hours|material|dispatch|user|assign_role|notifications/.test(action)) {
+      await loadWorkspaceData(true, true);
+    }
+    // Detail panels own their query state. Only reload the affected panel.
+    if ((['planning','decisions'].includes(activeTab) && /^(planning|weekly|lookahead)_/.test(action)) ||
+        (activeTab === 'contacts' && action.includes('contact')) ||
+        (activeTab === 'automations' && /automation|mission/.test(action)) ||
+        (isFullBleed && /call|whatsapp|channel/.test(action))) {
+      refreshView(value => value + 1);
+    }
+  }
 
   if (checkingAuth) {
     return AUTH_LOADING_FALLBACK;
@@ -453,7 +469,7 @@ export function App() {
           ) : null}
 
           <Suspense fallback={PANEL_LOADING_FALLBACK}>
-            <Routes>
+            <Routes key={assistantRevision}>
               <Route
                 path="/"
                 element={
@@ -517,6 +533,12 @@ export function App() {
           </Suspense>
         </main>
       </div>
+      <Suspense fallback={null}>
+        <FloatingAssistant
+          key={assistantIdentity(user)}
+          user={user} projects={projects} section={activeTab} logout={handleLogout} refresh={refreshAfterAction}
+        />
+      </Suspense>
     </div>
   );
 }
