@@ -162,6 +162,8 @@ export interface WaStatusResponse {
   status: string;
   canLink: boolean;
   canSend: boolean;
+  readyToSend: boolean;
+  blockedReason?: string | null;
   qrDataUrl: string | null;
   info: { pushname?: string; number?: string; reason?: string } | null;
   updatedAt: string | null;
@@ -187,6 +189,7 @@ export interface WaMessageItem {
     chatName?: string;
     chatId?: string;
     direction?: 'inbound' | 'outbound';
+    delivered?: boolean;
     simulated?: boolean;
     to?: string;
     media?: WaMediaInfo;
@@ -515,7 +518,7 @@ export const api = {
   waMediaBlob: (eventId: string, signal?: AbortSignal) =>
     requestBlob(`/whatsapp/messages/${encodeURIComponent(eventId)}/media`, { signal }),
   waSendStatus: (jobId: string, signal?: AbortSignal) =>
-    request<{ status: 'SENT' | 'FAILED' | 'PENDING' }>(`/whatsapp/send/${jobId}`, { signal }),
+    request<{ status: 'SENT' | 'FAILED' | 'PENDING' | 'UNKNOWN'; delivered?: boolean }>(`/whatsapp/send/${jobId}`, { signal }),
   waSend: (to: string, message: string, projectId?: string, transportMode?: 'real' | 'sim') =>
     request<{ queued: boolean; jobId: string }>('/whatsapp/send', {
       method: 'POST',

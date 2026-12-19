@@ -1543,8 +1543,9 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     // Once enqueued, a temporary polling failure cannot prove delivery failed.
     const { status } = await wa.waitForSend(ctx, providerJobId).catch(() => ({ status: 'PENDING' }));
     if (status === 'FAILED') throw new Error('Envío fallido.');
-    if (status === 'PENDING') {
-      return { simulated: false, pending: true, providerJobId, summary: 'Envío en cola, pendiente de acuse de WhatsApp.' };
+    if (status !== 'SENT') {
+      return { simulated: false, pending: true, providerJobId,
+        summary: status === 'UNKNOWN' ? 'Envío sin confirmación de WhatsApp.' : 'Envío en cola, pendiente de acuse de WhatsApp.' };
     }
     return { summary: 'Envío confirmado por WhatsApp.', simulated: false, providerJobId };
   }

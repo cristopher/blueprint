@@ -6,10 +6,11 @@ import {
   Send,
   User,
 } from 'lucide-react';
-import { WaMediaAttachment } from './WhatsappPanel';
+import { WaMediaAttachment, waDeliveryText } from './WhatsappPanel';
 import {
   api,
   PROJECT_ROLE_TEXT,
+  type ProjectItem,
   type TenantUserItem,
   type WaMessageItem,
   type WaMediaInfo,
@@ -18,6 +19,7 @@ import {
 
 interface WhatsappWebPanelProps {
   users: TenantUserItem[];
+  projects: ProjectItem[];
 }
 
 interface ChatBubble {
@@ -26,6 +28,8 @@ interface ChatBubble {
   text: string;
   timestamp: string;
   senderName: string;
+  delivered?: boolean;
+  projectCode?: string;
   media?: WaMediaInfo;
 }
 
@@ -79,10 +83,12 @@ function initials(name: string): string {
     .join('');
 }
 
-export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
+export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
   const [messages, setMessages] = useState<WaMessageItem[]>([]);
   const [status, setStatus] = useState<WaStatusResponse | null>(null);
   const [statusError, setStatusError] = useState(false);
+  const [showLink, setShowLink] = useState(false);
+  const [projectByThread, setProjectByThread] = useState<Record<string, string>>({});
   const [messagesError, setMessagesError] = useState(false);
   const [mode, setMode] = useState<WaStatusResponse['transportMode']>();
   const [selectedKey, setSelectedKey] = useState<string>('');
@@ -103,6 +109,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
       api.waStatus(signal).then(st => {
         if (controller.signal.aborted) return;
         setStatus(st);
+        if (!st.canLink || st.status !== 'QR_READY') setShowLink(false);
         setMode(st.transportMode);
         setStatusError(false);
       }).catch(() => {
@@ -154,6 +161,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
       map.set(key, {
         key,
         phone: u.phone,
+        projectId: u.projectRoles.length === 1 ? u.projectRoles[0].projectId : undefined,
         name: u.fullName,
         roleLabel,
         messages: [],
@@ -202,6 +210,8 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
         text: msg.rawText,
         timestamp: msg.capturedAt,
         senderName: isOutbound ? 'Destraba' : msg.senderName || msg.senderRef,
+        delivered: extracted?.delivered,
+        projectCode: projects.find(p => p.id === msg.projectId)?.code,
         media: extracted?.media,
       });
       thread.lastTimestamp = msg.capturedAt;
@@ -213,7 +223,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
       if (!a.lastTimestamp && b.lastTimestamp) return 1;
       return b.lastTimestamp.localeCompare(a.lastTimestamp);
     });
-  }, [users, messages, mode]);
+  }, [users, messages, mode, projects]);
 
   const deferredSearch = useDeferredValue(search);
 
@@ -234,10 +244,13 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
   );
 
   const activeThread = threadByKey.get(selectedKey) || threads[0] || null;
-  const draftKey = mode + ':' + activeThread?.key;
+  const threadKey = mode + ':' + activeThread?.key;
+  const selectedProject = projectByThread[threadKey] ?? activeThread?.projectId ?? (projects.length === 1 ? projects[0].id : '');
+  const projectId = projects.some(p => p.id === selectedProject) ? selectedProject : '';
+  const draftKey = threadKey + ':' + projectId;
   const draft = drafts[draftKey] ?? '';
   const activeCount = activeThread?.messages.length || 0;
-  const canSend = status?.canSend && status.status === 'CONNECTED' &&
+  const canSend = status?.readyToSend && !!projectId &&
     !activeThread?.readOnly && !!draft.trim() && !sendingKey;
 
   useEffect(() => {
@@ -254,27 +267,26 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
     report('Esperando confirmación de WhatsApp…');
     let queued = false;
     try {
-      const { jobId } = await api.waSend(activeThread.phone, draft.trim(), activeThread.projectId, mode);
+      const { jobId } = await api.waSend(activeThread.phone, draft.trim(), projectId, mode);
       queued = true;
+      report(waDeliveryText({ status: 'PENDING' }));
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
       while (!controller.signal.aborted) {
-        const { status } = await api.waSendStatus(jobId, signal);
-        if (status === 'PENDING') {
+        const result = await api.waSendStatus(jobId, signal);
+        if (result.status === 'PENDING') {
           await new Promise(resolve => window.setTimeout(resolve, 750));
           continue;
         }
-        if (status === 'FAILED') {
-          report('Falló el envío. Revisa el número y la conversación antes de volver a intentar.');
-        } else {
+        report(waDeliveryText(result, mode));
+        if (result.status === 'SENT') {
           setDrafts(old => ({ ...old, [draftKey]: '' }));
-          report(mode === 'sim' ? 'Mensaje simulado.' : 'WhatsApp confirmó el envío.');
           void loadData();
         }
         break;
       }
     } catch (err) {
       if (!controller.signal.aborted) report(!queued && err instanceof Error
-        ? err.message : 'No se pudo confirmar el envío. Revisa WhatsApp antes de repetirlo.');
+        ? err.message : waDeliveryText({ status: 'UNKNOWN' }));
     } finally {
       send.current = null;
       setSendingKey('');
@@ -292,7 +304,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
           </div>
           <div className="flex items-center gap-2">
             <span className="px-2 py-0.5 rounded-full text-[11px] bg-white/15">
-              {statusError ? 'Sin conexión' : mode === 'sim' ? 'Simulador' :
+              {statusError ? 'Sin conexión' : status?.status === 'QR_READY' ? 'Vínculo pendiente' : mode === 'sim' ? 'Simulador' :
                 status?.status === 'CONNECTED' ? 'En línea' : status ? 'Sin conexión' : 'Cargando…'}
             </span>
             <button
@@ -364,6 +376,21 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
 
       {/* Right Chat Canvas */}
       <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#EFEAE2]">
+        {status?.blockedReason && <p className="p-3 bg-amber-50 text-sm">{status.blockedReason}</p>}
+        {status?.status === 'QR_READY' && (
+          <div className="p-3 bg-amber-50 text-sm overflow-y-auto shrink-0 max-h-[60%]">
+            <p className="font-semibold">Falta vincular WhatsApp</p>
+            {status.canLink && status.qrDataUrl ? <>
+              <button type="button" className="underline py-2" onClick={() => setShowLink(!showLink)}>
+                {showLink ? 'Ocultar código QR' : 'Vincular WhatsApp'}
+              </button>
+              {showLink && <>
+                <p>Desde Dispositivos vinculados en el teléfono de trabajo, escanea el código.</p>
+                <img src={status.qrDataUrl} alt="Código QR para vincular WhatsApp" className="w-64 max-w-full" />
+              </>}
+            </> : !status.blockedReason && <p>Pide a administración que vincule el teléfono de trabajo.</p>}
+          </div>
+        )}
         {activeThread ? (
           <>
             <header className="h-14 px-5 bg-[#F0F2F5] border-b border-[#D9DBD5] flex items-center justify-between shrink-0">
@@ -386,7 +413,8 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
               {activeThread.messages.length === 0 ? (
                 <div className="h-full flex items-center justify-center">
                   <div className="bg-white/90 px-4 py-2.5 rounded-[8px] text-[13px] text-[#54656F] shadow-xs">
-                    Aún no hay mensajes con {activeThread.name}. Escribe abajo para iniciar una coordinación.
+                    Aún no hay mensajes con {activeThread.name}.
+                    {status?.readyToSend && !activeThread.readOnly && ' Escribe abajo para iniciar una coordinación.'}
                   </div>
                 </div>
               ) : (
@@ -407,6 +435,9 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
                         {m.media ? <WaMediaAttachment eventId={m.id} media={m.media} /> : renderWaText(m.text)}
                       </div>
                       <div className="flex items-center justify-end gap-1 mt-1 text-[10.5px] text-[#667781]">
+                        {m.projectCode && <span>{m.projectCode} · </span>}
+                        {m.direction === 'outbound' && <span>{mode === 'sim' ? 'Simulado' :
+                          m.delivered ? 'Entregado' : 'Enviado · Entrega sin verificar'}</span>}
                         <span>
                           {new Date(m.timestamp).toLocaleTimeString('es-CL', {
                             hour: '2-digit',
@@ -427,8 +458,20 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
               </div>
             )}
 
+            {!activeThread.readOnly && status?.canSend && (
+              <label className="flex items-center gap-2 bg-white text-xs px-3 py-1">
+                Obra
+                <select aria-label="Obra del mensaje" className="flex-1 min-w-0 h-9 rounded border px-2"
+                  value={projectId} disabled={!!sendingKey}
+                  onChange={e => setProjectByThread({ ...projectByThread, [threadKey]: e.target.value })}>
+                  <option value="">Selecciona una obra</option>
+                  {projects.map(p => <option value={p.id} key={p.id}>{p.code} · {p.name}</option>)}
+                </select>
+              </label>
+            )}
+
             {activeThread.readOnly || status?.canSend === false ? (
-              <p className="bg-white p-3 text-center text-sm">{activeThread.readOnly || 'No tienes permiso para enviar mensajes.'}</p>
+              <p className="bg-white p-3 text-center text-sm">{activeThread.readOnly || 'Conversación de solo lectura.'}</p>
             ) : <form
               onSubmit={handleSend}
               className="p-3 bg-[#F0F2F5] border-t border-[#D9DBD5] flex items-center gap-2.5 shrink-0"
@@ -437,9 +480,10 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
                 type="text"
                 value={draft}
                 maxLength={2000}
-                disabled={!mode || sendingKey === draftKey}
+                disabled={!mode || !projectId || sendingKey === draftKey}
                 onChange={(e) => {
                   const value = e.target.value;
+                  setProjectByThread(old => ({ ...old, [threadKey]: projectId }));
                   setSelectedKey(activeThread.key);
                   setDrafts(old => ({ ...old, [draftKey]: value }));
                   setFeedback(old => ({ ...old, [draftKey]: '' }));

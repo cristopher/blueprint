@@ -508,7 +508,7 @@ export function App() {
                   />
                 }
               />
-              <Route path="/whatsapp" element={<WhatsappWebPanel users={users} />} />
+              <Route path="/whatsapp" element={<WhatsappWebPanel projects={projects} users={users} />} />
               <Route path="/llamadas" element={<CallsInboxPanel projects={projects} users={users} />} />
               <Route
                 path="/equipo"
