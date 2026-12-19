@@ -1,0 +1,38 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { Prisma } from '@destraba/database';
+import type { ZodError } from 'zod';
+
+const labels: Record<string, string> = {
+  companyName: 'Nombre de la constructora', companySlug: 'Identificador corto',
+  fullName: 'Nombre completo', initialProjectName: 'Obra inicial',
+  email: 'Correo electrónico', password: 'Contraseña', projectAssignments: 'Obra y cargo',
+  code: 'Código', name: 'Nombre', floors: 'Pisos', siteFixedDailyClp: 'Costo diario',
+  start: 'Hora de inicio', end: 'Hora de término', timezone: 'Zona horaria',
+  holidays: 'Feriados', days: 'Días laborales',
+};
+
+export function validationError(error: ZodError) {
+  return new BadRequestException(error.issues.map(issue => {
+    const field = [...issue.path].reverse().find(part => typeof part === 'string');
+    const label = labels[String(field)] ?? 'Campo';
+    let message = issue.message;
+    if (issue.code === 'too_small' || issue.code === 'too_big') {
+      const bound = issue.code === 'too_small' ? 'mínimo ' + issue.minimum : 'máximo ' + issue.maximum;
+      message = bound + (issue.type === 'string' ? ' caracteres' : '');
+    } else if (issue.code === 'invalid_type' || issue.code === 'invalid_enum_value') {
+      message = 'valor inválido';
+    } else if (issue.code === 'invalid_string' && issue.validation === 'email') {
+      message = 'ingresa una dirección válida';
+    }
+    return label + ' — ' + message;
+  }));
+}
+
+export function onDuplicate(message: string) {
+  return (error: unknown): never => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      throw new ConflictException(message);
+    }
+    throw error;
+  };
+}

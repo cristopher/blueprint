@@ -7,37 +7,32 @@ import {
 } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { validationError, onDuplicate } from '../common/validation';
 import { ProjectRoles, TenantRoles } from '@destraba/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
+const AssignmentsSchema = z.array(z.object({
+  projectId: z.string().min(1),
+  role: z.enum(ProjectRoles),
+})).refine(
+  rows => new Set(rows.map(row => row.projectId + ':' + row.role)).size === rows.length,
+  'El mismo cargo no puede repetirse en una obra.',
+);
+
 const CreateUserSchema = z.object({
-  fullName: z.string().min(2).max(100),
+  fullName: z.string().trim().min(2).max(100),
   email: z.string().email(),
   password: z.string().min(8),
   phone: z.string().optional(),
   tenantRole: z.enum(TenantRoles).default('MEMBER'),
-  projectAssignments: z
-    .array(
-      z.object({
-        projectId: z.string(),
-        role: z.enum(ProjectRoles),
-      }),
-    )
-    .default([]),
+  projectAssignments: AssignmentsSchema.default([]),
 });
 
 const UpdateRolesSchema = z.object({
   tenantRole: z.enum(TenantRoles).optional(),
   isActive: z.boolean().optional(),
-  projectAssignments: z
-    .array(
-      z.object({
-        projectId: z.string(),
-        role: z.enum(ProjectRoles),
-      }),
-    )
-    .optional(),
+  projectAssignments: AssignmentsSchema.optional(),
 });
 
 @Injectable()
@@ -75,7 +70,7 @@ export class UsersService {
   async create(ctx: AuthUserContext, input: unknown) {
     const parsed = CreateUserSchema.safeParse(input);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.flatten().fieldErrors);
+      throw validationError(parsed.error);
     }
 
     if (parsed.data.tenantRole === 'TENANT_ADMIN' && ctx.tenantRole !== 'TENANT_ADMIN') {
@@ -135,7 +130,7 @@ export class UsersService {
       });
 
       return user;
-    });
+    }).catch(onDuplicate('Ya existe un usuario con ese correo.'));
 
     return {
       id: created.id,
@@ -150,7 +145,7 @@ export class UsersService {
   async updateRoles(ctx: AuthUserContext, userId: string, input: unknown) {
     const parsed = UpdateRolesSchema.safeParse(input);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.flatten().fieldErrors);
+      throw validationError(parsed.error);
     }
 
     const target = await this.prisma.user.findFirst({

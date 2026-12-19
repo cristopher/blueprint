@@ -29,14 +29,25 @@ export const Categories4M = [
 ] as const;
 export type Category4M = (typeof Categories4M)[number];
 
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'usa una hora válida en formato HH:MM');
+
 export const WorkingHoursSchema = z.object({
-  timezone: z.string().default('America/Santiago'),
+  timezone: z.string().trim().refine(timeZone => {
+    try {
+      new Intl.DateTimeFormat('es-CL', { timeZone });
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'zona horaria desconocida').default('America/Santiago'),
   days: z
     .array(z.enum(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']))
     .default(['MON', 'TUE', 'WED', 'THU', 'FRI']),
-  start: z.string().regex(/^\d{2}:\d{2}$/).default('08:00'),
-  end: z.string().regex(/^\d{2}:\d{2}$/).default('18:00'),
-  holidays: z.array(z.string()).default([]),
+  start: clockTime.default('08:00'),
+  end: clockTime.default('18:00'),
+  holidays: z.array(z.string().date('usa fechas válidas en formato AAAA-MM-DD')).default([]),
+}).refine(hours => hours.start !== hours.end, {
+  path: ['end'], message: 'debe ser distinta de la hora de inicio',
 });
 export type WorkingHoursPolicy = z.infer<typeof WorkingHoursSchema>;
 

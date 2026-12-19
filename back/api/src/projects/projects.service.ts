@@ -1,21 +1,22 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
+import { validationError, onDuplicate } from '../common/validation';
 import { DEFAULT_WORKING_HOURS, WorkingHoursSchema } from '@destraba/shared';
 import { initializeBudget } from '@destraba/database';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
 const CreateProjectSchema = z.object({
-  code: z.string().min(2).max(20),
-  name: z.string().min(2).max(120),
+  code: z.string().trim().min(2).max(20),
+  name: z.string().trim().min(2).max(120),
   location: z.string().optional(),
   siteFixedDailyClp: z.number().int().min(0).default(1200000),
   workingHours: WorkingHoursSchema.optional(),
 });
 
 const CreateBuildingSchema = z.object({
-  code: z.string().min(2).max(20),
-  name: z.string().min(2).max(80),
+  code: z.string().trim().min(2).max(20),
+  name: z.string().trim().min(2).max(80),
   floors: z.number().int().min(1).max(120).default(5),
 });
 
@@ -54,7 +55,7 @@ export class ProjectsService {
   async create(ctx: AuthUserContext, input: unknown) {
     const parsed = CreateProjectSchema.safeParse(input);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.flatten().fieldErrors);
+      throw validationError(parsed.error);
     }
 
     const project = await this.prisma.$transaction(async (tx) => {
@@ -67,7 +68,7 @@ export class ProjectsService {
           siteFixedDailyClp: parsed.data.siteFixedDailyClp,
           workingHoursJson: parsed.data.workingHours ?? DEFAULT_WORKING_HOURS,
         },
-      });
+      }).catch(onDuplicate('Ya existe una obra con ese código en tu constructora.'));
 
       await initializeBudget(tx, p);
 
@@ -91,7 +92,7 @@ export class ProjectsService {
   async addBuilding(ctx: AuthUserContext, projectId: string, input: unknown) {
     const parsed = CreateBuildingSchema.safeParse(input);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.flatten().fieldErrors);
+      throw validationError(parsed.error);
     }
 
     const project = await this.prisma.project.findFirst({
@@ -109,13 +110,13 @@ export class ProjectsService {
         name: parsed.data.name,
         floors: parsed.data.floors,
       },
-    });
+    }).catch(onDuplicate('Ya existe un edificio con ese código en esta obra.'));
   }
 
   async updateWorkingHours(ctx: AuthUserContext, projectId: string, input: unknown) {
     const parsed = WorkingHoursSchema.safeParse(input);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.flatten().fieldErrors);
+      throw validationError(parsed.error);
     }
 
     const project = await this.prisma.project.findFirst({

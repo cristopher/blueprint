@@ -9,6 +9,7 @@ import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { z } from 'zod';
+import { validationError, onDuplicate } from '../common/validation';
 import { DEFAULT_WORKING_HOURS, getWaConfig } from '@destraba/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
@@ -19,18 +20,19 @@ const LoginSchema = z.object({
 });
 
 const RegisterTenantSchema = z.object({
-  companyName: z.string().min(2).max(120),
+  companyName: z.string().trim().min(2).max(120),
   companySlug: z
     .string()
+    .trim()
     .min(2)
     .max(40)
     .regex(/^[a-z0-9-]+$/, 'Solo minúsculas, números y guiones'),
   rut: z.string().optional(),
-  fullName: z.string().min(2).max(100),
+  fullName: z.string().trim().min(2).max(100),
   email: z.string().email(),
   password: z.string().min(8),
   phone: z.string().optional(),
-  initialProjectName: z.string().min(2).max(120).optional(),
+  initialProjectName: z.string().trim().min(2).max(120).optional(),
 });
 
 @Injectable()
@@ -134,7 +136,7 @@ export class AuthService {
   async registerTenant(input: unknown) {
     const parsed = RegisterTenantSchema.safeParse(input);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.flatten().fieldErrors);
+      throw validationError(parsed.error);
     }
 
     const data = parsed.data;
@@ -205,7 +207,7 @@ export class AuthService {
       });
 
       return { tenant, user, project };
-    });
+    }).catch(onDuplicate('El identificador o correo ya está en uso.'));
 
     const tokens = await this.issueTokens(created.user);
 
