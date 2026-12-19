@@ -131,3 +131,16 @@ test('CPM agrees with enumerating every path across 1,024 five-task dependency g
     }
   }
 });
+
+test('last day reflects actual work even when the project finished before its planned start', () => {
+  const input = plan();
+  input.tasks = [{
+    wbs: 'A', durationDays: 2, predecessors: [],
+    progress: { actualStart: '2026-12-12', actualEndExclusive: '2026-12-14' },
+  }];
+  assert.equal(schedule(input).lastWorkDay, '2026-12-13');
+  input.startDate = '2026-12-16';
+  assert.equal(schedule(input).lastWorkDay, '2026-12-13');
+  input.tasks = [{ wbs: 'A', durationDays: 0, predecessors: [] }];
+  assert.equal(schedule(input).lastWorkDay, null);
+});

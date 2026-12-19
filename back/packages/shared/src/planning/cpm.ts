@@ -106,7 +106,7 @@ export function schedulePlan(plan: PlanInput, bounds: ReadonlyMap<string, StartB
   return {
     version: plan.version,
     endExclusive: dateOf(finish),
-    lastWorkDay: finish > projectStart ? dateOf(finish - 1) : null,
+    lastWorkDay: queue.some(node => node.end > node.start) ? dateOf(finish - 1) : null,
     tasks,
     criticalWbs: tasks.filter(t => t.critical).map(t => t.wbs),
     floatDays: Object.fromEntries(tasks.map(t => [t.wbs, t.floatDays])),
