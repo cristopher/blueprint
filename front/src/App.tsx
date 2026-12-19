@@ -1,3 +1,5 @@
+import { Brand, Navigation, type NavItemConfig } from './industrial/Navigation';
+import './industrial/industrial.css';
 import { canReportHse } from './lib/hse';
 import { HsePanel } from './components/HsePanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
@@ -88,14 +90,6 @@ export type NavTab =
   | 'users'
   | 'assistant';
 
-interface NavItemConfig {
-  id: NavTab;
-  to: string;
-  label: string;
-  icon: typeof Building2;
-  preload: () => Promise<unknown>;
-}
-
 const NAV_ITEMS: NavItemConfig[] = [
   { id: 'projects', to: '/', label: 'Obras y Edificios', icon: Building2, preload: loadProjectsPanel },
   { id: 'erp', to: '/erp', label: 'Abastecimiento ERP', icon: Warehouse, preload: loadErpPanel },
@@ -121,7 +115,7 @@ const DEV_TEST_ROUTE_RE = /^\/dev-test(\/|$)/;
 // rendering-hoist-jsx: static loading fallbacks hoisted out of render
 const AUTH_LOADING_FALLBACK = (
   <div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center text-[#4B525E]">
-    Cargando Destraba...
+    Cargando dextraba…
   </div>
 );
 
@@ -158,6 +152,8 @@ export function App() {
     kind: 'constraint' | 'notification' | 'mission';
   } | null>(null);
 
+  const [projectSlot, setProjectSlot] = useState<HTMLDivElement | null>(null);
+  const [reportSlot, setReportSlot] = useState<HTMLDivElement | null>(null);
   const path = location.pathname;
   const activeTab = resolveActiveTab(path);
   const userId = user?.id ?? null;
@@ -327,93 +323,57 @@ export function App() {
       <RealPlanningView user={user} projects={projects} path={path} navigate={navigateTo} />
     ) : null;
 
+  const initials = user.fullName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   return (
-    <div
-      className={`bg-[#F6F5F1] flex flex-col lg:flex-row ${
-        isFullBleed ? 'h-screen overflow-hidden' : 'min-h-screen'
-      }`}
-    >
-      <aside className="relative lg:w-[232px] shrink-0 bg-[#132347] text-[#F1F5F9] flex flex-col lg:sticky lg:top-0 lg:h-screen">
-        <div className="px-4 py-3 lg:p-5 border-b border-[#24407D]">
-          <div className="flex items-center gap-2.5">
-            <Building2 className="w-5 h-5 text-[#F1F5F9]" strokeWidth={1.75} />
-            <span className="text-[18px] font-semibold tracking-[-0.01em]">Destraba</span>
+    <div className={`industrial ${isFullBleed ? 'dx-inbox' : ''}`} data-section={activeTab}>
+      <header className="dx-header">
+        <Brand />
+        <span className="dx-company">{user.tenant.name}</span>
+        <div ref={setReportSlot} className="dx-report" />
+        <div className="dx-account">
+          <div className="dx-identity">
+            <strong>{user.fullName}</strong>
+            <span>{user.tenantRole === 'MEMBER' && user.projectRoles.length === 1
+                ? [PROJECT_ROLE_TEXT[user.projectRoles[0].role] || user.projectRoles[0].role, projects[0]?.code].filter(Boolean).join(' · ')
+                : TENANT_ROLE_TEXT[user.tenantRole] || user.tenantRole}</span>
           </div>
-          <div className="mt-2 px-2.5 py-1 lg:py-2 rounded-[6px] bg-[#1C3263]">
-            <div className="hidden lg:block text-[11px] uppercase tracking-wider text-[#9FB0CE]">
-              Mi Constructora
-            </div>
-            <div className="text-[13px] font-medium text-[#F1F5F9] truncate mt-0.5">
-              {user.tenant.name}
-            </div>
-          </div>
-        </div>
-
-        <nav className="flex overflow-x-auto gap-1 px-2 py-1 lg:block lg:flex-1 lg:px-3 lg:py-4 lg:space-y-1">
-          {NAV_ITEMS.map((item) => {
-            if (item.id === 'erp' && !erpProjects.length) return null;
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <NavLink
-                key={item.id}
-                to={item.to}
-                end={item.to === '/'}
-                onMouseEnter={() => void item.preload()}
-                onFocus={() => void item.preload()}
-                aria-current={active ? 'page' : undefined}
-                className={`shrink-0 whitespace-nowrap lg:w-full min-h-11 px-2 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[13px] lg:text-[14px] font-medium transition-colors ${
-                  active
-                    ? 'bg-[#24407D] text-white'
-                    : 'text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
-        </nav>
-
-        <div className="absolute top-2 right-1 lg:static lg:p-4 lg:border-t border-[#24407D]">
-          <button
-            type="button"
-            onClick={() => void handleLogout()}
-            className="w-full h-9 px-3 rounded-[6px] text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white text-[13px] flex items-center gap-2 transition-colors"
-          >
-            <LogOut className="w-4 h-4" strokeWidth={1.75} />
-            <span>Cerrar sesión</span>
+          <span className="dx-initials" title={user.fullName}>{initials}</span>
+          <button type="button" aria-label="Cerrar sesión" title="Cerrar sesión"
+            className="dx-icon" onClick={() => void handleLogout()}>
+            <LogOut size={17} />
           </button>
         </div>
-      </aside>
-
-      <div className={`flex-1 flex flex-col min-w-0 ${isFullBleed ? 'min-h-0 overflow-hidden' : ''}`}>
-        <header className="min-h-[56px] shrink-0 gap-2 py-2 bg-white border-b border-[#E2E0D8] px-4 lg:px-8 flex items-center justify-between">
-          <h1 className="text-[17px] font-semibold text-[#17191C]">
-            {NAV_LABEL_BY_ID.get(activeTab)}
-          </h1>
-          <div className="min-w-0 text-right wrap-anywhere">
-            <div className="text-[13px] font-medium text-[#17191C]">{user.fullName}</div>
-            <div className="text-[12px] text-[#6B7280]">
-              {user.tenantRole === 'MEMBER' && user.projectRoles.length === 1
-                ? [PROJECT_ROLE_TEXT[user.projectRoles[0].role] || user.projectRoles[0].role, projects[0]?.code].filter(Boolean).join(' · ')
-                : TENANT_ROLE_TEXT[user.tenantRole] || user.tenantRole}
+      </header>
+      <Navigation active={activeTab} items={NAV_ITEMS.filter(item => item.id !== 'erp' || erpProjects.length)}>
+        <div ref={setProjectSlot} />
+        {activeTab !== 'projects' && projects.length > 0 && (
+          <div className="dx-picker">
+            <h2>Obras <sup>{String(projects.length).padStart(2, '0')}</sup></h2>
+            <div className="dx-sites">
+              {projects.map(project => (
+                <NavLink key={project.id} to={'/#obra-' + project.id} className="dx-site">
+                  <code>{project.code}</code>
+                  <strong>{project.name}</strong>
+                  {project.location && <small>{project.location}</small>}
+                </NavLink>
+              ))}
             </div>
           </div>
-        </header>
-
+        )}
+      </Navigation>
+      <div className="dx-content">
         {activeTab === 'projects' && user.projectRoles.some(r => r.role === 'SITE_CHIEF') &&
-          <NavLink to="/trabas#bloqueos" className="lg:hidden flex items-center min-h-11 bg-blue-900 text-white px-4">
+          <NavLink to="/trabas#bloqueos" className="lg:hidden flex items-center min-h-11 dx-blockers px-4">
             Ver bloqueos
           </NavLink>}
-        <HsePanel key={user.id} user={user} projects={projects} users={users}
+        <HsePanel actionSlot={reportSlot} key={user.id} user={user} projects={projects} users={users}
           decisions={path === '/trabas' || path === '/trabas/'}
           quickAction={activeTab === 'projects' || activeTab === 'decisions' ||
             (!isFullBleed && activeTab !== 'assistant' && user.projectRoles.some(r => r.role === 'HSE_OFFICER'))}
           onDecisions={() => routerNavigate('/trabas')} />
 
         {liveToast ? (
-          <div className="bg-[#132347] text-white px-4 lg:px-6 py-2 shrink-0 flex items-center justify-between gap-3 text-[12.5px]">
+          <div className="dx-live px-4 lg:px-6 py-2 shrink-0 flex items-center justify-between gap-3 text-[12.5px]">
             <span className="min-w-0 truncate">{liveToast.text}</span>
             <div className="flex items-center gap-3 shrink-0">
               {liveToast.kind === 'notification' ? (
@@ -424,7 +384,7 @@ export function App() {
                       setLiveToast(null);
                       routerNavigate('/llamadas');
                     }}
-                    className="underline text-[#93C5FD]"
+                    className="underline"
                   >
                     Ver Llamadas
                   </button>
@@ -434,7 +394,7 @@ export function App() {
                       setLiveToast(null);
                       routerNavigate('/whatsapp');
                     }}
-                    className="underline text-[#86EFAC]"
+                    className="underline"
                   >
                     Ver WhatsApp
                   </button>
@@ -446,7 +406,7 @@ export function App() {
                     setLiveToast(null);
                     routerNavigate('/automatizaciones');
                   }}
-                  className="underline text-[#93C5FD]"
+                  className="underline"
                 >
                   Ver en Automatizaciones
                 </button>
@@ -457,7 +417,7 @@ export function App() {
                     setLiveToast(null);
                     routerNavigate('/trabas');
                   }}
-                  className="underline text-[#93C5FD]"
+                  className="underline"
                 >
                   Ver en Trabas
                 </button>
@@ -469,13 +429,10 @@ export function App() {
           </div>
         ) : null}
 
-        <main
-          className={
-            isFullBleed
-              ? 'flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden p-0'
-              : 'flex-1 px-3 py-4 sm:px-6 lg:px-8 lg:py-7 wrap-anywhere max-w-[1280px] w-full'
-          }
-        >
+        <main>
+          <h1 className={activeTab === 'projects' || activeTab === 'automations' || isFullBleed ? 'sr-only' : 'dx-title'}>
+            {NAV_LABEL_BY_ID.get(activeTab)}
+          </h1>
           {workspace === 'error' ? (
             <div role="alert" className="mb-4">
               No pudimos cargar las obras.{' '}
@@ -490,7 +447,7 @@ export function App() {
               <Route
                 path="/"
                 element={
-                  <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
+                  <ProjectsPanel projectSlot={projectSlot} user={user} projects={projects} onRefresh={loadWorkspaceData} />
                 }
               />
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />

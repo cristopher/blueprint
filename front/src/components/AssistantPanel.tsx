@@ -118,7 +118,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[17px] font-semibold text-[#17191C]">Consultas sobre tus obras</h2>
+          <h2 className="sr-only">Consultas sobre tus obras</h2>
           <p className="text-[13px] text-[#4B525E]">
             Pregunta en lenguaje natural por obras, edificios, bodega compartida y órdenes de compra de tu constructora.
           </p>
@@ -146,7 +146,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-4">
           <h3 className="text-[15px] font-semibold text-[#17191C]">Preguntar sobre mi constructora</h3>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="dx-prompts">
             {quickPrompts(defaultProjectName).map((prompt) => (
               <button
                 key={prompt}
@@ -156,7 +156,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
                   setQuestion(prompt);
                   void runAsk(prompt);
                 }}
-                className="px-2.5 py-1 rounded-full bg-[#F6F5F1] hover:bg-[#EBF0FA] border border-[#E2E0D8] text-[11.5px] text-[#132347] transition-colors text-left"
+                className="text-left transition-colors"
               >
                 {prompt}
               </button>

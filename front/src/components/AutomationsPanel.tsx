@@ -264,7 +264,7 @@ function ToggleSwitch({
         onChange();
       }}
       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
-        checked ? 'bg-[#157347]' : 'bg-[#C8C5BA]'
+        checked ? 'bg-[#287158]' : 'bg-[#a1b0bb]'
       }`}
     >
       <span
@@ -1110,7 +1110,7 @@ export function AutomationsPanel({
     return (
       <div className="space-y-4">
         {/* Barra superior única sticky */}
-        <div className="sticky top-0 z-20 bg-white border border-[#E2E0D8] rounded-[10px] px-4 py-3 space-y-3">
+        <div className="sticky dx-editor-toolbar z-20 bg-white border border-[#E2E0D8] rounded-[10px] px-4 py-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1 basis-60">
               <button
@@ -1740,7 +1740,7 @@ export function AutomationsPanel({
       {/* Encabezado limpio estilo Shortcuts */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-[24px] font-semibold tracking-[-0.015em] text-[#17191C]">
+          <h2 className="dx-title">
             Automatizaciones
           </h2>
           <p className="text-[14px] text-[#4B525E] mt-0.5">
@@ -1763,7 +1763,7 @@ export function AutomationsPanel({
 
       {/* Barra segmentada de pestañas + métricas compactas a la derecha */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-[8px] bg-[#EFEDE7] border border-[#E2E0D8]">
+        <div className="dx-tabs">
           <button
             type="button"
             onClick={() => setHubTab('rules')}
@@ -1861,7 +1861,7 @@ export function AutomationsPanel({
 
       {/* TAB 1: GRILLA DE TARJETAS ESTILO MACOS SHORTCUTS */}
       {hubTab === 'rules' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="dx-rules">
           {rules.map((r) => {
             const { tone, Icon } = getRuleTheme(r);
             const triggerSummary = summarizeTrigger(r.trigger, catalog);
@@ -1869,14 +1869,13 @@ export function AutomationsPanel({
               <div
                 key={r.id}
                 onClick={() => openRuleEditor(r, false)}
-                className="bg-white border border-[#E2E0D8] hover:border-[#C8C5BA] rounded-[10px] p-5 flex flex-col justify-between min-h-[196px] cursor-pointer transition-colors"
+                className="dx-rule"
               >
-                <div className="space-y-3">
+                <div className="dx-rule-main">
                   {/* Fila superior: Ícono de categoría + Play rápido + Switch */}
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="dx-rule-controls">
                     <span
-                      className="w-10 h-10 rounded-[9px] flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: tone.solidBg }}
+                      className="dx-avatar dx-rule-icon"
                     >
                       <Icon className="w-5 h-5" strokeWidth={1.75} />
                     </span>
@@ -1937,7 +1936,7 @@ export function AutomationsPanel({
                 </div>
 
                 {/* Pie de tarjeta */}
-                <div className="mt-4 pt-3 border-t border-[#EFEDE7] flex items-center justify-between gap-2 text-[12.5px]">
+                <div className="dx-rule-footer">
                   <span className="text-[#6B7280] truncate">
                     {!r.enabled ? 'Pausada' : r.runCount > 0
                       ? `${r.runCount} ${r.runCount === 1 ? 'ejecución' : 'ejecuciones'}`
@@ -1959,7 +1958,7 @@ export function AutomationsPanel({
             <button
               type="button"
               onClick={() => openNewRuleEditor(undefined)}
-              className="rounded-[10px] border-2 border-dashed border-[#C8C5BA] hover:border-[#1C3D8C] bg-white/55 hover:bg-white p-6 min-h-[196px] flex flex-col items-center justify-center text-center gap-2 transition-colors"
+              className="dx-add-rule"
             >
               <span className="w-10 h-10 rounded-[8px] border border-[#E2E0D8] bg-white text-[#4B525E] inline-flex items-center justify-center">
                 <Plus className="w-5 h-5" strokeWidth={1.75} />

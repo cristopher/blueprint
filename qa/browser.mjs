@@ -134,6 +134,33 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await button('Entrar a mi constructora').waitFor();
   }
 
+  async function projectNavigation() {
+    await button('Ampliar plano').first().click();
+    const map = page.getByRole('dialog', { name: 'Vista de edificios' });
+    await map.getByRole('button', { name: 'Acercar' }).click();
+    await map.getByText('ED-N', { exact: true }).click();
+    await page.locator('details[open]').getByText('Edificio Norte').waitFor();
+
+    await button('Editar obra').first().click();
+    const draft = page.getByLabel('Nombre de la obra', { exact: true });
+    await draft.fill('Borrador sin guardar');
+    await page.getByRole('button', { name: /PON-02/ }).click();
+    await page.getByRole('button', { name: /CORD-01/ }).click();
+    assert.equal(await draft.inputValue(), 'Borrador sin guardar');
+    await click('Cancelar');
+
+    await click('Más');
+    const menu = page.getByRole('dialog', { name: 'Todas las secciones' });
+    await menu.getByRole('link', { name: 'Contactos', exact: true }).click();
+    await page.getByRole('searchbox').first().waitFor();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole('link', { name: /PON-02/ }).click();
+    await page.getByRole('button', { name: /PON-02/, pressed: true }).waitFor();
+    assert.ok(await page.getByRole('heading', { name: 'Obra Poniente', exact: true })
+      .evaluate(node => node.getBoundingClientRect().bottom <= innerHeight));
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+
   async function register() {
     await click('Crear constructora');
     await fields.nth(0).pressSequentially('Constructora Ejemplo');
@@ -378,6 +405,7 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   await tabs();
   await recovery();
   await responsive();
+  await projectNavigation();
   await member();
   await register();
   await projects();

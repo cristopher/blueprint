@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
 import type { AuthUser, ProjectItem, TenantUserItem } from '../lib/api';
@@ -165,8 +166,8 @@ function AlertCard({ item, user, onChange }: { item: HseAlert; user: AuthUser; o
   );
 }
 
-export function HsePanel({ user, projects, users, decisions, quickAction, onDecisions }: Team & {
-  decisions: boolean; quickAction: boolean; onDecisions: () => void;
+export function HsePanel({ actionSlot, user, projects, users, decisions, quickAction, onDecisions }: Team & {
+  actionSlot: HTMLElement | null; decisions: boolean; quickAction: boolean; onDecisions: () => void;
 }) {
   const [alerts, setAlerts] = useState<HseAlert[]>([]);
   const [draft, setDraft] = useState<HseDraft | null>(null);
@@ -230,7 +231,7 @@ export function HsePanel({ user, projects, users, decisions, quickAction, onDeci
         Urgencias sin sincronizar. <button type="button" className="min-h-11 underline" onClick={() => void sync()}>Reintentar</button>
       </div>}
       {banner && !decisions && (
-        <div role="alert" className="bg-[#991B1B] px-3 lg:px-8 py-2 text-white flex flex-wrap items-center justify-between gap-2">
+        <div role="alert" className="dx-hse-banner px-3 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1 basis-56">
             <strong>{banner.folio} · {label[banner.status]} · {banner.projectName ?? 'Sin obra asignada'}</strong>
             <p className="line-clamp-2">{banner.description}</p>
@@ -242,16 +243,17 @@ export function HsePanel({ user, projects, users, decisions, quickAction, onDeci
           </div>
         </div>
       )}
-      {(showReport || (decisions && alerts.length > 0)) && (
+      {showReport && actionSlot && createPortal(
+        <button type="button" aria-label="Reportar urgencia" className="dx-urgent" onClick={() => setDraft({})}>
+          <ShieldAlert size={18} /><span><span className="dx-verb">Reportar </span>urgencia</span>
+        </button>, actionSlot
+      )}
+      {decisions && (showReport || alerts.length > 0) && (
         <section aria-label="Seguridad en terreno" className="px-3 sm:px-6 lg:px-8 pt-3 max-w-[1280px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {decisions && <h2 className="font-semibold text-base">Urgencias de seguridad · {pending.length} activas</h2>}
-            {showReport && <button type="button" className={primary} onClick={() => setDraft({})}>
-              <ShieldAlert size={18} />Reportar urgencia
-            </button>}
+            <h2 className="font-semibold text-base">Urgencias de seguridad · {pending.length} activas</h2>
           </div>
-          {decisions && (
-            <div className="mt-2 space-y-2">
+          <div className="mt-2 space-y-2">
               <div aria-live="polite" className="space-y-2">
                 {pending.map(a => <AlertCard key={a.id} item={a} user={user} onChange={saved} />)}
               </div>
@@ -259,8 +261,7 @@ export function HsePanel({ user, projects, users, decisions, quickAction, onDeci
                 <summary className="cursor-pointer font-semibold py-3">Últimas urgencias resueltas ({closed.length})</summary>
                 {closed.map(a => <AlertCard key={a.id} item={a} user={user} onChange={saved} />)}
               </details>}
-            </div>
-          )}
+          </div>
         </section>
       )}
       {draft && <ReportDialog draft={draft} projects={allowed} users={users} onCancel={() => setDraft(null)} onSaved={saved} />}

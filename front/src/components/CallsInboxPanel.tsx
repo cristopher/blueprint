@@ -129,8 +129,8 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
   return (
     <div className="bg-white overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
       {/* Left Sidebar - Call History */}
-      <aside className="w-full lg:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E2E0D8] flex flex-col min-h-0 bg-white max-h-[240px] lg:max-h-none">
-        <div className="h-14 px-4 bg-[#132347] text-white flex items-center justify-between shrink-0">
+      <aside className="dx-calls w-full lg:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E2E0D8] flex flex-col min-h-0 bg-white max-h-[240px] lg:max-h-none">
+        <div className="h-14 px-4 dx-channel flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <PhoneCall className="w-5 h-5" />
             <span className="font-semibold text-[15px]">{status?.transportMode === 'sim' ? 'Simulador de voz' : 'Llamadas de obra'}</span>
@@ -139,7 +139,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
             <button
               type="button"
               onClick={() => setShowDialer((v) => !v)}
-              className="h-8 px-2.5 rounded-[6px] bg-[#24407D] hover:bg-[#2F529E] text-[12px] font-medium inline-flex items-center gap-1"
+              className="h-8 px-2.5 rounded-[6px] dx-submit text-[12px] font-medium inline-flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Llamar</span>

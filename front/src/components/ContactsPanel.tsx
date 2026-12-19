@@ -405,12 +405,12 @@ export function ContactsPanel({
       {/* Layout estilo Google Contacts: Rail izquierdo de Etiquetas + Lista limpia principal */}
       <div className="flex flex-col lg:flex-row gap-5 items-start">
         {/* RAIL IZQUIERDO DE GOOGLE CONTACTS */}
-        <aside className="w-full lg:w-[244px] shrink-0 space-y-4">
+        <aside className="dx-filters w-full lg:w-[220px] shrink-0 space-y-4">
           {canWriteAny && (
             <button
               type="button"
               onClick={openCreateForm}
-              className="h-12 px-5 rounded-full bg-[#EBF0FA] hover:bg-[#DCE6F9] border border-[#C5D4F2] text-[#1C3D8C] text-[14px] font-semibold inline-flex items-center gap-2.5 shadow-[0_1px_2px_rgba(23,25,28,0.06)] transition-colors"
+              className="dx-action"
             >
               <Plus className="w-5 h-5" strokeWidth={2.25} />
               Crear contacto
@@ -422,7 +422,7 @@ export function ContactsPanel({
             <button
               type="button"
               onClick={selectAllContacts}
-              className={`w-full h-10 px-3.5 rounded-full text-[13.5px] flex items-center justify-between transition-colors ${
+              className={`w-full h-10 px-3.5 rounded-md text-[13.5px] flex items-center justify-between transition-colors ${
                 smartFilter === 'ALL' && !selectedType && !selectedProjectId
                   ? 'bg-[#EBF0FA] text-[#1C3D8C] font-semibold'
                   : 'text-[#17191C] hover:bg-[#EFEDE7]'
@@ -442,7 +442,7 @@ export function ContactsPanel({
                 setSelectedType('');
                 setSelectedProjectId('');
               }}
-              className={`w-full h-10 px-3.5 rounded-full text-[13.5px] flex items-center justify-between transition-colors ${
+              className={`w-full h-10 px-3.5 rounded-md text-[13.5px] flex items-center justify-between transition-colors ${
                 smartFilter === 'PENDING_PO'
                   ? 'bg-[#FDF3EC] text-[#B84A0E] font-semibold'
                   : 'text-[#17191C] hover:bg-[#EFEDE7]'
@@ -466,7 +466,7 @@ export function ContactsPanel({
                 setSelectedType('');
                 setSelectedProjectId('');
               }}
-              className={`w-full h-10 px-3.5 rounded-full text-[13.5px] flex items-center justify-between transition-colors ${
+              className={`w-full h-10 px-3.5 rounded-md text-[13.5px] flex items-center justify-between transition-colors ${
                 smartFilter === 'ACTIVE_MISSIONS'
                   ? 'bg-[#EBF0FA] text-[#1C3D8C] font-semibold'
                   : 'text-[#17191C] hover:bg-[#EFEDE7]'
@@ -511,7 +511,7 @@ export function ContactsPanel({
                     setSelectedProjectId('');
                     setSelectedType(active ? '' : t.value);
                   }}
-                  className={`w-full h-9 px-3.5 rounded-full text-[13px] flex items-center justify-between gap-2 transition-colors ${
+                  className={`w-full h-9 px-3.5 rounded-md text-[13px] flex items-center justify-between gap-2 transition-colors ${
                     active
                       ? 'bg-[#EBF0FA] text-[#1C3D8C] font-semibold'
                       : 'text-[#4B525E] hover:bg-[#EFEDE7] hover:text-[#17191C]'
@@ -546,7 +546,7 @@ export function ContactsPanel({
                       setSelectedType('');
                       setSelectedProjectId(active ? '' : p.id);
                     }}
-                    className={`w-full h-9 px-3.5 rounded-full text-[13px] flex items-center justify-between gap-2 transition-colors ${
+                    className={`w-full h-9 px-3.5 rounded-md text-[13px] flex items-center justify-between gap-2 transition-colors ${
                       active
                         ? 'bg-[#EBF0FA] text-[#1C3D8C] font-semibold'
                         : 'text-[#4B525E] hover:bg-[#EFEDE7] hover:text-[#17191C]'
@@ -585,7 +585,7 @@ export function ContactsPanel({
               <button
                 type="button"
                 onClick={onOpenAutomations}
-                className="h-9 px-3 rounded-full border border-[#E2E0D8] hover:border-[#1C3D8C] text-[12.5px] font-medium text-[#1C3D8C] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                className="h-9 px-3 rounded-md border border-[#E2E0D8] hover:border-[#1C3D8C] text-[12.5px] font-medium text-[#1C3D8C] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               >
                 <Workflow className="w-3.5 h-3.5" strokeWidth={1.75} />
                 Reglas automáticas
@@ -643,7 +643,7 @@ export function ContactsPanel({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full table-fixed text-left border-collapse">
+              <table className="dx-contacts w-full table-fixed text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#E2E0D8] text-[12px] font-medium text-[#6B7280]">
                     <th className="py-2.5 pl-5 pr-3 w-[37%]">Nombre y empresa</th>
@@ -654,7 +654,6 @@ export function ContactsPanel({
                 </thead>
                 <tbody>
                   {visibleContacts.map((c) => {
-                    const avatar = getAvatarTone(`${c.name}-${c.contactType}`);
                     const hasPendingPo = c.linkedOpenPos.some((po) => !po.dispatchRequested);
                     const isSelected = activeContact?.id === c.id && drawerMode !== null;
 
@@ -670,8 +669,7 @@ export function ContactsPanel({
                         <td className="py-3 pl-5 pr-3">
                           <div className="flex items-center gap-3 min-w-0">
                             <span
-                              className="w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-semibold shrink-0 select-none"
-                              style={{ backgroundColor: avatar.bg, color: avatar.fg }}
+                              className="dx-avatar w-9 h-9 flex items-center justify-center text-[13px] font-semibold shrink-0 select-none"
                             >
                               {getInitials(c.name)}
                             </span>

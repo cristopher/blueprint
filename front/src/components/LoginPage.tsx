@@ -96,7 +96,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
           </div>
           <div>
             <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.015em] text-[#17191C]">
-              Destraba
+              dextraba
             </h1>
             <p className="text-[13px] text-[#4B525E]">
               Control operativo y preventivo de obras

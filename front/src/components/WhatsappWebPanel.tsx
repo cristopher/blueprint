@@ -297,13 +297,13 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
     <div className="bg-white overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
       {/* Left Sidebar - WhatsApp Web style */}
       <aside className="w-full lg:w-[320px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E2E0D8] flex flex-col min-h-0 bg-white max-h-[240px] lg:max-h-none">
-        <div className="h-14 px-4 bg-[#008069] text-white flex items-center justify-between shrink-0">
+        <div className="h-14 px-4 dx-channel flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5" />
             <span className="font-semibold text-[15px]">WhatsApp de obra</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded-full text-[11px] bg-white/15">
+            <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#E9F5F2] text-[#206849]">
               {statusError ? 'Sin conexión' : status?.status === 'QR_READY' ? 'Vínculo pendiente' : mode === 'sim' ? 'Simulador' :
                 status?.status === 'CONNECTED' ? 'En línea' : status ? 'Sin conexión' : 'Cargando…'}
             </span>
@@ -346,7 +346,7 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
                   selected ? 'bg-[#E9F5F2]' : 'hover:bg-[#F6F5F1]'
                 }`}
               >
-                <div className="w-10 h-10 rounded-full bg-[#132347] text-white text-[13px] font-semibold flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 dx-avatar text-[13px] font-semibold flex items-center justify-center shrink-0">
                   {initials(t.name) || <User className="w-4 h-4" />}
                 </div>
                 <div className="min-w-0 flex-1">
@@ -375,7 +375,7 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
       </aside>
 
       {/* Right Chat Canvas */}
-      <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#EFEAE2]">
+      <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#EEF4F7]">
         {status?.blockedReason && <p className="p-3 bg-amber-50 text-sm">{status.blockedReason}</p>}
         {status?.status === 'QR_READY' && (
           <div className="p-3 bg-amber-50 text-sm overflow-y-auto shrink-0 max-h-[60%]">
@@ -393,9 +393,9 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
         )}
         {activeThread ? (
           <>
-            <header className="h-14 px-5 bg-[#F0F2F5] border-b border-[#D9DBD5] flex items-center justify-between shrink-0">
+            <header className="h-14 px-5 bg-white border-b border-[#D9DBD5] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-[#132347] text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 dx-avatar text-[12px] font-semibold flex items-center justify-center shrink-0">
                   {initials(activeThread.name)}
                 </div>
                 <div className="min-w-0">
@@ -425,7 +425,7 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
                   >
                     <div
                       className={`max-w-[82%] rounded-[8px] px-3.5 py-2 shadow-xs text-[13.5px] leading-snug text-[#111B21] ${
-                        m.direction === 'outbound' ? 'bg-[#D9FDD3]' : 'bg-white'
+                        m.direction === 'outbound' ? 'bg-[#DFEFE8]' : 'bg-white'
                       }`}
                     >
                       <div className="text-[11px] font-semibold text-[#008069] mb-0.5">
@@ -474,7 +474,7 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
               <p className="bg-white p-3 text-center text-sm">{activeThread.readOnly || 'Conversación de solo lectura.'}</p>
             ) : <form
               onSubmit={handleSend}
-              className="p-3 bg-[#F0F2F5] border-t border-[#D9DBD5] flex items-center gap-2.5 shrink-0"
+              className="p-3 bg-white border-t border-[#D9DBD5] flex items-center gap-2.5 shrink-0"
             >
               <input
                 type="text"
@@ -494,7 +494,7 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
               <button
                 type="submit"
                 disabled={!canSend}
-                className="w-10 h-10 rounded-full bg-[#008069] hover:bg-[#006B58] disabled:opacity-50 text-white flex items-center justify-center shrink-0 transition-colors"
+                className="w-10 h-10 dx-submit disabled:opacity-50 flex items-center justify-center shrink-0 transition-colors"
                 title="Enviar mensaje"
               >
                 <Send className="w-4 h-4" />

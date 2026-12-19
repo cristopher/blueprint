@@ -65,7 +65,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-[15px] font-semibold tracking-[-0.01em]">
-                Destraba · Dev Test Omnicanal
+                dextraba · Dev Test Omnicanal
               </h1>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-[#1C3263] text-[#93C5FD]">
                 /dev-test
@@ -118,7 +118,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
             className="h-9 px-3.5 rounded-[6px] bg-[#1C3263] hover:bg-[#24407D] text-[#F1F5F9] text-[13px] font-medium inline-flex items-center gap-2 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Volver a Destraba</span>
+            <span>Volver a dextraba</span>
           </button>
         </div>
       </header>

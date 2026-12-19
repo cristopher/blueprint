@@ -146,7 +146,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-[#17191C]">
-            Equipo y permisos · {currentUser.tenant.name}
+            {currentUser.tenant.name}
           </h2>
           <p className="text-[13px] text-[#4B525E]">
             {canCreate
@@ -292,7 +292,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
       )}
 
       <div className="bg-white border border-[#E2E0D8] rounded-[8px] overflow-x-auto">
-        <table className="block md:table w-full text-left border-collapse">
+        <table className="dx-team block md:table w-full text-left border-collapse">
           <thead className="hidden md:table-header-group">
             <tr className="border-b border-[#E2E0D8] bg-[#F6F5F1] text-[13px] text-[#4B525E]">
               <th className="py-3 px-4 font-medium">Persona</th>
@@ -310,7 +310,10 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
               <Fragment key={u.id}>
               <tr className="grid gap-2 py-4 md:table-row">
                 <td className="md:py-3.5 px-4 min-w-0">
-                  <div className="font-medium text-[#17191C] whitespace-nowrap">{u.fullName}</div>
+                  <div className="dx-person">
+                    <span className="dx-avatar" aria-hidden="true">{u.fullName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()}</span>
+                    <strong>{u.fullName}</strong>
+                  </div>
                   <div className="text-[12px] text-[#6B7280] font-numeric whitespace-nowrap">{u.email}</div>
                 </td>
                 <td className="md:py-3.5 px-4 whitespace-nowrap font-numeric text-[13px] text-[#4B525E]">

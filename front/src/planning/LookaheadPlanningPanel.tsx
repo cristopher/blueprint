@@ -414,7 +414,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   return (
     <div className="space-y-6 min-w-0 [overflow-wrap:break-word]">
       {/* Header & Controls Bar */}
-      <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-4 lg:p-5 space-y-4">
+      <div className="dx-lookahead bg-white border border-[#E2E0D8] rounded-[10px] p-4 lg:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
@@ -676,7 +676,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                     key={weekNum}
                     className="bg-white border border-[#E2E0D8] rounded-[10px] overflow-hidden"
                   >
-                    <div className="px-4 py-2.5 bg-[#FAF9F6] border-b border-[#ECEAE2] flex items-center justify-between">
+                    <div className="dx-week px-4 py-2.5 border-b flex items-center justify-between">
                       <span className="text-[12.5px] font-semibold uppercase tracking-wide text-[#132347]">
                         Semana {weekNum}
                       </span>
@@ -993,12 +993,12 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                                 </p>
                               </div>
 
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <button
                                   type="button"
                                   disabled={busyKey !== null}
                                   onClick={() => void handleReview(item.id, 'APPROVE')}
-                                  className="h-8 px-3 rounded-[6px] bg-[#065F46] hover:bg-[#047857] text-white text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  className="min-h-11 px-3 rounded-[6px] bg-[#065F46] hover:bg-[#047857] text-white text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                                 >
                                   <Check className="w-3.5 h-3.5" />
                                   <span>Aprobar y aprender</span>
@@ -1007,7 +1007,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                                   type="button"
                                   disabled={busyKey !== null}
                                   onClick={() => void handleReview(item.id, 'REJECT')}
-                                  className="h-8 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FEF2F2] hover:text-[#991B1B] text-[#4B525E] text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
+                                  className="min-h-11 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FEF2F2] hover:text-[#991B1B] text-[#4B525E] text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
                                 >
                                   <X className="w-3.5 h-3.5" />
                                   <span>Descartar</span>
