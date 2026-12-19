@@ -59,6 +59,10 @@ const loadAutomationsPanel = () =>
   import('./components/AutomationsPanel').then((m) => ({ default: m.AutomationsPanel }));
 const loadRealPlanningView = () =>
   import('./planning/RealPlanningView').then((m) => ({ default: m.RealPlanningView }));
+const loadLookaheadPlanningPanel = () =>
+  import('./planning/LookaheadPlanningPanel').then((m) => ({
+    default: m.LookaheadPlanningPanel,
+  }));
 
 const LoginPage = lazy(loadLoginPage);
 const ProjectsPanel = lazy(loadProjectsPanel);
@@ -70,6 +74,7 @@ const CallsInboxPanel = lazy(loadCallsInboxPanel);
 const ContactsPanel = lazy(loadContactsPanel);
 const AutomationsPanel = lazy(loadAutomationsPanel);
 const RealPlanningView = lazy(loadRealPlanningView);
+const LookaheadPlanningPanel = lazy(loadLookaheadPlanningPanel);
 
 export type NavTab =
   | 'projects'
@@ -94,7 +99,7 @@ interface NavItemConfig {
 const NAV_ITEMS: NavItemConfig[] = [
   { id: 'projects', to: '/', label: 'Obras y Edificios', icon: Building2, preload: loadProjectsPanel },
   { id: 'erp', to: '/erp', label: 'Abastecimiento ERP', icon: Warehouse, preload: loadErpPanel },
-  { id: 'planning', to: '/portafolio', label: 'Planificación', icon: ChartGantt, preload: loadRealPlanningView },
+  { id: 'planning', to: '/portafolio', label: 'Planificación', icon: ChartGantt, preload: loadLookaheadPlanningPanel },
   { id: 'decisions', to: '/trabas', label: 'Trabas y Decisiones', icon: TriangleAlert, preload: loadRealPlanningView },
   { id: 'automations', to: '/automatizaciones', label: 'Automatizaciones', icon: Workflow, preload: loadAutomationsPanel },
   { id: 'contacts', to: '/contactos', label: 'Contactos', icon: BookUser, preload: loadContactsPanel },
@@ -309,6 +314,12 @@ export function App() {
   }
 
   const isFullBleed = activeTab === 'whatsapp' || activeTab === 'calls';
+  const lookaheadRouteElement =
+    workspace === 'loading' ? (
+      <p role="status">Cargando planificación…</p>
+    ) : workspace === 'ready' ? (
+      <LookaheadPlanningPanel projects={projects} />
+    ) : null;
   const planningRouteElement =
     workspace === 'loading' ? (
       <p role="status">Cargando planificación…</p>
@@ -483,7 +494,7 @@ export function App() {
                 }
               />
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
-              <Route path="/portafolio" element={planningRouteElement} />
+              <Route path="/portafolio" element={lookaheadRouteElement} />
               <Route path="/trabas" element={planningRouteElement} />
               <Route path="/obras/:projectId" element={planningRouteElement} />
               <Route

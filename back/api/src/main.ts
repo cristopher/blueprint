@@ -47,7 +47,7 @@ async function bootstrap() {
 
   attachVoiceMediaStreamServer(app);
 
-  const port = Number(process.env.API_PORT || '3000');
+  const port = Number(process.env.PORT || process.env.API_PORT || '3000');
   await app.listen(port, '0.0.0.0');
   httpLogger.log(
     `Destraba API corriendo en http://0.0.0.0:${port}/api/v1 · resendConfigured=${Boolean(process.env.RESEND_API_KEY?.trim())} · voiceMode=${process.env.VOICE_TRANSPORT || 'real'} · waMode=${process.env.WA_TRANSPORT || 'real'}`,

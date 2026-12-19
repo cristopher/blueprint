@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Building2, Paperclip, Search, X } from 'lucide-react';
+import { Building2, ExternalLink, Paperclip, Search, X } from 'lucide-react';
 import { api, ApiError, type ErpPreview, type ProjectItem } from '../lib/api';
 
 const field = 'block w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-sm text-[#17191C]';
@@ -17,14 +17,32 @@ export function ErpPanel({ projects }: { projects: ProjectItem[] }) {
   const project = projects.find(p => p.id === projectId) ?? projects[0];
   if (!project) return <p>No hay obras con un ERP configurado para tu cuenta.</p>;
 
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  const erpConsoleUrl =
+    import.meta.env.VITE_ERP_CONSOLE_URL ||
+    (isLocalHost ? 'http://127.0.0.1:3910' : 'https://erp-mock-production.up.railway.app');
+
   return (
     <div className="rounded-lg border border-[#E2E0D8] bg-white text-[13px] text-[#4B525E]">
       <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-6 bg-[#EBF0FA] rounded-t-lg">
-        <div>
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-[#132347]">
-            <Building2 className="size-5" /> {project.erpName}
-          </h2>
-          <p>Consulta de solo lectura. El plan y el inventario se mantienen sin cambios.</p>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="flex items-center gap-2 text-lg font-semibold text-[#132347]">
+              <Building2 className="size-5" /> {project.erpName}
+            </h2>
+            <a
+              href={erpConsoleUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-[5px] border border-[#B8C7E6] bg-white px-2.5 py-1 text-xs font-medium text-[#1C3D8C] hover:bg-[#F5F8FF]"
+            >
+              <span>Abrir consola ERP</span>
+              <ExternalLink className="size-3.5" />
+            </a>
+          </div>
+          <p>Consulta en vivo al ERP externo. Opera productos, stock y órdenes desde la consola del ERP.</p>
         </div>
         <div className={label + ' w-full sm:w-80'}>
           <label htmlFor="erp-project">Obra</label>

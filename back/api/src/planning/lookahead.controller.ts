@@ -1,0 +1,166 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../common/decorators';
+import type { AuthUserContext } from '../common/tenant-context';
+import {
+  LookaheadService,
+  type ConstraintCategory,
+  type ExecutionMode,
+  type UnblockActionType,
+} from './lookahead.service';
+
+@Controller('planning/lookahead')
+@UseGuards(JwtAuthGuard)
+export class LookaheadController {
+  constructor(private readonly lookaheadService: LookaheadService) {}
+
+  @Get('templates')
+  listTemplates(@CurrentUser() user: AuthUserContext) {
+    return this.lookaheadService.listTemplates(user);
+  }
+
+  @Get('plans')
+  listPlans(
+    @CurrentUser() user: AuthUserContext,
+    @Query('projectId') projectId?: string,
+  ) {
+    return this.lookaheadService.listPlans(user, projectId);
+  }
+
+  @Post('demo-bathroom')
+  createBathroomDemo(
+    @CurrentUser() user: AuthUserContext,
+    @Body('projectId') projectId: string,
+  ) {
+    if (!projectId) {
+      throw new BadRequestException('Selecciona una obra antes de cargar el plan.');
+    }
+    return this.lookaheadService.createBathroomDemoPlan(user, projectId);
+  }
+
+  @Post('upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    }),
+  )
+  uploadPlan(
+    @CurrentUser() user: AuthUserContext,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('projectId') projectId: string,
+  ) {
+    if (!projectId) {
+      throw new BadRequestException('Selecciona una obra antes de subir la planificación.');
+    }
+    return this.lookaheadService.uploadLookaheadPlan(user, projectId, file);
+  }
+
+  @Patch('plans/:planId/tasks/:taskId/mode')
+  updateTaskMode(
+    @CurrentUser() user: AuthUserContext,
+    @Param('planId') planId: string,
+    @Param('taskId') taskId: string,
+    @Body('executionMode') executionMode: ExecutionMode,
+  ) {
+    if (executionMode !== 'POR_LA_CASA' && executionMode !== 'SUBCONTRATISTA') {
+      throw new BadRequestException('Modalidad inválida (POR_LA_CASA o SUBCONTRATISTA).');
+    }
+    return this.lookaheadService.updateTaskExecutionMode(
+      user,
+      planId,
+      taskId,
+      executionMode,
+    );
+  }
+
+  @Post('plans/:planId/tasks/:taskId/suggest')
+  regenerateSuggestions(
+    @CurrentUser() user: AuthUserContext,
+    @Param('planId') planId: string,
+    @Param('taskId') taskId: string,
+  ) {
+    return this.lookaheadService.regenerateAiSuggestions(user, planId, taskId);
+  }
+
+  @Post('plans/:planId/tasks/:taskId/constraints')
+  addManualConstraint(
+    @CurrentUser() user: AuthUserContext,
+    @Param('planId') planId: string,
+    @Param('taskId') taskId: string,
+    @Body()
+    body: {
+      category: ConstraintCategory;
+      title: string;
+      detail?: string;
+      materialQuery?: string;
+      requiredQty?: number;
+      unit?: string;
+      saveToTemplate?: boolean;
+    },
+  ) {
+    return this.lookaheadService.addManualConstraint(user, planId, taskId, body);
+  }
+
+  @Post('plans/:planId/tasks/:taskId/constraints/:constraintId/review')
+  reviewConstraint(
+    @CurrentUser() user: AuthUserContext,
+    @Param('planId') planId: string,
+    @Param('taskId') taskId: string,
+    @Param('constraintId') constraintId: string,
+    @Body() body: { decision: 'APPROVE' | 'REJECT'; saveToTemplate?: boolean },
+  ) {
+    if (body.decision !== 'APPROVE' && body.decision !== 'REJECT') {
+      throw new BadRequestException('Decisión inválida (APPROVE o REJECT).');
+    }
+    return this.lookaheadService.reviewConstraint(
+      user,
+      planId,
+      taskId,
+      constraintId,
+      body.decision,
+      body.saveToTemplate !== false,
+    );
+  }
+
+  @Post('plans/:planId/tasks/:taskId/constraints/:constraintId/unblock')
+  triggerUnblock(
+    @CurrentUser() user: AuthUserContext,
+    @Param('planId') planId: string,
+    @Param('taskId') taskId: string,
+    @Param('constraintId') constraintId: string,
+    @Body('action') action: UnblockActionType,
+  ) {
+    const allowed: UnblockActionType[] = [
+      'VERIFY_ERP',
+      'CALL_SUPPLIER',
+      'WHATSAPP_SUBCONTRACTOR',
+      'CALL_SUBCONTRACTOR',
+      'CALL_FIELD_CHIEF',
+      'WHATSAPP_FIELD_CHIEF',
+      'MARK_RELEASED',
+    ];
+    if (!allowed.includes(action)) {
+      throw new BadRequestException('Acción de destrabe no válida.');
+    }
+    return this.lookaheadService.triggerUnblockAction(
+      user,
+      planId,
+      taskId,
+      constraintId,
+      action,
+    );
+  }
+}

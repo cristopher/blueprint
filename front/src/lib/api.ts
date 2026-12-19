@@ -636,6 +636,104 @@ export const api = {
     request<WeeklyUploadRecord[]>(
       `/planning/weekly/alerts${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
     ),
+  listLookaheadTemplates: () =>
+    request<LookaheadChecklistTemplate[]>('/planning/lookahead/templates'),
+  listLookaheadPlans: (projectId?: string) =>
+    request<LookaheadPlanRecord[]>(
+      `/planning/lookahead/plans${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
+    ),
+  createBathroomDemoPlan: (projectId: string) =>
+    request<LookaheadPlanRecord>('/planning/lookahead/demo-bathroom', {
+      method: 'POST',
+      body: JSON.stringify({ projectId }),
+    }),
+  uploadLookaheadPlan: async (projectId: string, file: File) => {
+    const form = new FormData();
+    form.append('projectId', projectId);
+    form.append('file', file);
+    const { res, signal } = await fetchAuthorized('/planning/lookahead/upload', {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let message = 'No se pudo procesar la planificación.';
+      try {
+        const parsed = JSON.parse(text) as { message?: string | string[] };
+        if (Array.isArray(parsed.message)) message = parsed.message.join('. ');
+        else if (parsed.message) message = parsed.message;
+      } catch {
+        if (text) message = text;
+      }
+      throw new Error(message);
+    }
+    void signal;
+    return (await res.json()) as LookaheadPlanRecord;
+  },
+  updateLookaheadTaskMode: (
+    planId: string,
+    taskId: string,
+    executionMode: LookaheadExecutionMode,
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/mode`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ executionMode }),
+      },
+    ),
+  suggestLookaheadConstraints: (planId: string, taskId: string) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/suggest`,
+      { method: 'POST' },
+    ),
+  addLookaheadConstraint: (
+    planId: string,
+    taskId: string,
+    body: {
+      category: LookaheadConstraintCategory;
+      title: string;
+      detail?: string;
+      materialQuery?: string;
+      requiredQty?: number;
+      unit?: string;
+      saveToTemplate?: boolean;
+    },
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/constraints`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  reviewLookaheadConstraint: (
+    planId: string,
+    taskId: string,
+    constraintId: string,
+    decision: 'APPROVE' | 'REJECT',
+    saveToTemplate = true,
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/constraints/${encodeURIComponent(constraintId)}/review`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision, saveToTemplate }),
+      },
+    ),
+  triggerLookaheadUnblock: (
+    planId: string,
+    taskId: string,
+    constraintId: string,
+    action: LookaheadUnblockAction,
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/constraints/${encodeURIComponent(constraintId)}/unblock`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      },
+    ),
   uploadWeeklyPlan: async (projectId: string, file: File, autoDispatch: boolean) => {
     const form = new FormData();
     form.append('projectId', projectId);
@@ -1194,6 +1292,25 @@ export interface PreventiveAlert {
   createdAt: string;
 }
 
+export type WeeklyCheckCategory =
+  | 'MATERIALES'
+  | 'HERRAMIENTAS'
+  | 'PERSONAL'
+  | 'CLIMA'
+  | 'CALENDARIO';
+
+export interface WeeklyValidationCheck {
+  id: string;
+  category: WeeklyCheckCategory;
+  status: 'OK' | 'WARNING' | 'BLOCKER';
+  wbsCode?: string;
+  taskName?: string;
+  date?: string;
+  title: string;
+  detail: string;
+  simulated?: boolean;
+}
+
 export interface WeeklyUploadRecord {
   id: string;
   projectId: string;
@@ -1210,6 +1327,144 @@ export interface WeeklyUploadRecord {
   uploadedBy: string;
   uploadedAt: string;
   alerts: PreventiveAlert[];
+  validationChecks?: WeeklyValidationCheck[];
+}
+
+export type LookaheadConstraintCategory =
+  | 'MATERIALES'
+  | 'MANO_DE_OBRA'
+  | 'SEGURIDAD'
+  | 'TERRENO'
+  | 'ARQUITECTURA';
+
+export type LookaheadExecutionMode = 'POR_LA_CASA' | 'SUBCONTRATISTA';
+
+export type LookaheadConstraintOrigin =
+  | 'TEMPLATE'
+  | 'AI_SUGGESTED'
+  | 'MANUAL'
+  | 'LEARNED';
+
+export type LookaheadApprovalStatus = 'APPROVED' | 'PENDING_REVIEW' | 'REJECTED';
+
+export type LookaheadReleaseStatus =
+  | 'PENDIENTE'
+  | 'EN_GESTION'
+  | 'BLOQUEADA'
+  | 'LIBERADA';
+
+export type LookaheadUnblockAction =
+  | 'VERIFY_ERP'
+  | 'CALL_SUPPLIER'
+  | 'WHATSAPP_SUBCONTRACTOR'
+  | 'CALL_SUBCONTRACTOR'
+  | 'CALL_FIELD_CHIEF'
+  | 'WHATSAPP_FIELD_CHIEF'
+  | 'MARK_RELEASED';
+
+export interface LookaheadErpSnapshot {
+  matched: boolean;
+  sku?: string;
+  resourceName?: string;
+  budgetSpec?: string;
+  requiredQty?: number;
+  unit?: string;
+  onHandQty?: number;
+  availableQty?: number;
+  shortageQty?: number;
+  poNumber?: string;
+  supplierName?: string;
+  poRemainingQty?: number;
+  budgetAccountLabel?: string;
+  budgetRemainingClp?: number;
+  summary: string;
+}
+
+export interface LookaheadAutomationLog {
+  id: string;
+  action: LookaheadUnblockAction;
+  channel: 'ERP' | 'WHATSAPP' | 'CALL' | 'MANUAL';
+  targetName: string;
+  targetPhone?: string;
+  status: 'OK' | 'FALLBACK' | 'ERROR';
+  detail: string;
+  replyText?: string;
+  timestamp: string;
+}
+
+export interface LookaheadConstraintItem {
+  id: string;
+  category: LookaheadConstraintCategory;
+  title: string;
+  detail: string;
+  origin: LookaheadConstraintOrigin;
+  approvalStatus: LookaheadApprovalStatus;
+  releaseStatus: LookaheadReleaseStatus;
+  learnedIntoTemplate?: boolean;
+  materialQuery?: string;
+  requiredQty?: number;
+  unit?: string;
+  recommendedAction: LookaheadUnblockAction;
+  erp?: LookaheadErpSnapshot;
+  automationLogs: LookaheadAutomationLog[];
+  updatedAt: string;
+}
+
+export interface LookaheadTask {
+  id: string;
+  wbsCode: string;
+  weekNumber: 1 | 2 | 3;
+  name: string;
+  zone: string;
+  plannedStart: string;
+  plannedEnd: string;
+  executionMode: LookaheadExecutionMode;
+  subcontractorName?: string;
+  subcontractorPhone?: string;
+  templateKey?: string;
+  templateMatched: boolean;
+  constraints: LookaheadConstraintItem[];
+}
+
+export interface LookaheadErpProjectSummary {
+  connected: boolean;
+  systemName: string;
+  lastSyncedAt: string;
+  materialsBudgetClp: number;
+  materialsAvailableClp: number;
+  subcontractsBudgetClp: number;
+  skuCount: number;
+  openPoCount: number;
+}
+
+export interface LookaheadPlanRecord {
+  id: string;
+  tenantId: string;
+  projectId: string;
+  projectName: string;
+  projectCode: string;
+  title: string;
+  sourceFilename: string;
+  horizonWeeks: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  erpSummary: LookaheadErpProjectSummary;
+  tasks: LookaheadTask[];
+}
+
+export interface LookaheadChecklistTemplate {
+  key: string;
+  name: string;
+  keywords: string[];
+  defaultExecutionMode: LookaheadExecutionMode;
+  items: Array<{
+    id: string;
+    category: LookaheadConstraintCategory;
+    title: string;
+    detail: string;
+    learned?: boolean;
+  }>;
+  learnedCount: number;
 }
 
 export const TENANT_ROLE_TEXT: Record<string, string> = {

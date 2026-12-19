@@ -2,14 +2,43 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
+  CalendarDays,
   Check,
   CheckCircle2,
+  CloudRain,
   MessageSquare,
+  Package,
   PhoneCall,
   Upload,
+  Users,
+  Wrench,
   X,
 } from 'lucide-react';
-import { api, type ProjectItem, type WeeklyUploadRecord } from '../lib/api';
+import {
+  api,
+  type ProjectItem,
+  type WeeklyCheckCategory,
+  type WeeklyUploadRecord,
+} from '../lib/api';
+
+const CHECK_CATEGORY_META: Record<
+  WeeklyCheckCategory,
+  { label: string; Icon: typeof Package }
+> = {
+  MATERIALES: { label: 'Materiales', Icon: Package },
+  HERRAMIENTAS: { label: 'Herramientas', Icon: Wrench },
+  PERSONAL: { label: 'Personal', Icon: Users },
+  CLIMA: { label: 'Clima', Icon: CloudRain },
+  CALENDARIO: { label: 'Calendario', Icon: CalendarDays },
+};
+
+const CHECK_ORDER: WeeklyCheckCategory[] = [
+  'MATERIALES',
+  'HERRAMIENTAS',
+  'PERSONAL',
+  'CLIMA',
+  'CALENDARIO',
+];
 
 interface WeeklyPlanPanelProps {
   projects: ProjectItem[];
@@ -180,6 +209,80 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
             </div>
           )}
 
+          {/* 5-Dimension Pre-Commitment Validation Matrix */}
+          {latestUpload.validationChecks && latestUpload.validationChecks.length > 0 && (
+            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[13.5px] font-semibold text-[#132347]">
+                  Validación previa antes de comprometer la semana (5 dimensiones)
+                </h3>
+                <span className="text-[11.5px] text-[#6B7280]">
+                  Cruce automático: bodega, equipos, cuadrillas, clima y feriados oficiales
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                {CHECK_ORDER.map((cat) => {
+                  const meta = CHECK_CATEGORY_META[cat];
+                  const Icon = meta.Icon;
+                  const items = (latestUpload.validationChecks || []).filter(
+                    (c) => c.category === cat,
+                  );
+                  const hasBlocker = items.some((c) => c.status === 'BLOCKER');
+                  const hasWarning = items.some((c) => c.status === 'WARNING');
+                  const isSimulated = items.some((c) => c.simulated);
+                  const primary = items.find((c) => c.status !== 'OK') || items[0];
+                  const cardTone = hasBlocker
+                    ? 'bg-[#FEF2F2] border-[#FECACA]'
+                    : hasWarning
+                      ? 'bg-[#FFFBEB] border-[#FDE68A]'
+                      : 'bg-[#F0FDF4] border-[#BBF7D0]';
+                  const badgeTone = hasBlocker
+                    ? 'text-[#B42318]'
+                    : hasWarning
+                      ? 'text-[#92400E]'
+                      : 'text-[#157347]';
+
+                  return (
+                    <div
+                      key={cat}
+                      className={`rounded-[6px] border p-2.5 space-y-1 text-[12px] ${cardTone}`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className={`font-semibold inline-flex items-center gap-1 ${badgeTone}`}>
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          {meta.label}
+                        </span>
+                        <span className={`text-[10.5px] font-semibold ${badgeTone}`}>
+                          {hasBlocker ? 'Bloqueo' : hasWarning ? 'Alerta' : 'OK'}
+                        </span>
+                      </div>
+                      {primary && (
+                        <>
+                          <div className="font-medium text-[#17191C] leading-snug">
+                            {primary.title}
+                          </div>
+                          <p className="text-[11px] text-[#4B525E] leading-snug line-clamp-3">
+                            {primary.detail}
+                          </p>
+                        </>
+                      )}
+                      {items.length > 1 && (
+                        <div className="text-[10.5px] font-medium text-[#6B7280]">
+                          +{items.length - 1} hallazgo(s) adicional(es)
+                        </div>
+                      )}
+                      {isSimulated && (
+                        <div className="text-[10px] text-[#6B7280] italic">
+                          Dato simulado declarado
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {latestUpload.alerts.length === 0 && !latestUpload.erp?.unmatched.length && (
             <div className="bg-white border border-[#E2E0D8] rounded-[8px] px-4 py-3 text-[13px] text-[#157347] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4" />
@@ -304,6 +407,11 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                                 <span className="font-semibold text-[#132347] inline-flex items-center gap-1.5">
                                   <PhoneCall className="w-3.5 h-3.5 text-[#1C3D8C] shrink-0" />
                                   Llamada · {act.targetName}
+                                  {act.detail?.toLowerCase().includes('simul') && (
+                                    <span className="px-1.5 py-0.2 rounded bg-[#FEF3C7] text-[#92400E] text-[10px] font-medium">
+                                      Simulada
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="text-[11px] font-semibold whitespace-nowrap">
                                   {badge}

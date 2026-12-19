@@ -11,6 +11,15 @@ import { evaluateErpPlan, previewSupply } from './preview';
 export class ErpService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async projectSnapshot(user: AuthUserContext, project: { id: string; code: string; status: string }) {
+    const result = projectErpBinding(user, project);
+    if (result.kind !== 'connected') return null;
+    const { binding } = result;
+    const provider = new DefontanaProvider({ ...binding.connection, includeUnits: false });
+    const batch = await provider.pull(binding.ref);
+    return { source: binding.name, items: batch.items, orders: batch.orders };
+  }
+
   async weeklySupply(user: AuthUserContext, project: { id: string; code: string; status: string }, rows: WeeklyPlanRow[]) {
     const result = projectErpBinding(user, project);
     if (result.kind === 'local') return null;
