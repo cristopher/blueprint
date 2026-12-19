@@ -98,84 +98,141 @@ export interface WaMessageItem {
   capturedAt: string;
 }
 
-const ACCESS_KEY = 'destraba_access_token';
-const REFRESH_KEY = 'destraba_refresh_token';
+// Credentials rotate together. Only an explicit login can change the page's identity.
+const SESSION_KEY = 'destraba_session';
+type Session = { id: string; accessToken: string; refreshToken: string };
 
-export function getAccessToken(): string | null {
-  return localStorage.getItem(ACCESS_KEY);
+function readSession(): Session | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return value?.id && value.accessToken && value.refreshToken ? value : null;
+  } catch {
+    return null;
+  }
 }
 
+let pageId = readSession()?.id;
+let lifetime = new AbortController();
 let renewal: { token: string; result: Promise<string | null> } | undefined;
 
-export function setTokens(accessToken: string, refreshToken: string) {
+function currentSession() {
+  const session = readSession();
+  if (session?.id !== pageId) {
+    lifetime.abort();
+    throw new Error('La sesión cambió en otra pestaña.');
+  }
+  return session;
+}
+
+if (typeof window !== 'undefined') {
+  localStorage.removeItem('destraba_access_token');
+  localStorage.removeItem('destraba_refresh_token');
+  const synchronize = () => {
+    if (readSession()?.id !== pageId) {
+      lifetime.abort();
+      window.location.reload();
+    }
+  };
+  window.addEventListener('storage', synchronize);
+  window.addEventListener('pageshow', synchronize);
+}
+
+export function getAccessToken(): string | null {
+  return currentSession()?.accessToken ?? null;
+}
+
+function changeSession(id?: string) {
+  lifetime.abort();
+  lifetime = new AbortController();
   renewal = undefined;
-  localStorage.setItem(ACCESS_KEY, accessToken);
-  localStorage.setItem(REFRESH_KEY, refreshToken);
+  pageId = id;
+}
+
+export function setTokens(accessToken: string, refreshToken: string) {
+  currentSession();
+  const id = crypto.randomUUID();
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ id, accessToken, refreshToken }));
+  changeSession(id);
 }
 
 export function clearTokens() {
-  renewal = undefined;
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  if (readSession()?.id !== pageId) return;
+  localStorage.removeItem(SESSION_KEY);
+  changeSession();
 }
 
-// Status and inbox requests can receive a 401 for the same access token.
-async function renewAccess(refreshToken: string) {
+// The backend consumes each refresh token once, even across different tabs.
+async function renewAccess(session: Session, signal: AbortSignal): Promise<string | null> {
+  const renew = () => rotateTokens(session, signal);
+  return globalThis.navigator?.locks
+    ? navigator.locks.request('destraba-refresh', renew)
+    : renew();
+}
+
+async function rotateTokens(session: Session, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const latest = currentSession();
+  if (latest?.refreshToken !== session.refreshToken) return latest?.accessToken ?? null;
   const res = await fetch(`${API_BASE}/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken }),
+    body: JSON.stringify({ refreshToken: session.refreshToken }),
+    signal,
   });
-  if (!res.ok) {
-    if (res.status === 401 && localStorage.getItem(REFRESH_KEY) === refreshToken) clearTokens();
+  const renewed = res.ok ? await res.json() : null;
+  signal.throwIfAborted();
+  const current = currentSession();
+  if (current?.refreshToken !== session.refreshToken) return current?.accessToken ?? null;
+  if (!renewed) {
+    if (res.status === 401) {
+      clearTokens();
+      if (typeof window !== 'undefined') window.location.reload();
+    }
     return null;
   }
-  const renewed = (await res.json()) as { accessToken: string; refreshToken: string };
-  if (localStorage.getItem(REFRESH_KEY) !== refreshToken) return null;
-  localStorage.setItem(ACCESS_KEY, renewed.accessToken);
-  localStorage.setItem(REFRESH_KEY, renewed.refreshToken);
-  return renewed.accessToken;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({
+    id: session.id, accessToken: renewed.accessToken, refreshToken: renewed.refreshToken,
+  }));
+  return renewed.accessToken as string;
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getAccessToken();
-  const refresh = localStorage.getItem(REFRESH_KEY);
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
+  const session = currentSession();
+  const signal = options.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal;
+  const headers = { 'Content-Type': 'application/json', ...options.headers };
+  const send = (token?: string) => {
+    signal.throwIfAborted();
+    currentSession();
+    return fetch(`${API_BASE}${path}`, {
+      ...options, signal,
+      headers: { ...headers, ...(token && { Authorization: `Bearer ${token}` }) },
+    });
   };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  let res = await send(session?.accessToken);
+  if (res.status === 401 && session && (!path.startsWith('/auth/') || path === '/auth/me')) {
+    signal.throwIfAborted();
+    const current = currentSession();
+    let access = current?.accessToken;
+    if (current?.refreshToken === session.refreshToken) {
+      if (renewal?.token !== session.refreshToken) {
+        const result = renewAccess(session, lifetime.signal).finally(() => {
+          if (renewal?.result === result) renewal = undefined;
+        });
+        renewal = { token: session.refreshToken, result };
+      }
+      access = (await renewal.result) ?? undefined;
+    }
+    if (access) res = await send(access);
   }
 
-  let res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
-
-  if (res.status === 401 && token && refresh && (!path.startsWith('/auth/') || path === '/auth/me')) {
-    if (renewal?.token !== refresh && localStorage.getItem(REFRESH_KEY) === refresh) {
-      const result = renewAccess(refresh).finally(() => {
-        if (renewal?.token === refresh && localStorage.getItem(REFRESH_KEY) === refresh) renewal = undefined;
-      });
-      renewal = { token: refresh, result };
-    }
-    const access = renewal?.token === refresh ? await renewal.result : null;
-    if (access && access === getAccessToken()) {
-      headers.Authorization = `Bearer ${access}`;
-      res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-    }
-  }
-
+  const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
+  signal.throwIfAborted();
+  currentSession();
   if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    const msg = Array.isArray(errBody.message)
-      ? errBody.message.join(', ')
-      : errBody.message || 'No se pudo completar la solicitud.';
-    throw new Error(msg);
+    const message = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+    throw new Error(message || 'No se pudo completar la solicitud.');
   }
-
-  return res.json() as Promise<T>;
+  return data as T;
 }
 
 export const api = {
@@ -199,7 +256,7 @@ export const api = {
   logout: () =>
     request<{ ok: boolean }>('/auth/logout', {
       method: 'POST',
-      body: JSON.stringify({ refreshToken: localStorage.getItem(REFRESH_KEY) }),
+      body: JSON.stringify({ refreshToken: currentSession()?.refreshToken }),
     }),
   me: () => request<AuthUser>('/auth/me'),
   listProjects: () => request<ProjectItem[]>('/projects'),

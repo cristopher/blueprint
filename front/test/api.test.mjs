@@ -7,17 +7,20 @@ const output = await build({
   logLevel: 'silent',
   build: { ssr: 'src/lib/api.ts', write: false },
 });
-const { api, setTokens, getAccessToken, clearTokens } =
-  await import('data:text/javascript,' + encodeURIComponent(output.output[0].code));
-
 const tokens = new Map();
-Object.defineProperty(globalThis, 'localStorage', { value: {
-  getItem: key => tokens.get(key) ?? null,
-  setItem: (key, value) => tokens.set(key, value),
-  removeItem: key => tokens.delete(key),
-} });
+Object.defineProperty(globalThis, 'localStorage', {
+  value: {
+    getItem: (key) => tokens.get(key) ?? null,
+    setItem: (key, value) => tokens.set(key, value),
+    removeItem: (key) => tokens.delete(key),
+  },
+});
 
-test('parallel WhatsApp polls renew an expired token only once', async t => {
+const openTab = (name) =>
+  import('data:text/javascript,' + encodeURIComponent(output.output[0].code) + '#' + name);
+const { api, setTokens, getAccessToken, clearTokens } = await openTab('first');
+
+test('parallel WhatsApp polls renew an expired token only once', async (t) => {
   setTokens('expired', 'refresh');
   let refreshes = 0;
   t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
@@ -26,16 +29,17 @@ test('parallel WhatsApp polls renew an expired token only once', async t => {
       return Response.json({ accessToken: 'new', refreshToken: 'rotated' });
     }
     return headers.Authorization === 'Bearer new'
-      ? Response.json({ ok: true }) : Response.json({}, { status: 401 });
+      ? Response.json({ ok: true })
+      : Response.json({}, { status: 401 });
   });
   const results = await Promise.all([api.waStatus(), api.waMessages()]);
   assert.equal(refreshes, 1);
   assert.deepEqual(results, [{ ok: true }, { ok: true }]);
 });
 
-test('an in-flight refresh cannot restore a session after logout', async t => {
+test('an in-flight refresh cannot restore a session after logout', async (t) => {
   setTokens('expired', 'refresh');
-  t.mock.method(globalThis, 'fetch', async url => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
     if (url.endsWith('/auth/refresh')) {
       clearTokens();
       return Response.json({ accessToken: 'old', refreshToken: 'old' });
@@ -44,4 +48,51 @@ test('an in-flight refresh cannot restore a session after logout', async t => {
   });
   await assert.rejects(api.waStatus());
   assert.equal(getAccessToken(), null);
+});
+
+test('two tabs share one refresh when browser locks are available', async (t) => {
+  // Provide a FIFO lock on Node versions without the Web Locks API.
+  let wait = Promise.resolve();
+  const locks = { request: (_name, fn) => (wait = wait.then(fn)) };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete globalThis.navigator;
+  });
+  setTokens('expired', 'shared');
+  const second = await openTab('second');
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    if (url.endsWith('/auth/refresh')) {
+      calls++;
+      return Response.json({ accessToken: 'renewed', refreshToken: 'next' });
+    }
+    return Response.json({}, { status: headers.Authorization === 'Bearer renewed' ? 200 : 401 });
+  });
+  await Promise.all([api.listUsers(), second.api.listProjects()]);
+  assert.equal(calls, 1);
+  assert.equal(second.getAccessToken(), 'renewed');
+});
+
+test('a stale tab cannot post, consume a late inbox response or clear another login', async (t) => {
+  setTokens('litoral', 'refresh1');
+  let requests = 0;
+  let finish;
+  t.mock.method(globalThis, 'fetch', () => {
+    requests++;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+  const pending = api.waMessages();
+  // A second window shares storage, but runs a separate module instance.
+  const other = await openTab('other');
+  other.setTokens('andes', 'refresh2');
+  finish(Response.json([{ rawText: 'private' }]));
+  await assert.rejects(pending);
+  await assert.rejects(api.createProject({ code: 'OLD', name: 'Old draft' }));
+  assert.equal(requests, 1);
+  clearTokens();
+  assert.equal(other.getAccessToken(), 'andes');
 });
