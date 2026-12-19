@@ -1154,7 +1154,8 @@ export interface AlertActionLog {
   action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager';
   targetName: string;
   targetPhone: string;
-  status: 'ok' | 'error';
+  status: 'ok' | 'error' | 'pending';
+  deliveryState?: 'SIMULATED' | 'PENDING' | 'SENT' | 'DELIVERED' | 'UNKNOWN' | 'FAILED';
   detail: string;
   summary?: string;
   replyText?: string;

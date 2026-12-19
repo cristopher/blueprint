@@ -28,7 +28,8 @@ export interface AlertActionLog {
   action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager';
   targetName: string;
   targetPhone: string;
-  status: 'ok' | 'error';
+  status: 'ok' | 'error' | 'pending';
+  deliveryState?: 'SIMULATED' | 'PENDING' | 'SENT' | 'DELIVERED' | 'UNKNOWN' | 'FAILED';
   detail: string;
   summary?: string;
   replyText?: string;
@@ -401,7 +402,7 @@ export class WeeklyPlanningService {
             action: d.channel === 'CALL' ? 'call_warehouse' : 'whatsapp_manager',
             targetName: d.userName,
             targetPhone: d.phone,
-            status: d.status,
+            status: d.status, deliveryState: d.deliveryState,
             detail: d.detail,
             summary: d.summary,
             replyText: d.replyText,
@@ -604,6 +605,7 @@ export class WeeklyPlanningService {
           targetName: contact.name,
           targetPhone: contact.phone,
           status: 'ok',
+          deliveryState: call.transportMode === 'sim' ? 'SIMULATED' : undefined,
           detail: call.summary
             ? `Llamada completada · ${call.summary}`
             : `Llamada iniciada (SID: ${call.callSid || call.id})`,
@@ -661,10 +663,9 @@ export class WeeklyPlanningService {
           action,
           targetName: contact.name,
           targetPhone: contact.phone,
-          status: 'ok',
-          detail: reply
-            ? `WhatsApp enviado y respondido por ${reply.senderName}`
-            : `Resumen enviado por WhatsApp (job ${res.jobId})`,
+          status: reply ? 'ok' : 'pending',
+          deliveryState: reply ? 'SIMULATED' : 'PENDING',
+          detail: reply ? 'Respuesta simulada de WhatsApp.' : 'Resumen en cola, pendiente de confirmación.',
           replyText: reply?.text,
           timestamp: new Date().toISOString(),
         };
@@ -709,6 +710,7 @@ export class WeeklyPlanningService {
         targetName: contact.name,
         targetPhone: contact.phone,
         status: 'ok',
+        deliveryState: call.transportMode === 'sim' ? 'SIMULATED' : undefined,
         detail: call.summary
           ? `Llamada completada · ${call.summary}`
           : `Llamada preventiva iniciada (SID: ${call.callSid || call.id})`,

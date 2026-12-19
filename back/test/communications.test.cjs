@@ -284,17 +284,24 @@ test('dispatch covers all eligible HSE recipients, audits failures and explains 
   rules.push({ user: { ...users[0], id: 'unreachable', phone: null }, channel: 'CALL', enabled: true });
   rules.push({ user: users[0], channel: 'WHATSAPP', enabled: true });
   const audit = [];
+  let receipt = { status: 'FAILED' };
   const dispatcher = new NotificationDispatcherService(
     { notificationRule: { findMany: async () => rules } },
     { appendAuditEntry: async (_, entry) => { audit.push(entry.payload); return { folio: 'QA' }; } },
     undefined,
     { getTransportMode: () => 'sim', createOutboundCall: async () => ({ callSid: 'test' }) },
-    { getTransportMode: () => 'real', sendMessage: async () => ({ jobId: '1' }), waitForSend: async () => ({status: 'FAILED'}) },
+    { getTransportMode: () => 'real', sendMessage: async () => ({ jobId: '1' }), waitForSend: async () => receipt },
   );
   const input = { ctx, tenantId: 'one', projectId: 'A', eventType: 'HSE_CRITICAL' };
   const deliveries = await dispatcher.dispatch(input);
   assert.equal(deliveries.filter(d => d.channel === 'CALL' && d.status === 'ok').length, 5);
   assert.equal(deliveries.find(d => d.channel === 'WHATSAPP').status, 'error');
+  assert.equal(deliveries.find(d => d.channel === 'CALL').deliveryState, 'SIMULATED');
+  for (const state of ['UNKNOWN', 'PENDING', 'SENT', 'DELIVERED']) {
+    receipt = state === 'DELIVERED' ? { status: 'SENT', delivered: true } : { status: state };
+    const items = await dispatcher.dispatch(input);
+    assert.equal(items.find(d => d.channel === 'WHATSAPP').deliveryState, state);
+  }
   assert.equal(audit[0].recipients.length, 6);
   assert.deepEqual(audit[0].suppressed.map(r => r.reason), ['unassigned', 'inactive', 'missing_phone']);
   for (const rule of rules) rule.enabled = false;

@@ -285,18 +285,28 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                         {visibleActions.map((act) => {
                           const isCall =
                             act.action === 'call_warehouse' || act.action === 'call_manager';
+                          const state = act.deliveryState;
+                          const failed = act.status === 'error' || state === 'FAILED';
+                          const badge = failed ? 'Error' : state === 'SIMULATED' ? 'Simulación'
+                            : state === 'UNKNOWN' ? 'Sin confirmar' : state === 'PENDING' ? 'En cola'
+                            : state === 'DELIVERED' ? 'Entregado' : state === 'SENT' ? 'Enviado'
+                            : isCall ? (act.summary ? 'Completada' : 'Iniciada')
+                            : act.replyText ? 'Respondido' : 'Sin confirmar';
+                          const tone = failed ? 'bg-red-50 border-red-200 text-red-800'
+                            : state === 'DELIVERED' ? 'bg-green-50 border-green-200 text-green-800'
+                            : 'bg-slate-50 border-slate-200 text-slate-800';
                           return isCall ? (
                             <div
                               key={act.id}
-                              className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-[6px] px-3 py-2 space-y-1"
+                              className={tone + " border min-w-0 rounded-[6px] px-3 py-2 space-y-1"}
                             >
-                              <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="font-semibold text-[#132347] inline-flex items-center gap-1.5">
                                   <PhoneCall className="w-3.5 h-3.5 text-[#1C3D8C] shrink-0" />
                                   Llamada · {act.targetName}
                                 </span>
-                                <span className="text-[11px] text-[#157347] font-medium whitespace-nowrap">
-                                  {act.status === 'ok' ? (act.summary ? 'Completada' : 'Iniciada') : 'Error'}
+                                <span className="text-[11px] font-semibold whitespace-nowrap">
+                                  {badge}
                                 </span>
                               </div>
                               <p className="text-[#374151] line-clamp-2">
@@ -323,18 +333,18 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                           ) : (
                             <div
                               key={act.id}
-                              className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-[6px] px-3 py-2 space-y-1"
+                              className={tone + " border min-w-0 rounded-[6px] px-3 py-2 space-y-1"}
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-[#166534] inline-flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold inline-flex items-center gap-1.5">
                                   <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                                   WhatsApp · {act.targetName}
                                 </span>
-                                <span className="text-[11px] text-[#157347] font-medium whitespace-nowrap">
-                                  {act.status === 'ok' ? (act.replyText ? 'Respondido' : 'En cola') : 'Error'}
+                                <span className="text-[11px] font-semibold whitespace-nowrap">
+                                  {badge}
                                 </span>
                               </div>
-                              <p className="text-[#14532D] line-clamp-2">
+                              <p className="line-clamp-2">
                                 {act.replyText ? `“${act.replyText}”` : act.detail}
                               </p>
                             </div>
