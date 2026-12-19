@@ -92,6 +92,7 @@ test('voice validates callback origin, suppresses provider secrets and never red
   assert.equal(service.getStatus(ctx).blockedReason, null);
   const request = { to, requestId: 'b6b29a51-6d30-42ef-bdd6-b7803134f977' };
   const first = await service.createOutboundCall(ctx, request);
+  assert.equal(sent[0].timeLimit, undefined);
   assert.equal((await service.createOutboundCall(ctx, request)).id, first.id);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].url, process.env.PUBLIC_BASE_URL + '/api/v1/voice/incoming?contextId=' + first.id);
@@ -136,6 +137,10 @@ test('public demo allows just one authorized real trial, even after an HTTP retr
   assert.equal(sent.length, 0);
   const results = await Promise.allSettled([attempt(trialKey), attempt(trialKey)]);
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  const trial = results.find(r => r.status === 'fulfilled').value;
+  assert.equal(trial.trial, true);
+  assert.match(trial.objective, /obra ficticia/);
+  assert.equal(sent[0].timeLimit, 180);
   assert.equal(sent.length, 1);
   const restarted = new VoiceService(service.prisma);
   restarted.getTwilioClient = service.getTwilioClient;
@@ -439,6 +444,43 @@ test('Live keeps both speakers and trailing transcript fragments during close', 
   assert.deepEqual(ctx.transcript.map(t => [t.role, t.text]), [
     ['assistant', 'Hola, ¿cómo estás?'], ['user', 'Sí sí'], ['user', 'Todo bien.'],
   ]);
+});
+
+test('a trial keeps listening after an audio check and a thank you, then accepts a clear goodbye', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { phone, model, ctx } = bridge(t);
+  ctx.trial = true;
+  model.open();
+  const { session } = model.sent[0];
+  assert.match(session.input[0].content[0].text, /¿Cómo les fue hoy en la obra\?/);
+  assert.match(session.instructions, /una sola pregunta por turno/);
+  model.message({ type: 'session.started' });
+  function requestEnd(id) {
+    model.message({ type: 'response.event', event: { type: 'response.output_item.done', item: {
+      type: 'function_call', name: 'end_call', call_id: id,
+      arguments: JSON.stringify({ reason: 'Despedida', summary: 'Se revisó la entrega de marcos.' }),
+    } } });
+    return JSON.parse(model.sent.at(-2).item.output).status;
+  }
+  assert.equal(requestEnd('premature'), 'continue');
+  for (const [start, delta] of [[0, 'Sí, te escucho bien.'], [3000, 'Listo, gracias.']]) {
+    model.message({ type: 'session.input_transcript.delta', delta, start_ms: start, end_ms: start + 500 });
+    assert.equal(requestEnd(String(start)), 'continue');
+  }
+  t.mock.timers.tick(61000);
+  assert.equal(phone.readyState, 1);
+  assert.equal(ctx.summary, undefined);
+  phone.message({ event: 'media', media: { payload: 'AQ==' } });
+  assert.equal(model.sent.at(-1).type, 'session.input_audio.append');
+  t.mock.timers.tick(89000);
+  assert.equal(model.sent.at(-1).type, 'session.instructions.append');
+  model.message({ type: 'session.input_transcript.delta', delta: 'Gracias, chao.', start_ms: 151000, end_ms: 152000 });
+  assert.equal(requestEnd('bye'), 'hanging_up');
+  assert.match(ctx.summary, /marcos/);
+  t.mock.timers.tick(10000);
+  assert.equal(phone.readyState, 1);
+  phone.close();
+  model.message({ type: 'session.closed', reason: 'close_requested' });
 });
 
 test('Live startup rejection and timeout terminate the call without exposing provider details', t => {

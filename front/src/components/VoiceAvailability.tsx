@@ -1,8 +1,8 @@
 import type { api } from '../lib/api';
+import { trialDurationSeconds } from '@shared/voice-trial';
+export { trialObjective } from '@shared/voice-trial';
 
 type VoiceStatus = Awaited<ReturnType<typeof api.voiceStatus>>;
-
-export const trialObjective = 'Preséntate como asistente de IA en una prueba breve, pregunta si se oye bien y despídete sin pedir información ni coordinar trabajos.';
 
 export function VoiceAvailability({ status, onTrialKey }: {
   status: VoiceStatus | null;
@@ -23,6 +23,10 @@ export function VoiceAvailability({ status, onTrialKey }: {
           onTrialKey(String(new FormData(form).get('key') ?? '').trim());
           form.reset();
         }}>
+          <p className="my-1">
+            Conversa hasta {trialDurationSeconds / 60} minutos sobre una obra ficticia.
+            Puedes hacer preguntas o despedirte en cualquier momento.
+          </p>
           <label>Llave de ensayo de un uso
             <input name="key" type="password" autoComplete="off" required
               className="w-full h-9 my-1 border rounded bg-white px-2" />

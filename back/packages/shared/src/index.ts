@@ -217,3 +217,4 @@ export * from './automations/types';
 export * from './automations/catalog';
 export * from './automations/evaluator';
 export * from './contact-phone';
+export * from './voice-trial';

@@ -14,6 +14,7 @@ import {
 import type { Request } from 'express';
 import twilio from 'twilio';
 import { z } from 'zod';
+import { trialDurationSeconds, trialObjective } from '@destraba/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { TransportModes } from '../omnichannel/transport-mode';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
@@ -41,6 +42,7 @@ export interface VoiceCallContext {
   requestedBy?: string;
   tenantId?: string;
   transportMode?: 'real' | 'sim';
+  trial?: boolean;
   tenantName: string;
   projectId?: string;
   projectName?: string;
@@ -496,7 +498,8 @@ export class VoiceService {
       tenantName: user.tenantName,
       projectId: parsed.data.projectId,
       projectName,
-      objective: parsed.data.objective?.trim() || undefined,
+      objective: parsed.data.objective?.trim() || (trial ? trialObjective : undefined),
+      trial,
       voice: parsed.data.voice || process.env.OPENAI_REALTIME_VOICE || 'coral',
       direction: 'outbound',
       to,
@@ -581,7 +584,7 @@ export class VoiceService {
         statusCallback: `${this.publicBaseUrl}/api/v1/voice/callback?contextId=${encodeURIComponent(contextId)}`,
         statusCallbackMethod: 'POST',
         statusCallbackEvent: ['completed'],
-        ...(trial && { timeLimit: 60 }),
+        ...(trial && { timeLimit: trialDurationSeconds }),
       });
 
       ctx.callSid = call.sid;

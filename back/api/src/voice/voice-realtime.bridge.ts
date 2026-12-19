@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'http';
 import type { INestApplication } from '@nestjs/common';
 import WebSocket, { WebSocketServer } from 'ws';
 import { z } from 'zod';
+import { trialDurationSeconds, trialObjective } from '@destraba/shared';
 import { VoiceService, type VoiceCallContext } from './voice.service';
 
 const END_CALL_TOOL = {
@@ -30,16 +31,41 @@ const END_CALL_TOOL = {
 
 const endCallArgs = z.object({ reason: z.string().trim().min(1), summary: z.string().trim().min(1) });
 
+const trialClosingRule =
+  'Solo cierra si la persona se despide claramente o pide cortar. El silencio, confirmar que escucha, decir «listo» o dar las gracias por sí solos no son una despedida.';
+
+// A sound check or an acknowledgement alone must never end the demo.
+const acknowledgements = new Set([
+  'sí', 'si', 'ok', 'ya', 'listo', 'gracias', 'muchas', 'perfecto', 'dale', 'bien',
+  'te', 'se', 'oye', 'oigo', 'escucho', 'escucha', 'fuerte', 'y', 'claro', 'hola',
+]);
+
+function isAcknowledgement(reply: string) {
+  const words = reply.toLowerCase().match(/\p{L}+/gu) ?? [];
+  return words.every(word => acknowledgements.has(word));
+}
+
 function buildSystemInstructions(ctx?: VoiceCallContext): string {
   const base = [
     'Eres el asistente de voz de Destraba, una plataforma chilena de gestión de obras y destrabe de proyectos de construcción.',
     'Habla siempre en español natural de Chile, con tono profesional, claro, cordial y conciso (respuestas breves de 1 o 2 frases, ideales para teléfono).',
     'Ayuda a recopilar estado de avance, bloqueos, permisos o coordinaciones en obra.',
-    'Cuando la persona se despida o pida terminar, delega el cierre al asistente de apoyo. Tras su confirmación, resume lo acordado y despídete en una sola frase breve.',
+    'Cuando la persona se despida o pida terminar, delega el cierre al asistente de apoyo.',
+    ctx?.trial
+      ? 'Tras confirmar el cierre di solo «Gracias por tu tiempo, ¡chao!». No repitas el resumen.'
+      : 'Tras su confirmación, resume lo acordado y despídete en una sola frase breve.',
     'No delegues otras tareas ni anuncies el proceso de cierre.',
   ];
 
-  if (ctx?.tenantName) {
+  if (ctx?.trial) {
+    base.push(
+      'Es un ensayo con datos ficticios. No solicites datos privados ni hagas gestiones reales.',
+      'Haz una sola pregunta por turno y espera la respuesta. Escucha, responde sus preguntas y adapta la siguiente pregunta a lo que te cuente.',
+      'Explora qué avanzó, qué le falta y cómo podría resolverlo. Si no hay bloqueos, pregunta por el siguiente hito.',
+      'Resume la propuesta y pide que la corrija o confirme. Espera su respuesta antes de ofrecer hablar de otro tema.',
+      trialClosingRule,
+    );
+  } else if (ctx?.tenantName) {
     base.push(`Constructora / organización: ${ctx.tenantName}.`);
   }
   if (ctx?.projectName) {
@@ -53,6 +79,12 @@ function buildSystemInstructions(ctx?: VoiceCallContext): string {
 }
 
 function buildGreetingPrompt(ctx?: VoiceCallContext): string {
+  if (ctx?.trial) {
+    const opening = !ctx.objective || ctx.objective === trialObjective
+      ? 'Pregunta «¿Cómo les fue hoy en la obra?»'
+      : 'Haz una pregunta abierta sobre el objetivo de la llamada sin leer las instrucciones.';
+    return `Preséntate como asistente de IA de Destraba e invita a simular una obra ficticia. ${opening}`;
+  }
   if (ctx?.objective) {
     const projectPart = ctx.projectName ? ` por la obra ${ctx.projectName}` : '';
     return `Saluda en una frase corta presentándote como el asistente de voz de Destraba${projectPart} e introduce el motivo de la llamada: ${ctx.objective}`;
@@ -129,6 +161,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
     let closeTimer: NodeJS.Timeout | undefined;
     let hangupTimer: NodeJS.Timeout | undefined;
     let quietTimer: NodeJS.Timeout | undefined;
+    let wrapUpTimer: NodeJS.Timeout | undefined;
     let pendingMark: string | undefined;
     let markNumber = 0;
     let ending = false;
@@ -142,6 +175,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
       clearTimeout(closeTimer);
       clearTimeout(hangupTimer);
       clearTimeout(quietTimer);
+      clearTimeout(wrapUpTimer);
     }
 
     function finishSession() {
@@ -205,10 +239,15 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
               instructions: [
                 'Solo gestiona el cierre de llamadas. Si el interlocutor se despide o pide terminar, usa end_call una sola vez.',
                 'Resume en español solo lo conversado, incluidos acuerdos, avances y bloqueos.',
-                'Al recibir el resultado, confirma el cierre e indica al asistente de voz que se despida brevemente.',
+                'Cuando end_call devuelva hanging_up, confirma el cierre e indica al asistente de voz que se despida brevemente.',
+                ...(callContext.trial ? [
+                  trialClosingRule,
+                  'Guarda el resumen solo en la herramienta. No lo repitas en voz alta.',
+                  'Si recibes continue, deja que siga la conversación sin volver a intentar el cierre.',
+                ] : []),
                 'Si la persona quiere seguir hablando, no cierres la llamada.',
               ].join(' '),
-              tools: [END_CALL_TOOL],
+              tools: [callContext.trial ? { ...END_CALL_TOOL, description: trialClosingRule } : END_CALL_TOOL],
               tool_choice: 'auto',
               parallel_tool_calls: false,
             },
@@ -229,8 +268,23 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
       if (connection.readyState === WebSocket.OPEN) connection.close();
     }
 
+    function replyToEndCall(callId: string, status: 'continue' | 'hanging_up') {
+      send({
+        type: 'response.item.create',
+        item: { type: 'function_call_output', call_id: callId, output: JSON.stringify({ status }) },
+      });
+      send({ type: 'response.create' });
+    }
+
     function handleEndCall(callId: string, args: string) {
       if (ending || !callId) return;
+      if (callContext.trial) {
+        const lastReply = [...callContext.transcript].reverse().find(t => t.role === 'user')?.text;
+        if (!lastReply || isAcknowledgement(lastReply)) {
+          replyToEndCall(callId, 'continue');
+          return;
+        }
+      }
       const result = endCallArgs.safeParse(JSON.parse(args));
       if (!result.success) {
         log('tool.invalid_end_call');
@@ -242,16 +296,8 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
         endedReason: result.data.reason,
       });
       log('tool.end_call');
-      send({
-        type: 'response.item.create',
-        item: {
-          type: 'function_call_output',
-          call_id: callId,
-          output: JSON.stringify({ status: 'hanging_up' }),
-        },
-      });
-      send({ type: 'response.create' });
-      hangupTimer = setTimeout(() => void hangup('safety_timeout'), 9000);
+      replyToEndCall(callId, 'hanging_up');
+      hangupTimer = setTimeout(() => void hangup('safety_timeout'), callContext.trial ? 18_000 : 9000);
     }
 
     function forwardAudio(payload: string) {
@@ -292,6 +338,15 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
             clearTimeout(startupTimer);
             phase = 'active';
             log('session.started');
+            if (callContext.trial) {
+              wrapUpTimer = setTimeout(() => {
+                if (phase !== 'active' || ending || live.readyState !== WebSocket.OPEN) return;
+                send({
+                  type: 'session.instructions.append',
+                  content: 'Quedan menos de 30 segundos de ensayo. Avisa que queda poco tiempo, resume lo conversado y pregunta si desea agregar algo antes de cerrar.',
+                });
+              }, (trialDurationSeconds - 30) * 1000);
+            }
             for (const audio of earlyAudio) appendAudio(audio);
             earlyAudio.length = 0;
             break;
