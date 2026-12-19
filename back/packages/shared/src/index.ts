@@ -90,6 +90,66 @@ export const WaSendSchema = z.object({
   projectId: z.string().trim().min(1).optional(),
 });
 
+export const WA_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+
+export type WaMediaKind = 'image' | 'audio' | 'document';
+
+const WA_MEDIA_MIME_MAP: Record<string, { kind: WaMediaKind; ext: string }> = {
+  'image/jpeg': { kind: 'image', ext: '.jpg' },
+  'image/jpg': { kind: 'image', ext: '.jpg' },
+  'image/png': { kind: 'image', ext: '.png' },
+  'image/webp': { kind: 'image', ext: '.webp' },
+  'image/gif': { kind: 'image', ext: '.gif' },
+  'audio/ogg': { kind: 'audio', ext: '.ogg' },
+  'audio/mpeg': { kind: 'audio', ext: '.mp3' },
+  'audio/mp3': { kind: 'audio', ext: '.mp3' },
+  'audio/mp4': { kind: 'audio', ext: '.m4a' },
+  'audio/m4a': { kind: 'audio', ext: '.m4a' },
+  'audio/wav': { kind: 'audio', ext: '.wav' },
+  'audio/x-wav': { kind: 'audio', ext: '.wav' },
+  'audio/webm': { kind: 'audio', ext: '.webm' },
+  'audio/aac': { kind: 'audio', ext: '.aac' },
+  'application/pdf': { kind: 'document', ext: '.pdf' },
+};
+
+export function classifyWaMediaMime(
+  rawMime: string,
+): { kind: WaMediaKind; mimetype: string; ext: string } | null {
+  const normalized = rawMime.split(';')[0]?.trim().toLowerCase() || '';
+  const match = WA_MEDIA_MIME_MAP[normalized];
+  if (!match) return null;
+  const canonicalMime =
+    normalized === 'image/jpg'
+      ? 'image/jpeg'
+      : normalized === 'audio/mp3'
+        ? 'audio/mpeg'
+        : normalized === 'audio/m4a'
+          ? 'audio/mp4'
+          : normalized === 'audio/x-wav'
+            ? 'audio/wav'
+            : normalized;
+  return { kind: match.kind, mimetype: canonicalMime, ext: match.ext };
+}
+
+export interface WaInboundMedia {
+  kind: WaMediaKind;
+  mimetype: string;
+  filename?: string;
+  dataBase64: string;
+  filesize: number;
+}
+
+export interface WaMediaMetadata {
+  kind: WaMediaKind;
+  mimetype: string;
+  filename: string;
+  filesize: number;
+  caption?: string;
+  aiText?: string;
+  aiStatus: 'COMPLETED' | 'SKIPPED' | 'FAILED';
+  aiModel?: string;
+}
+
 export interface WaInboundJob {
   projectCode?: string;
   externalId: string;
@@ -98,7 +158,15 @@ export interface WaInboundJob {
   isGroup: boolean;
   author?: string;
   body: string;
+  media?: WaInboundMedia;
   timestampIso: string;
+}
+
+export interface WaOutboundMedia {
+  kind: WaMediaKind;
+  mimetype: string;
+  filename?: string;
+  dataBase64: string;
 }
 
 export interface WaOutboundJob {
@@ -106,7 +174,9 @@ export interface WaOutboundJob {
   tenantId: string;
   projectId?: string;
   to: string;
+  chatId?: string;
   message: string;
+  media?: WaOutboundMedia;
   requestedByUserId: string;
 }
 

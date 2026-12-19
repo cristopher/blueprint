@@ -136,3 +136,105 @@ test('an inbound project code is resolved only inside the account owner', async 
   await assert.rejects(service.handleInbound({ ...incoming, projectCode: 'unknown' }));
   assert.equal(saved.length, 1);
 });
+
+test('stores image, audio and PDF media with AI analysis and serves them with tenant/project isolation', async t => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-media-test-'));
+  const prevMediaPath = process.env.WA_MEDIA_PATH;
+  process.env.WA_MEDIA_PATH = mediaDir;
+  t.after(() => {
+    if (prevMediaPath === undefined) delete process.env.WA_MEDIA_PATH;
+    else process.env.WA_MEDIA_PATH = prevMediaPath;
+    fs.rmSync(mediaDir, { recursive: true, force: true });
+  });
+
+  const aiCalls = [];
+  const aiMock = {
+    analyzeMedia: async (input) => {
+      aiCalls.push({ kind: input.kind, mimetype: input.mimetype, filename: input.filename, caption: input.caption });
+      if (input.kind === 'image') return { status: 'COMPLETED', text: 'Acopio de fierro sin segregación.', model: 'gpt-4o-mini' };
+      if (input.kind === 'audio') return { status: 'COMPLETED', text: 'Faltan 15 WC en torre A.', model: 'gpt-4o-mini-transcribe' };
+      return { status: 'COMPLETED', text: 'Guía 412 por 20 unidades de WC.', model: 'gpt-4o-mini' };
+    },
+  };
+
+  const { service, saved } = setup();
+  service.aiService = aiMock;
+  service.prisma.project.findFirst = async () => ({ id: 'proj-1' });
+  const storedEvents = [];
+  service.prisma.siteEvent.findUnique = async ({ where }) =>
+    storedEvents.find(e => e.externalId === where.tenantId_channel_externalId.externalId) || null;
+  service.prisma.siteEvent.upsert = async ({ create }) => {
+    const row = { id: `evt-${storedEvents.length + 1}`, ...create };
+    storedEvents.push(row);
+    saved.push(create);
+    return row;
+  };
+  service.prisma.siteEvent.findMany = async () => storedEvents;
+  service.prisma.siteEvent.findFirst = async ({ where }) =>
+    storedEvents.find(e =>
+      e.id === where.id &&
+      e.tenantId === where.tenantId &&
+      (!where.projectId || where.projectId.in.includes(e.projectId)),
+    ) || null;
+
+  const imgBytes = Buffer.from('fake-jpeg-bytes');
+  await service.handleInbound({
+    ...incoming,
+    projectCode: 'CORD-01',
+    externalId: 'wa-img-1',
+    body: 'Revisa este acopio',
+    media: { kind: 'image', mimetype: 'image/jpeg', filename: 'acopio.jpg', dataBase64: imgBytes.toString('base64'), filesize: imgBytes.length },
+  });
+  // Duplicate delivery must not re-run AI or duplicate files.
+  await service.handleInbound({
+    ...incoming,
+    projectCode: 'CORD-01',
+    externalId: 'wa-img-1',
+    body: 'Revisa este acopio',
+    media: { kind: 'image', mimetype: 'image/jpeg', filename: 'acopio.jpg', dataBase64: imgBytes.toString('base64'), filesize: imgBytes.length },
+  });
+
+  const audioBytes = Buffer.from('fake-ogg-bytes');
+  await service.handleInbound({
+    ...incoming,
+    projectCode: 'CORD-01',
+    externalId: 'wa-aud-1',
+    body: '',
+    media: { kind: 'audio', mimetype: 'audio/ogg', dataBase64: audioBytes.toString('base64'), filesize: audioBytes.length },
+  });
+
+  const pdfBytes = Buffer.from('%PDF-1.4 test');
+  await service.handleInbound({
+    ...incoming,
+    projectCode: 'CORD-01',
+    externalId: 'wa-pdf-1',
+    body: 'Adjunto guía',
+    media: { kind: 'document', mimetype: 'application/pdf', filename: 'guia.pdf', dataBase64: pdfBytes.toString('base64'), filesize: pdfBytes.length },
+  });
+
+  assert.equal(aiCalls.length, 3);
+  assert.equal(saved.length, 3);
+  assert.match(saved[0].rawText, /Revisa este acopio/);
+  assert.match(saved[0].rawText, /Acopio de fierro sin segregación/);
+  assert.match(saved[1].rawText, /Faltan 15 WC en torre A/);
+  assert.match(saved[2].rawText, /Guía 412 por 20 unidades de WC/);
+
+  // Public listMessages strips internal storageKey
+  const listed = await service.listMessages(admin);
+  assert.equal(listed[0].extractedJson.media.storageKey, undefined);
+  assert.equal(listed[0].extractedJson.media.aiText, 'Acopio de fierro sin segregación.');
+
+  // Authorized admin and assigned member can download the image
+  const file = await service.getMediaFile(admin, 'evt-1');
+  assert.equal(file.mimetype, 'image/jpeg');
+  assert.deepEqual(file.buffer, imgBytes);
+  const memberFile = await service.getMediaFile({ ...member, projectRoles: [{ projectId: 'proj-1' }] }, 'evt-1');
+  assert.deepEqual(memberFile.buffer, imgBytes);
+
+  // Other tenant and unassigned member are denied (404)
+  await assert.rejects(service.getMediaFile(other, 'evt-1'), { status: 404 });
+  await assert.rejects(service.getMediaFile({ ...member, projectRoles: [{ projectId: 'other-proj' }] }, 'evt-1'), { status: 404 });
+});

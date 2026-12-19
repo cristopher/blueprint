@@ -88,11 +88,22 @@ export interface WaStatusResponse {
   updatedAt: string | null;
 }
 
+export interface WaMediaInfo {
+  kind: 'image' | 'audio' | 'document';
+  mimetype: string;
+  filename: string;
+  filesize: number;
+  caption?: string;
+  aiText?: string;
+  aiStatus: 'COMPLETED' | 'SKIPPED' | 'FAILED';
+  aiModel?: string;
+}
+
 export interface WaMessageItem {
   id: string;
   channel: string;
   senderRef: string;
-  extractedJson?: { chatName?: string } | null;
+  extractedJson?: { chatName?: string; media?: WaMediaInfo } | null;
   senderName: string | null;
   rawText: string;
   capturedAt: string;
@@ -196,10 +207,10 @@ async function rotateTokens(session: Session, signal: AbortSignal) {
   return renewed.accessToken as string;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function fetchAuthorized(path: string, options: RequestInit = {}, defaultHeaders: Record<string, string> = {}): Promise<{ res: Response; signal: AbortSignal }> {
   const session = currentSession();
   const signal = options.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal;
-  const headers = { 'Content-Type': 'application/json', ...options.headers };
+  const headers = { ...defaultHeaders, ...options.headers };
   const send = (token?: string) => {
     signal.throwIfAborted();
     currentSession();
@@ -224,7 +235,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     }
     if (access) res = await send(access);
   }
+  return { res, signal };
+}
 
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const { res, signal } = await fetchAuthorized(path, options, { 'Content-Type': 'application/json' });
   const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
   signal.throwIfAborted();
   currentSession();
@@ -233,6 +248,21 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new Error(message || 'No se pudo completar la solicitud.');
   }
   return data as T;
+}
+
+async function requestBlob(path: string, options: RequestInit = {}): Promise<Blob> {
+  const { res, signal } = await fetchAuthorized(path, options);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    signal.throwIfAborted();
+    currentSession();
+    const message = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+    throw new Error(message || 'No se pudo descargar el archivo.');
+  }
+  const blob = await res.blob();
+  signal.throwIfAborted();
+  currentSession();
+  return blob;
 }
 
 export const api = {
@@ -285,6 +315,8 @@ export const api = {
   ) => request(`/users/${userId}/roles`, { method: 'PATCH', body: JSON.stringify(payload) }),
   waStatus: (signal?: AbortSignal) => request<WaStatusResponse>('/whatsapp/status', { signal }),
   waMessages: (signal?: AbortSignal) => request<WaMessageItem[]>('/whatsapp/messages', { signal }),
+  waMediaBlob: (eventId: string, signal?: AbortSignal) =>
+    requestBlob(`/whatsapp/messages/${encodeURIComponent(eventId)}/media`, { signal }),
   waSendStatus: (jobId: string, signal?: AbortSignal) =>
     request<{ status: 'SENT' | 'FAILED' | 'PENDING' }>(`/whatsapp/send/${jobId}`, { signal }),
   waSend: (to: string, message: string, projectId?: string) =>

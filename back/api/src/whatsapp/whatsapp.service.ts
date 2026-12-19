@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import {
   BadRequestException,
   ForbiddenException,
@@ -6,22 +9,60 @@ import {
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
 import {
+  classifyWaMediaMime,
   getWaConfig,
+  WA_MEDIA_MAX_BYTES,
   WA_QUEUES,
   WaSendSchema,
   WaStatusSchema,
   type WaInboundJob,
+  type WaMediaKind,
+  type WaMediaMetadata,
   type WaOutboundJob,
   type WaStatus,
 } from '@destraba/shared';
-import { EventChannel } from '@destraba/database';
+import { EventChannel, type Prisma } from '@destraba/database';
+import { AiService } from '../ai/ai.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
+
+interface StoredMediaMetadata extends WaMediaMetadata {
+  storageKey: string;
+}
+
+const MEDIA_LABELS: Record<WaMediaKind, { aiPrefix: string; fallback: string; defaultBase: string }> = {
+  image: {
+    aiPrefix: 'Descripción IA de imagen',
+    fallback: '[Imagen recibida]',
+    defaultBase: 'imagen',
+  },
+  audio: {
+    aiPrefix: 'Transcripción de audio',
+    fallback: '[Audio recibido]',
+    defaultBase: 'audio',
+  },
+  document: {
+    aiPrefix: 'Resumen IA de PDF',
+    fallback: '[Documento PDF recibido]',
+    defaultBase: 'documento',
+  },
+};
+
+function sanitizeDisplayFilename(raw: string | undefined, defaultBase: string, ext: string): string {
+  const cleaned = (raw || '')
+    .replace(/[/\\?%*:|"<>]/g, '_')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  if (!cleaned) return `${defaultBase}${ext}`;
+  return cleaned.toLowerCase().endsWith(ext) ? cleaned : `${cleaned}${ext}`;
+}
 
 @Injectable()
 export class WhatsappService implements OnModuleInit, OnModuleDestroy {
@@ -31,7 +72,21 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private outboundQueue: Queue<WaOutboundJob>;
   private inboundWorker: Worker<WaInboundJob>;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly aiService?: AiService,
+  ) {}
+
+  private getMediaRoot() {
+    return path.resolve(process.env.WA_MEDIA_PATH || '.wa_media');
+  }
+
+  private resolveSafeMediaPath(storageKey: string): string | null {
+    if (!storageKey || storageKey.includes('\0') || path.isAbsolute(storageKey)) return null;
+    const root = this.getMediaRoot();
+    const resolved = path.resolve(root, storageKey);
+    return resolved.startsWith(root + path.sep) ? resolved : null;
+  }
 
   onModuleInit() {
     const { redisUrl, prefix } = this.config;
@@ -93,6 +148,76 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     }) : null;
     const channel = msg.isGroup ? EventChannel.WHATSAPP_GROUP : EventChannel.WHATSAPP_DM;
 
+    if (typeof this.prisma.siteEvent.findUnique === 'function') {
+      const existing = await this.prisma.siteEvent.findUnique({
+        where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
+        select: { id: true },
+      });
+      if (existing) return;
+    }
+
+    let rawText = msg.body || '';
+    let storedMedia: StoredMediaMetadata | undefined;
+
+    if (msg.media) {
+      const classified = classifyWaMediaMime(msg.media.mimetype);
+      const buffer = classified ? Buffer.from(msg.media.dataBase64, 'base64') : null;
+      if (classified && buffer && buffer.length > 0 && buffer.length <= WA_MEDIA_MAX_BYTES) {
+        const labels = MEDIA_LABELS[classified.kind];
+        const filename = sanitizeDisplayFilename(msg.media.filename, labels.defaultBase, classified.ext);
+        const storageKey = `${tenantId}/${randomUUID()}${classified.ext}`;
+        const targetPath = this.resolveSafeMediaPath(storageKey);
+        if (!targetPath) throw new Error('Ruta de almacenamiento multimedia inválida.');
+
+        await fs.mkdir(path.dirname(targetPath), { recursive: true });
+        await fs.writeFile(targetPath, buffer);
+
+        const caption = msg.body?.trim() || undefined;
+        const analysis = this.aiService
+          ? await this.aiService.analyzeMedia({
+              kind: classified.kind,
+              mimetype: classified.mimetype,
+              buffer,
+              filename,
+              caption,
+            })
+          : { status: 'SKIPPED' as const };
+
+        if (caption && analysis.text) {
+          rawText = `${caption}\n\n[${labels.aiPrefix}]: ${analysis.text}`;
+        } else if (analysis.text) {
+          rawText = `[${labels.aiPrefix}]: ${analysis.text}`;
+        } else if (caption) {
+          rawText = `${caption}\n\n${labels.fallback}`;
+        } else {
+          rawText = labels.fallback;
+        }
+
+        storedMedia = {
+          kind: classified.kind,
+          mimetype: classified.mimetype,
+          filename,
+          filesize: buffer.length,
+          storageKey,
+          ...(caption ? { caption } : {}),
+          ...(analysis.text ? { aiText: analysis.text } : {}),
+          aiStatus: analysis.status,
+          ...(analysis.model ? { aiModel: analysis.model } : {}),
+        };
+      }
+    }
+
+    if (!rawText.trim() && !storedMedia) return;
+
+    const extracted: Record<string, unknown> = {};
+    if (msg.isGroup) {
+      extracted.chatId = msg.from;
+      extracted.chatName = msg.chatName;
+    }
+    if (storedMedia) {
+      extracted.media = storedMedia;
+    }
+
     await this.prisma.siteEvent.upsert({
       where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
       update: {},
@@ -103,11 +228,47 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         externalId: msg.externalId,
         senderRef,
         senderName: matchedUser?.fullName || (msg.isGroup ? senderRef : msg.chatName) || senderRef,
-        extractedJson: msg.isGroup ? { chatId: msg.from, chatName: msg.chatName } : undefined,
-        rawText: msg.body,
+        extractedJson: Object.keys(extracted).length > 0 ? (extracted as Prisma.InputJsonObject) : undefined,
+        rawText,
         capturedAt: new Date(msg.timestampIso),
       },
     });
+
+    this.logger.log(
+      `Mensaje WA guardado (${channel}) de ${senderRef}` +
+        (storedMedia ? ` [${storedMedia.kind}, IA=${storedMedia.aiStatus}]` : ' [texto]'),
+    );
+
+    if (process.env.WA_ECHO_AI_TEST === 'true') {
+      const state = await this.readStatus().catch(() => null);
+      if (state?.status === 'CONNECTED' && state.sessionId) {
+        const echoPrefix = storedMedia
+          ? `Eco IA (${storedMedia.kind} · ${storedMedia.filename}):`
+          : 'Eco recibido:';
+        const echoText = `${echoPrefix}\n${rawText}`;
+        await this.outboundQueue.add('send-wa-echo', {
+          tenantId,
+          projectId,
+          sessionId: state.sessionId,
+          to: digits || '0',
+          chatId: msg.from,
+          message: echoText,
+          ...(msg.media && storedMedia
+            ? {
+                media: {
+                  kind: storedMedia.kind,
+                  mimetype: storedMedia.mimetype,
+                  filename: storedMedia.filename,
+                  dataBase64: msg.media.dataBase64,
+                },
+              }
+            : {}),
+          requestedByUserId: 'wa-echo-test',
+        }).catch((err: Error) => {
+          this.logger.warn(`No se pudo encolar eco WA para ${msg.from}: ${err.message}`);
+        });
+      }
+    }
   }
 
   private canSend(ctx: AuthUserContext) {
@@ -195,7 +356,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   }
 
   async listMessages(ctx: AuthUserContext) {
-    return this.prisma.siteEvent.findMany({
+    const rows = await this.prisma.siteEvent.findMany({
       where: {
         tenantId: ctx.tenantId,
         projectId: ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined,
@@ -204,5 +365,47 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       orderBy: { capturedAt: 'desc' },
       take: 30,
     });
+    if (!Array.isArray(rows)) return rows;
+    return rows.map((row) => {
+      const extracted = row.extractedJson as { chatId?: string; chatName?: string; media?: StoredMediaMetadata } | null;
+      if (!extracted?.media) return row;
+      const { storageKey: _hidden, ...publicMedia } = extracted.media;
+      return {
+        ...row,
+        extractedJson: {
+          ...extracted,
+          media: publicMedia,
+        },
+      };
+    });
+  }
+
+  async getMediaFile(ctx: AuthUserContext, eventId: string) {
+    const event = await this.prisma.siteEvent.findFirst({
+      where: {
+        id: eventId,
+        tenantId: ctx.tenantId,
+        projectId: ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined,
+        channel: { in: [EventChannel.WHATSAPP_DM, EventChannel.WHATSAPP_GROUP] },
+      },
+      select: { extractedJson: true },
+    });
+    const media = (event?.extractedJson as { media?: StoredMediaMetadata } | null)?.media;
+    if (!media?.storageKey || !media.mimetype) {
+      throw new NotFoundException('Archivo multimedia no encontrado.');
+    }
+    const targetPath = this.resolveSafeMediaPath(media.storageKey);
+    if (!targetPath) {
+      throw new NotFoundException('Archivo multimedia no encontrado.');
+    }
+    const buffer = await fs.readFile(targetPath).catch(() => null);
+    if (!buffer) {
+      throw new NotFoundException('Archivo multimedia no disponible en almacenamiento.');
+    }
+    return {
+      buffer,
+      mimetype: media.mimetype,
+      filename: media.filename || 'adjunto',
+    };
   }
 }

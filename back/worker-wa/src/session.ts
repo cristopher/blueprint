@@ -1,11 +1,45 @@
 import { randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
-import { MessageAck, type Client, type Message } from 'whatsapp-web.js';
-import { WaSendSchema, type WaInboundJob, type WaOutboundJob, type WaStatus } from '@destraba/shared';
+import { MessageAck, MessageMedia, type Client, type Message } from 'whatsapp-web.js';
+import {
+  classifyWaMediaMime,
+  WA_MEDIA_MAX_BYTES,
+  WaSendSchema,
+  type WaInboundJob,
+  type WaInboundMedia,
+  type WaOutboundJob,
+  type WaStatus,
+} from '@destraba/shared';
 
 async function inboundMessage(client: Client, msg: Message): Promise<WaInboundJob | null> {
-  if (msg.fromMe || msg.isStatus || msg.broadcast || !msg.body?.trim() ||
-      !/@(g\.us|c\.us|lid)$/.test(msg.from)) return null;
+  const text = msg.body?.trim() || '';
+  if (msg.fromMe || msg.isStatus || msg.broadcast || !/@(g\.us|c\.us|lid)$/.test(msg.from)) {
+    return null;
+  }
+  if (!text && !msg.hasMedia) return null;
+
+  let media: WaInboundMedia | undefined;
+  if (msg.hasMedia) {
+    const downloaded = await msg.downloadMedia().catch(() => null);
+    if (downloaded?.data && downloaded.mimetype) {
+      const classified = classifyWaMediaMime(downloaded.mimetype);
+      const filesize = Buffer.byteLength(downloaded.data, 'base64');
+      if (classified && filesize > 0 && filesize <= WA_MEDIA_MAX_BYTES) {
+        media = {
+          kind: classified.kind,
+          mimetype: classified.mimetype,
+          filename: downloaded.filename || undefined,
+          dataBase64: downloaded.data,
+          filesize,
+        };
+      } else if (!classified) {
+        console.warn(`[worker-wa] Adjunto omitido por tipo no soportado: ${downloaded.mimetype}`);
+      } else {
+        console.warn(`[worker-wa] Adjunto omitido por tamaño (${filesize} bytes).`);
+      }
+    }
+  }
+  if (!text && !media) return null;
 
   // Missing contact/chat metadata must not discard the message.
   const chat = await msg.getChat().catch(() => null);
@@ -21,7 +55,8 @@ async function inboundMessage(client: Client, msg: Message): Promise<WaInboundJo
     chatName: chat?.name || msg.from,
     isGroup,
     author: isGroup ? sender : undefined,
-    body: msg.body,
+    body: msg.body || '',
+    ...(media ? { media } : {}),
     timestampIso: new Date(msg.timestamp ? msg.timestamp * 1000 : Date.now()).toISOString(),
   };
 }
@@ -127,17 +162,44 @@ export class WhatsappSession {
     if (!client || !job.sessionId || this.state.sessionId !== job.sessionId) {
       throw new Error('La sesión de WhatsApp ya no está conectada.');
     }
-    const { to, message } = WaSendSchema.parse(job);
-    const address = await client.getNumberId(to);
-    if (!address?._serialized) throw new Error('El número no está registrado en WhatsApp.');
+    let chatId: string;
+    let message: string;
+    if (job.chatId && /@(g\.us|c\.us|lid)$/.test(job.chatId)) {
+      chatId = job.chatId;
+      message = job.message.trim().slice(0, 4000);
+      if (!message && !job.media) throw new Error('Mensaje vacío.');
+    } else {
+      const parsed = WaSendSchema.parse(job);
+      message = parsed.message;
+      const address = await client.getNumberId(parsed.to);
+      if (!address?._serialized) throw new Error('El número no está registrado en WhatsApp.');
+      chatId = address._serialized;
+    }
     if (this.state.sessionId !== job.sessionId) throw new Error('La sesión de WhatsApp cambió.');
-    const sent = await client.sendMessage(address._serialized, message, {
-      sendSeen: false,
-      waitUntilMsgSent: true,
-    });
+
+    let sent;
+    if (job.media) {
+      const media = new MessageMedia(job.media.mimetype, job.media.dataBase64, job.media.filename);
+      if (job.media.kind === 'audio') {
+        await client.sendMessage(chatId, media, { sendSeen: false, waitUntilMsgSent: true });
+        sent = await client.sendMessage(chatId, message, { sendSeen: false, waitUntilMsgSent: true });
+      } else {
+        sent = await client.sendMessage(chatId, media, {
+          caption: message || undefined,
+          sendSeen: false,
+          waitUntilMsgSent: true,
+        });
+      }
+    } else {
+      sent = await client.sendMessage(chatId, message, {
+        sendSeen: false,
+        waitUntilMsgSent: true,
+      });
+    }
     if (!sent?.id?._serialized || sent.ack === MessageAck.ACK_ERROR) {
       throw new Error('WhatsApp no confirmó el envío.');
     }
+    console.log(`[worker-wa] Enviado a ${chatId}${job.media ? ` (${job.media.kind})` : ''}`);
   }
 
   async stop() {

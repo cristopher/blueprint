@@ -96,3 +96,23 @@ test('a stale tab cannot post, consume a late inbox response or clear another lo
   clearTokens();
   assert.equal(other.getAccessToken(), 'andes');
 });
+
+test('authenticated media download renews expired access token and returns blob', async (t) => {
+  const mediaTab = await openTab('media');
+  mediaTab.setTokens('expired', 'refresh-media');
+  t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    if (url.endsWith('/auth/refresh')) {
+      return Response.json({ accessToken: 'fresh', refreshToken: 'rotated-media' });
+    }
+    if (headers.Authorization !== 'Bearer fresh') {
+      return Response.json({}, { status: 401 });
+    }
+    return new Response(new Uint8Array([1, 2, 3]), {
+      status: 200,
+      headers: { 'Content-Type': 'image/jpeg' },
+    });
+  });
+  const blob = await mediaTab.api.waMediaBlob('evt-1');
+  assert.equal(blob.size, 3);
+  assert.equal(blob.type, 'image/jpeg');
+});

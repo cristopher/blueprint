@@ -51,7 +51,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
   * `POST /api/v1/ai/classify` — clasificación estructurada de avisos de obra en 4M + detección de riesgo crítico HSE (`generateObject` + Zod).
 * **Conexión con WhatsApp (`back/worker-wa/` + `back/api/src/whatsapp/`):**
   * `worker-wa` corre `whatsapp-web.js` en proceso separado (sin acceso a Prisma) con sesión persistida en volumen Docker, publica estado y código QR en Redis, procesa envíos de la cola BullMQ `wa-out` y reenvía mensajes entrantes a `wa-in`.
-  * `GET /api/v1/whatsapp/status`, `POST /api/v1/whatsapp/send`, `GET /api/v1/whatsapp/send/:jobId`, `GET /api/v1/whatsapp/messages`.
+  * `GET /api/v1/whatsapp/status`, `POST /api/v1/whatsapp/send`, `GET /api/v1/whatsapp/send/:jobId`, `GET /api/v1/whatsapp/messages`, `GET /api/v1/whatsapp/messages/:eventId/media`.
 * **Base de datos y semilla (`back/packages/database/`):**
   * PostgreSQL 16 + Prisma (`Tenant`, `User`, `RefreshToken`, `Project`, `ProjectBuilding`, `UserProjectRole`, `BudgetAccount`, `ResourceItem`, `InventoryStock`, `PurchaseOrder`, `SiteEvent`, `AuditLog`).
   * Semilla idempotente (`AUTO_SEED_DEMO=true`) con 2 constructoras aisladas para pruebas.
@@ -84,7 +84,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 
 ## Vincular WhatsApp
 
-Cada despliegue vincula **una cuenta de WhatsApp de trabajo a una constructora**. El worker recibe los mensajes directos y de grupo con texto o pie de foto de esa cuenta. Usa un teléfono dedicado. Evita vincular una cuenta personal o una cuenta real con los accesos de demostración habilitados.
+Cada despliegue vincula **una cuenta de WhatsApp de trabajo a una constructora**. El worker recibe mensajes directos y de grupo con texto, imágenes, audios/notas de voz y documentos PDF (hasta 10 MB) de esa cuenta. Cuando `OPENAI_API_KEY` está configurada, la API guarda el archivo en el volumen `wa_media` y genera automáticamente una descripción de imagen, transcripción de audio o resumen de PDF, dejándolo visible en la bandeja y disponible para el asistente IA. Usa un teléfono dedicado. Evita vincular una cuenta personal o una cuenta real con los accesos de demostración habilitados.
 
 1. Configura `WA_DEFAULT_TENANT_SLUG` con el identificador de una constructora activa. La semilla usa `andes`. El identificador configurado queda reservado y no puede solicitarse desde el registro público. El teléfono del remitente solo identifica a una persona dentro de esa constructora.
 2. Si el teléfono corresponde a una obra, configura `WA_PROJECT_CODE` con su código exacto, por ejemplo `CORD-01`. Los integrantes ven solo los mensajes de sus obras asignadas. Si el código queda vacío, los mensajes nuevos quedan en la bandeja de administración y operaciones. Si el código es incorrecto, el trabajo falla y se reintenta sin reasignarlo a otra obra.

@@ -1,6 +1,158 @@
 import { useEffect, useState } from 'react';
-import { MessageSquare, RefreshCw, Send } from 'lucide-react';
-import { api, type WaMessageItem, type WaStatusResponse } from '../lib/api';
+import { ExternalLink, FileText, Image as ImageIcon, MessageSquare, Mic, RefreshCw, Send, Sparkles } from 'lucide-react';
+import { api, type WaMediaInfo, type WaMessageItem, type WaStatusResponse } from '../lib/api';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const AI_SECTION_TITLE: Record<WaMediaInfo['kind'], string> = {
+  image: 'Descripción IA de imagen',
+  audio: 'Transcripción IA de audio',
+  document: 'Resumen IA del documento',
+};
+
+function WaMediaAttachment({ eventId, media }: { eventId: string; media: WaMediaInfo }) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(media.kind !== 'document');
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    if (media.kind === 'document') return;
+    const controller = new AbortController();
+    let createdUrl: string | null = null;
+    setLoading(true);
+    setLoadError(false);
+
+    api
+      .waMediaBlob(eventId, controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        createdUrl = URL.createObjectURL(blob);
+        setObjectUrl(createdUrl);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLoadError(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [eventId, media.kind]);
+
+  async function openDocument() {
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const blob = await api.waMediaBlob(eventId);
+      const url = URL.createObjectURL(blob);
+      const opened = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = media.filename;
+        link.click();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2 pt-1">
+      {media.kind === 'image' && (
+        <div>
+          {loading ? (
+            <div className="flex items-center gap-2 text-[12px] text-[#6B7280] py-2">
+              <ImageIcon className="w-4 h-4" strokeWidth={1.75} />
+              Cargando imagen...
+            </div>
+          ) : loadError || !objectUrl ? (
+            <p className="text-[12px] text-[#B42318]">No se pudo cargar la imagen adjunta.</p>
+          ) : (
+            <a href={objectUrl} target="_blank" rel="noopener noreferrer" className="inline-block">
+              <img
+                src={objectUrl}
+                alt={media.aiText || media.filename}
+                className="max-h-60 max-w-full rounded-[6px] border border-[#E2E0D8] bg-white object-contain"
+              />
+            </a>
+          )}
+        </div>
+      )}
+
+      {media.kind === 'audio' && (
+        <div className="space-y-1">
+          <div className="flex items-center gap-1.5 text-[12px] text-[#4B525E]">
+            <Mic className="w-3.5 h-3.5 text-[#1C3D8C]" strokeWidth={1.75} />
+            <span>{media.filename}</span>
+            <span className="font-numeric text-[#6B7280]">({formatBytes(media.filesize)})</span>
+          </div>
+          {loading ? (
+            <div className="text-[12px] text-[#6B7280]">Cargando audio...</div>
+          ) : loadError || !objectUrl ? (
+            <p className="text-[12px] text-[#B42318]">No se pudo cargar el audio adjunto.</p>
+          ) : (
+            <audio controls src={objectUrl} className="w-full h-9" />
+          )}
+        </div>
+      )}
+
+      {media.kind === 'document' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[6px] bg-white border border-[#E2E0D8]">
+          <div className="flex items-center gap-2 min-w-0">
+            <FileText className="w-4 h-4 shrink-0 text-[#1C3D8C]" strokeWidth={1.75} />
+            <span className="text-[13px] font-medium text-[#17191C] truncate">{media.filename}</span>
+            <span className="text-[12px] font-numeric text-[#6B7280] shrink-0">
+              {formatBytes(media.filesize)}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={openDocument}
+            className="h-8 px-2.5 rounded-[5px] border border-[#C8C5BA] bg-[#F6F5F1] hover:bg-[#EFEDE7] text-[12px] font-medium text-[#17191C] inline-flex items-center gap-1.5 disabled:opacity-60"
+          >
+            <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+            {loading ? 'Abriendo...' : 'Abrir PDF'}
+          </button>
+          {loadError && (
+            <p className="w-full text-[12px] text-[#B42318]">No se pudo abrir el documento PDF.</p>
+          )}
+        </div>
+      )}
+
+      {media.caption && (
+        <p className="text-[14px] text-[#17191C] whitespace-pre-wrap break-words">{media.caption}</p>
+      )}
+
+      {media.aiText ? (
+        <div className="px-3 py-2 rounded-[6px] bg-[#EBF0FA] border border-[#C5D4F2] space-y-1">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#1C3D8C]">
+            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>{AI_SECTION_TITLE[media.kind]}</span>
+          </div>
+          <p className="text-[13px] text-[#17191C] whitespace-pre-wrap break-words">{media.aiText}</p>
+        </div>
+      ) : (
+        <p className="text-[12px] text-[#6B7280]">
+          {media.aiStatus === 'SKIPPED'
+            ? 'Adjunto guardado sin análisis IA (configura OPENAI_API_KEY para habilitar descripciones y transcripciones).'
+            : 'Adjunto guardado. No se pudo completar el análisis IA en este momento.'}
+        </p>
+      )}
+    </div>
+  );
+}
 
 const STATUS_BADGE: Record<string, { label: string; style: string }> = {
   CONNECTED: {
@@ -282,7 +434,11 @@ export function WhatsappPanel() {
                       {new Date(m.capturedAt).toLocaleString('es-CL')}
                     </span>
                   </div>
-                  <p className="text-[14px] text-[#17191C] whitespace-pre-wrap break-words">{m.rawText}</p>
+                  {m.extractedJson?.media ? (
+                    <WaMediaAttachment eventId={m.id} media={m.extractedJson.media} />
+                  ) : (
+                    <p className="text-[14px] text-[#17191C] whitespace-pre-wrap break-words">{m.rawText}</p>
+                  )}
                 </div>
               ))}
             </div>

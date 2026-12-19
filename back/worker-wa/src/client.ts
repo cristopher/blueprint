@@ -11,6 +11,8 @@ export function createClient(clientId: string, authPath: string) {
   const authStrategy = new LocalAuth({ clientId, dataPath: authPath });
   const client = new Client({
     authStrategy,
+    userAgent:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     puppeteer: {
       headless: process.env.WA_HEADLESS !== 'false',
       handleSIGINT: false,

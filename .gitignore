@@ -3,6 +3,7 @@ dist/
 build/
 .wwebjs_auth/
 .wwebjs_cache/
+.wa_media/
 .env
 !.env.example
 *.log

@@ -147,3 +147,48 @@ test('browser startup removes only the cookie that routes WhatsApp Web to /login
   await client.authStrategy.afterBrowserInitialized();
   assert.deepEqual(removed, [route]);
 });
+
+test('downloads supported image, audio PTT and PDF attachments even without text body', async t => {
+  const { client, messages } = await setup(t);
+  client.emit('ready');
+  const sample = Buffer.from('contenido-prueba').toString('base64');
+  const base = {
+    from: '56912345678@c.us',
+    body: '',
+    hasMedia: true,
+    timestamp: 1700000000,
+    getChat: async () => ({ name: 'Terreno' }),
+  };
+
+  client.emit('message', {
+    ...base,
+    id: { _serialized: 'media:img' },
+    downloadMedia: async () => ({ mimetype: 'image/jpeg', data: sample, filename: 'foto.jpg' }),
+  });
+  client.emit('message', {
+    ...base,
+    id: { _serialized: 'media:ptt' },
+    downloadMedia: async () => ({ mimetype: 'audio/ogg; codecs=opus', data: sample }),
+  });
+  client.emit('message', {
+    ...base,
+    id: { _serialized: 'media:pdf' },
+    body: 'Guía de despacho',
+    downloadMedia: async () => ({ mimetype: 'application/pdf', data: sample, filename: 'guia-412.pdf' }),
+  });
+  client.emit('message', {
+    ...base,
+    id: { _serialized: 'media:video' },
+    downloadMedia: async () => ({ mimetype: 'video/mp4', data: sample }),
+  });
+  await setImmediate();
+
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0].media.kind, 'image');
+  assert.equal(messages[0].media.mimetype, 'image/jpeg');
+  assert.equal(messages[1].media.kind, 'audio');
+  assert.equal(messages[1].media.mimetype, 'audio/ogg');
+  assert.equal(messages[2].media.kind, 'document');
+  assert.equal(messages[2].media.filename, 'guia-412.pdf');
+  assert.equal(messages[2].body, 'Guía de despacho');
+});
