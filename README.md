@@ -97,6 +97,8 @@ El estado de conexión vence a los 30 segundos si el worker deja de actualizarlo
 
 ## Pruebas locales
 
+Para las pruebas de integración con WhatsApp e IA simulados, consulta [la guía de QA](qa/README.md).
+
 Con Node.js 22 actualizado y npm, ejecuta desde la raíz del repositorio
 
 ```bash

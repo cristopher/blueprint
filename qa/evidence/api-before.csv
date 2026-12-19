@@ -1,0 +1,96 @@
+Check,Result,Observed status or value
+Health endpoint,PASS,
+Authentication required for projects,PASS,401
+Authentication required for users,PASS,401
+Authentication required for auth/me,PASS,401
+Authentication required for whatsapp/status,PASS,401
+Authentication required for whatsapp/messages,PASS,401
+Authentication required for whatsapp/send/1,PASS,401
+Authentication required for ai/status,PASS,401
+Reject incorrect password,PASS,401
+Login admin@andes.cl,PASS,201
+Login jefe@andes.cl,PASS,201
+Login admin@litoral.cl,PASS,201
+Login qa.ui@example.test,PASS,201
+Login nuevo@example.test,PASS,201
+Login bodega@andes.cl,PASS,201
+bodega@andes.cl assigned project only,PASS,
+Login prevencion@andes.cl,PASS,201
+prevencion@andes.cl assigned project only,PASS,
+Correct dashboard counts and visibility,PASS,
+Default building and site admin on registration,PASS,
+Seven initial budget accounts on registered tenant project,FAIL,0
+Seeded budget account count,PASS,
+Inventory and remaining PO,PASS,
+"Project, building and hours persist",PASS,
+Reject duplicate tenant slug,PASS,409
+Reject duplicate registration email,PASS,409
+Create project as operations manager,PASS,201
+"Project uppercasing, zero cost and timezone",PASS,
+Duplicate project rejected as conflict,FAIL,500
+Negative project cost,PASS,400
+Blank project name and code,FAIL,201
+Member cannot create project,PASS,403
+Add building at upper floor limit,PASS,201
+Duplicate building rejected as conflict,FAIL,500
+Reject building above floor limit,PASS,400
+Member cannot add building,PASS,403
+Cross-company building prevented,PASS,404
+Member cannot edit schedule,PASS,403
+Other company cannot edit schedule,PASS,404
+Schedule accepts valid policy,PASS,200
+Reject impossible time,FAIL,200
+Reject invalid weekday,PASS,400
+Reject unknown timezone,FAIL,200
+Reject zero duration,FAIL,200
+Reject invalid holiday,FAIL,200
+Restore valid schedule,PASS,200
+Schedule readback,PASS,
+User list tenant and credentials redaction,PASS,
+Member cannot add user,PASS,403
+Manager cannot create admin,PASS,403
+Prevent foreign project assignment,PASS,400
+Create assigned member,PASS,201
+Reject duplicate email,PASS,409
+Login newuser@example.test,PASS,201
+New user restricted to their project,PASS,
+Manager cannot change roles,PASS,403
+Foreign admin cannot edit user,PASS,404
+Reassign user to project,PASS,200
+Reassignment applies to existing session,PASS,
+Deactivate member,PASS,200
+Disabled account session blocked,PASS,401
+Disabled account login blocked,PASS,401
+Reactivate member,PASS,200
+Duplicate role assignments are validation errors,FAIL,500
+No partially saved duplicate user,PASS,
+Status is no-store and private,PASS,
+Other tenant has no account,PASS,
+"DM, group and no repeated or self/status events",PASS,
+Inbox project assignment,PASS,
+Reject send member,PASS,403
+Reject send foreign,PASS,403
+Reject send foreign project,PASS,400
+Reject send blank,PASS,400
+Reject send bad phone,PASS,400
+Reject send long,PASS,400
+Enqueue as manager,PASS,201
+Pending status,PASS,
+Protect job from other user,PASS,404
+Protect job from other tenant,PASS,403
+Protect job from member,PASS,403
+Unknown job,PASS,404
+Invalid AI ask,PASS,400
+Invalid AI classification,PASS,400
+Scoped AI context specific,PASS,"{""cord"": true, ""pon"": false, ""inbox"": true, ""po"": true, ""other"": false}"
+Scoped AI context jefe@andes.cl,PASS,"{""cord"": true, ""pon"": false, ""inbox"": true, ""po"": true, ""other"": false}"
+Scoped AI context newuser@example.test,PASS,"{""cord"": false, ""pon"": true, ""inbox"": false, ""po"": false, ""other"": false}"
+Scoped AI context admin@litoral.cl,PASS,"{""cord"": false, ""pon"": false, ""inbox"": false, ""po"": false, ""other"": true}"
+Member cannot query other project,PASS,403
+Admin cannot query foreign project,PASS,400
+Classify notice,PASS,201
+HSE and category output,PASS,
+Completed status,PASS,"""SENT"""
+Only one simultaneous refresh succeeds,PASS,"[201, 401, 401]"
+Logout,PASS,201
+Logged-out refresh token blocked,PASS,401
