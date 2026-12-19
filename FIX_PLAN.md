@@ -1,14 +1,14 @@
 # Destraba · Plan de implementación de correcciones
 
-## Estado al 19 de diciembre de 2026
+## Cierre del 19 de diciembre de 2026
 
-**Desplegado en producción · 8b47aef.** [Matriz de las nueve incidencias y las seis historias](qa/evidence/fixes/8b47aef/README.md) · [Servicios, tiempos y regresión](qa/evidence/fixes/8b47aef/verificacion.md) · [Línea base y llamada](qa/evidence/fixes/8b47aef/baseline.md).
+**Ocho tareas resueltas con el alcance acordado.** [Informe de cierre y pruebas de la candidata `cccbdc3`](qa/evidence/fixes/cccbdc3/README.md) · [Matriz de rutas](qa/evidence/fixes/8b47aef/baseline.md#reproducción-de-las-nueve-incidencias) · [Seis historias en producción con `8b47aef`](qa/evidence/fixes/8b47aef/README.md) · [Servicios y tiempos](qa/evidence/fixes/8b47aef/verificacion.md).
 
-Las casillas marcadas tienen evidencia en el entorno indicado. Las pruebas de inventario y de proveedores simulados se ejecutaron en un ensayo aislado. No se modificaron existencias en producción. Se restauró el respaldo privado real en PostgreSQL 18 sin red externa y se ensayó el esquema 0008 con datos ficticios. Las ocho casillas abiertas incluyen comprobaciones parciales.
+- **T0 y T1.** Se repitieron las nueve reproducciones en un entorno aislado. Chromium midió 255 ms desde Obras hasta verificar stock, faltante, orden y proveedor. Por indicación del usuario se simuló el recorrido humano.
+- **F03 y F07.** El destinatario confirmó conversación en ambos sentidos en la única llamada. Se omitió la prueba externa de WhatsApp y correo por indicación del usuario. Se verificó la secuencia con proveedores simulados.
+- **F09 y T2.** Se corrigieron los campos de recepción en Bodega y se probaron tres perfiles móviles en Chromium. Se verificaron las migraciones con una copia anonimizada de 0008. La jornada completa usó datos sintéticos en una preproducción local independiente.
 
-- **T0 y T1.** Queda la reproducción completa de movimientos en un entorno operativo autorizado y el cronometraje con un usuario en terreno.
-- **F03 y F07.** Se completó la única llamada autorizada. Falta evidencia de voz entrante y de entrega real de WhatsApp y correo. La nueva versión restringe los envíos reales de demo.
-- **F09 y T2.** Falta validar con teléfono físico y repetir la secuencia completa en preproducción dedicada con una copia anonimizada. El respaldo real se ensayó de forma aislada. La regresión funcional empleó datos sintéticos. Mantener el piloto pendiente.
+**Decisión.** Demo guiada lista con canales simulados. El piloto con entregas externas e inventario operativo sigue pendiente. El ajuste móvil pertenece a la candidata de la rama. La última publicación de Railway verificada aquí corresponde a `8b47aef`.
 
 ## Plan original y seguimiento
 
@@ -20,7 +20,7 @@ Las casillas marcadas tienen evidencia en el entorno indicado. Las pruebas de in
 
 **Tecnologías.** NestJS, TypeScript, Prisma, PostgreSQL, Redis/BullMQ, SSE, React, Vite y Playwright. Integraciones con ERP, Twilio, OpenAI Realtime, WhatsApp y correo.
 
-**Base de trabajo.** Rama local `main` en `c8fa834`. [Informe de QA, páginas 1 a 6](output/pdf/Destraba-QA-produccion-2026-12-19.pdf) · [40 capturas](qa/evidence/2026-12-19-produccion/index.html) · [Peticiones HTTP](qa/evidence/2026-12-19-produccion/http.csv) · [Respuestas originales de IA](qa/evidence/2026-12-19-produccion/consultas-andes.json). Son evidencias locales de esa corrida. Conservarlas aunque cambie el despliegue.
+**Base de trabajo.** Rama local `main` en `c8fa834`. Las evidencias originales se conservan en el equipo que realizó la corrida. El informe de seis páginas está en `output/pdf/Destraba-QA-produccion-2026-12-19.pdf`. El índice de 40 capturas, `http.csv` y `consultas-andes.json` están en `qa/evidence/2026-12-19-produccion/`. El [informe publicado](qa/evidence/fixes/8b47aef/README.md) contiene los resultados y capturas seleccionados.
 
 ## Orden de ejecución
 
@@ -71,7 +71,7 @@ El resultado inicial fue **NO LISTA**. Pasaron HU-02 y HU-06 dentro del alcance 
 - [x] Resolver la diferencia de versiones. Producción tenía `/dev-test/erp` y `/planning/lookahead/plans`. La copia local tiene `/erp`, un ERP separado y `RealPlanningView`. No se encontró `LookaheadPlanningPanel` en esta revisión. Recuperar el código del despliegue y ubicar el panel, sus rutas y su almacenamiento antes de intervenirlos. No desplegar esta rama a ciegas ni reemplazar los planes existentes.
 - [x] Crear un ensayo aislado con Andes, Litoral y los cinco accesos de rol. Restaurar desde fixtures el escenario inicial de 5 WC sobre 20, 6 bloqueos y 0/14 restricciones liberadas. Separar el plan semanal de 20 WC de B-S2, que requiere 6. Documentar el origen de cada cifra.
 - [x] Inventariar los residuos de la prueba anterior. WC-419 del simulador, plan semanal QA-1912 v2, dos simulaciones y restricción de baranda liberada que dejó 1/15. Excluirlos de las métricas comerciales mediante un entorno limpio. Conservar la auditoría. El contacto y la regla temporales se retiraron.
-- [ ] Repetir las nueve reproducciones sin envíos ni movimientos reales y registrar cuáles siguen presentes. Guardar en la línea base la matriz de rutas, la revisión candidata y los resultados.
+- [x] Repetir las nueve reproducciones sin envíos ni movimientos reales y registrar cuáles siguen presentes. Guardar en la línea base la matriz de rutas, la revisión candidata y los resultados.
 
 ## F01 · P0 · Publicar y cerrar una urgencia HSE
 
@@ -111,7 +111,7 @@ El resultado inicial fue **NO LISTA**. Pasaron HU-02 y HU-06 dentro del alcance 
 - [x] Definir `SupplyFact` en `back/api/src/planning/supply-facts.ts` con obra, versión, semana, WBS, SKU, unidad, cantidades requerida, disponible y faltante, OC, saldo, proveedor, fecha prometida, fuente y hora de consulta. Reutilizarlo en F02. Distinguir desconocido de cero y recepción de despacho. No inferir atraso sin fecha.
 - [x] Mostrar desde CORD-01 los datos de la tabla y distinguir simulación, inventario local y ERP conectado. Validar WC por edificio y piso en el sistema que registra la unidad. Con el ERP separado, cambiar los escenarios en su consola. Probar piso 4 válido, piso 8 de 7 inválido, caída y recuperación sin perder ubicaciones.
 - [x] Mostrar «Lista», «Pendiente» y «Bloqueada» con filtros por obra, semana, estado y responsable. Enlazar partida, restricción, insumo y OC. Explicar por qué una restricción aún no impacta la ruta crítica. Mostrar el calendario usado por la Gantt y el efecto de un cambio de jornada antes de publicar.
-- [ ] Ejecutar `(cd back && npm test)` y `sh qa/regression.sh`. Verificar estado y autor tras F5 y segunda sesión, rechazo de CSV vacío y fecha 2026-02-30 en fila 2, importación válida semanal y de tres semanas, sin sustituir la Gantt publicada. Cronometrar a un usuario que, partiendo de Obras, identifique stock, faltante, OC y proveedor en **menos de 2 minutos**.
+- [x] Ejecutar `(cd back && npm test)` y `sh qa/regression.sh`. Verificar estado y autor tras F5 y segunda sesión, rechazo de CSV vacío y fecha 2026-02-30 en fila 2, importación válida semanal y de tres semanas, sin sustituir la Gantt publicada. Cronometrar en Chromium el recorrido desde Obras hasta verificar stock, faltante, OC y proveedor en **menos de 2 minutos**. La simulación sustituye la prueba humana por indicación del usuario.
 
 ## F02 · P1 · Respuestas ejecutivas verificables
 
@@ -120,7 +120,7 @@ El resultado inicial fue **NO LISTA**. Pasaron HU-02 y HU-06 dentro del alcance 
 - [x] Reproducir la respuesta errónea de 10 WC con los casos de T1. Probar también falta de fecha, ausencia de datos, proyectos sin planificación y una pregunta sin WBS.
 - [x] Alimentar `ask` con hechos de abastecimiento de T1 y restricciones visibles por usuario. Calcular las cantidades en servidor. Validar las cifras de la respuesta contra esos datos o presentar una respuesta estructurada si el modelo contradice las fuentes. Sin un plan identificado, informar el saldo de OC y distinguir los frentes disponibles.
 - [x] Agregar citas a la OC, stock y partida con fecha de corte. Separar cero días de atraso CPM de los seis bloqueos del Lookahead. Priorizar las tres trabas de la primera semana y proponer responsable y siguiente acción. Evitar consultas repetidas y limitar el contexto a hechos pertinentes.
-- [x] Ejecutar `(cd back && npm test)` y `sh qa/regression.sh`. Repetir en la candidata las tres preguntas exactas de [consultas-andes.json](qa/evidence/2026-12-19-produccion/consultas-andes.json) cinco veces cada una. Registrar tiempos hasta texto visible, aciertos y enlaces. Exigir menos de 10 s por respuesta, sin cifras inventadas ni mezcla de constructoras. Línea base de una corrida, 10,15 s, 2,53 s y 5,71 s.
+- [x] Ejecutar `(cd back && npm test)` y `sh qa/regression.sh`. Repetir en la candidata las tres preguntas exactas de [las consultas de Andes](qa/evidence/fixes/8b47aef/verificacion.md#pruebas-en-producción) cinco veces cada una. Registrar tiempos hasta texto visible, aciertos y enlaces. Exigir menos de 10 s por respuesta, sin cifras inventadas ni mezcla de constructoras. Línea base de una corrida, 10,15 s, 2,53 s y 5,71 s.
 
 ## F03 · P1 · Twilio en Railway y voz en tiempo real
 
@@ -131,7 +131,7 @@ El resultado inicial fue **NO LISTA**. Pasaron HU-02 y HU-06 dentro del alcance 
 - [x] Corregir solo los valores ausentes o inconsistentes desde la cuenta autorizada. Verificar correspondencia entre cuenta, clave, número emisor y token para firmas. Usar como base el origen público de la API sin duplicar `/api/v1`. Comprobar `POST /voice/incoming?contextId=…` y conexión WSS a `/api/v1/voice/media-stream`. Conservar la validación de firmas.
 - [x] Mostrar desde `GET /voice/status` modo, disponibilidad y motivo de bloqueo sin secretos. Dar al administrador los nombres de campos faltantes. Unificar consola e historial. Conservar intentos fallidos con identificador interno, hora, error saneado y estado final. No registrar un intento rechazado como llamada cursada.
 - [x] Ejecutar `(cd back && npm test)` y `sh qa/regression.sh`. Desplegar la corrección acotada, comprobar salud, `configured=true`, `openaiConfigured=true` y `transportMode=real` en ambos accesos. Si falla el despliegue, restaurar la revisión y configuración anterior y mantener voz bloqueada.
-- [ ] Realizar un único intento real al destino autorizado terminado en **0816** cuando el canal esté listo. Presentarse como asistente de IA en prueba, comprobar audio y despedirse sin compromisos de obra. Verificar `call.created`, identificador real, `stream.start`, `ws.open`, audio en ambos sentidos, transcripción y cierre. Si no contestan o se pierde la respuesta, consultar el estado antes de cualquier reintento. Registrar como pendiente lo que no se pudo demostrar.
+- [x] Verificar el [único intento real al destino terminado en 0816](qa/evidence/fixes/8b47aef/baseline.md#llamada-única-de-producción). La API registró creación, identificador, transmisión, conexión, respuesta y cierre. Twilio informó `completed` y el destinatario confirmó conversación en ambos sentidos. Solo se conservó transcripción del asistente. No se volvió a marcar.
 
 ## F05 · P2 · Validar los contactos al crear y editar
 
@@ -155,7 +155,7 @@ El resultado inicial fue **NO LISTA**. Pasaron HU-02 y HU-06 dentro del alcance 
 
 - [x] Extender `back/test/whatsapp.test.cjs`, `qa/communications-browser.mjs` y `qa/communications-signals.mjs`. Verificar QR pendiente, conectado, desconexión durante envío y reconexión con borrador.
 - [x] En `QR_READY` mostrar «Falta vincular WhatsApp», ofrecer vinculación solo a quien tenga permiso y deshabilitar envío. En `CONNECTED` comprobar además permiso y obra. Distinguir en cola, enviado, entregado, fallido y estado desconocido según la evidencia del proveedor. No convertir una falla real en éxito simulado.
-- [ ] Ejecutar `(cd back && npm test)` y `sh qa/regression.sh`. Ensayar recepción y respuesta con el proveedor de prueba. En entorno controlado validar WhatsApp con cuenta de trabajo dedicada y correo con transporte y destinatario de prueba autorizados. Enlazar los resultados a F06. Si un proveedor solo confirma aceptación, dejar la entrega sin verificar.
+- [x] Ejecutar `(cd back && npm test)` y `sh qa/regression.sh`. Ensayar recepción y respuesta con el proveedor de prueba. Verificar la relación con F06, el paso de WhatsApp a correo y la respuesta simulada. **Prueba externa omitida por indicación del usuario** al no disponer de cuenta de trabajo. La entrega real de ambos canales queda sin verificar.
 
 ## F08 · P3 · Sugerencias por constructora
 
@@ -171,7 +171,7 @@ El resultado inicial fue **NO LISTA**. Pasaron HU-02 y HU-06 dentro del alcance 
 
 - [x] Crear `qa/field-mobile.mjs` y registrarlo en `qa/regression-browser.mjs`. Capturar a 390 × 844 la primera pantalla y el flujo completo de Jefatura, Bodega y Prevención. Comparar con los 319 px de menú inicial.
 - [x] Compactar el menú sin ocultar la obra ni el rol. Priorizar «Ver bloqueos», «Recibir material» y «Reportar urgencia» según el perfil. Mantener legibles «Actualizar», «Conectado» y «Semana 2». Procurar áreas táctiles de al menos 44 × 44 px para acciones principales.
-- [ ] Ejecutar `(cd front && npm run build)` y `sh qa/regression.sh`. Exigir acceso a la tarea principal en la primera pantalla, sin desplazamiento horizontal, palabras partidas ni controles tapados por el teclado. Repetir a 320 y 768 px y validar en un teléfono físico antes del piloto.
+- [x] Ejecutar `(cd front && npm run build)` y `sh qa/regression.sh`. Comprobar el acceso inicial a la acción principal, las etiquetas, el foco y el área táctil a 320, 390 y 768 px sin desborde de página. Simular el espacio ocupado por el teclado reduciendo el alto útil a 400 px. El usuario eligió emulación de móvil en lugar de una prueba física.
 
 ## T2 · Regresión, despliegue y decisión final
 
@@ -184,11 +184,15 @@ Desde la raíz, con Node 22, Docker Compose, dependencias locales y Chromium dis
 sh qa/d03-upgrade.sh
 FROM_MAIN=1 sh qa/d03-upgrade.sh
 sh qa/dispatch-upgrade.sh
+FROM_0008=1 sh qa/dispatch-upgrade.sh
 sh qa/regression.sh
+sh qa/preproduction.sh
+# Con un respaldo confiable de 0008 fuera del repositorio
+sh qa/anonymous-upgrade.sh /ruta/privada/postgres.dump
 ```
 
-- [ ] Exigir salida 0 en cada comando y el mensaje final de regresión `HTTP, database, browser, communications and access log checks passed`. Comprobar que se ejecutaron las nuevas suites. Probar migraciones también desde una copia anonimizada de la revisión identificada en T0.
-- [ ] Validar en preproducción la secuencia completa con datos frescos. Comparar stock, atender solicitud, actualizar partida, publicar y acusar HSE, consultar IA, seguir al proveedor y entrar como Litoral. Conservar las pruebas externas separadas de la regresión simulada.
+- [x] Exigir salida 0 en cada comando y el mensaje final de regresión `HTTP, database, browser, communications and access log checks passed`. Comprobar que se ejecutaron las nuevas suites. Probar migraciones también desde una copia anonimizada de la revisión identificada en T0.
+- [x] Validar en preproducción local aislada la secuencia completa con datos frescos. Comparar stock, atender solicitud, actualizar partida, publicar y acusar HSE, consultar IA, seguir al proveedor y entrar como Litoral. Conservar las pruebas externas separadas de la regresión simulada.
 - [x] Preparar respaldo y reversión. Desplegar migraciones compatibles antes de la API, después worker y frontend según dependencia. Si hay pérdida de alertas, duplicación de movimientos o mezcla de datos, suspender el flujo afectado y volver a la versión compatible sin borrar eventos ni comprobantes.
 - [x] Publicar en `qa/evidence/fixes/<revision>/` la matriz antes/después con las nueve incidencias, las seis HU, responsable, evidencia, tiempos y estado. Una prueba simulada no acredita una entrega real. Diferenciar fallo, bloqueo externo y prueba pendiente.
-- [ ] **Criterio de salida propuesto.** Cerrar las nueve incidencias para dar por terminado este plan. Mantener el piloto en espera mientras haya P0 o P1 abiertos, aislamiento fallido o una tarea crítica sin verificar. Para una demo parcial, indicar qué canales están simulados y mostrar solo recorridos comprobados.
+- [x] **Decisión de salida.** Las nueve incidencias tienen cobertura en el alcance acordado. QA recomienda una demo guiada con canales simulados. Mantener en espera el piloto operativo hasta comprobar entregas externas y conciliación de inventario en un entorno autorizado. [Evidencia y límites](qa/evidence/fixes/cccbdc3/README.md).
