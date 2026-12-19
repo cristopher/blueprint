@@ -383,6 +383,7 @@ model QrPoint {
 }
 
 model PlanVersion {
+  supplyJson        Json?
   id                String   @id @default(cuid())
   tenantId          String
   projectId         String

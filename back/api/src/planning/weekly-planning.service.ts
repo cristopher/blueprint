@@ -12,7 +12,8 @@ import {
   Optional,
   forwardRef,
 } from '@nestjs/common';
-import { parseWeeklyPlan, weeklyShortages, type WeeklyPlanRow } from './weekly-import';
+import { supplyFacts } from './supply-facts';
+import { parseWeeklyPlan, weeklyBalances, type WeeklyPlanRow } from './weekly-import';
 import { PrismaService } from '../prisma/prisma.service';
 import { ErpService } from '../integrations/erp/erp.service';
 import { GovernanceService } from '../governance/governance.service';
@@ -180,16 +181,19 @@ export class WeeklyPlanningService {
       if (supply && latest._max.versionNumber !== (site.planVersions[0]?.versionNumber ?? null)) {
         throw new ConflictException('La planificación cambió durante la consulta al ERP. Vuelve a subir el archivo.');
       }
-      const shortages = supply ? supply.shortages : weeklyShortages(rows, await tx.resourceItem.findMany({
+      const balances = supply ? supply.balances : weeklyBalances(rows, await tx.resourceItem.findMany({
         where: scope, include: {
           stocks: true,
           purchaseOrders: { where: { status: 'OPEN' }, orderBy: { poNumber: 'asc' } },
         },
       }));
+      const shortages = supply ? supply.shortages : balances.filter(b => b.shortageQty > 0);
       const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, projectId, tx);
       const versionNumber = (latest._max.versionNumber ?? 0) + 1;
       const plan = await tx.planVersion.create({ data: {
         ...scope, versionNumber, authorId: ctx.userId, kind: 'WEEKLY_UPLOAD',
+        supplyJson: supplyFacts(balances, projectId, versionNumber, supply?.check.source ?? 'Bodega local',
+          supply?.check.queriedAt ?? new Date().toISOString()) as unknown as Prisma.InputJsonValue,
         label: `Planificación semanal (${file.originalname})`,
         calendarJson: project.workingHoursJson as Prisma.InputJsonValue,
         siteFixedDailyClp: project.siteFixedDailyClp,
