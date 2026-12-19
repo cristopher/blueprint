@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
     command: redis-server --appendonly yes
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -45,6 +45,9 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-destraba}:${POSTGRES_PASSWORD:-destraba_dev_pass}@postgres:5432/${POSTGRES_DB:-destraba}?schema=public
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      WA_CLIENT_ID: ${WA_CLIENT_ID:-destraba-main}
+      WA_DEFAULT_TENANT_SLUG: ${WA_DEFAULT_TENANT_SLUG:-andes}
       API_PORT: 3000
       CORS_ORIGIN: http://localhost:${WEB_PORT:-5173}
     ports:
@@ -66,12 +69,15 @@ services:
       dockerfile: worker-wa/Dockerfile
     container_name: destraba-worker-wa
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
+    init: true
     environment:
+      WA_PROJECT_CODE: ${WA_PROJECT_CODE:-}
+      WA_HEADLESS: ${WA_HEADLESS:-true}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      WA_CLIENT_ID: ${WA_CLIENT_ID:-destraba-main}
+      WA_DEFAULT_TENANT_SLUG: ${WA_DEFAULT_TENANT_SLUG:-andes}
       WA_AUTH_PATH: /app/.wwebjs_auth
     volumes:
       - wwebjs_auth:/app/.wwebjs_auth

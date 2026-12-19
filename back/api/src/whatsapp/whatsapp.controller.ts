@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Post, UseGuards } from '@nestjs/common';
 import { WhatsappService } from './whatsapp.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators';
@@ -10,8 +10,9 @@ export class WhatsappController {
   constructor(private readonly whatsappService: WhatsappService) {}
 
   @Get('status')
-  status() {
-    return this.whatsappService.getStatus();
+  @Header('Cache-Control', 'no-store')
+  status(@CurrentUser() user: AuthUserContext) {
+    return this.whatsappService.getStatus(user);
   }
 
   @Post('send')
@@ -19,7 +20,14 @@ export class WhatsappController {
     return this.whatsappService.sendMessage(user, body);
   }
 
+  @Get('send/:jobId')
+  @Header('Cache-Control', 'no-store')
+  sendStatus(@CurrentUser() user: AuthUserContext, @Param('jobId') jobId: string) {
+    return this.whatsappService.getSendStatus(user, jobId);
+  }
+
   @Get('messages')
+  @Header('Cache-Control', 'no-store')
   messages(@CurrentUser() user: AuthUserContext) {
     return this.whatsappService.listMessages(user);
   }

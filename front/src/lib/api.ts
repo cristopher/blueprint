@@ -81,6 +81,8 @@ export interface TenantUserItem {
 
 export interface WaStatusResponse {
   status: string;
+  canLink: boolean;
+  canSend: boolean;
   qrDataUrl: string | null;
   info: { pushname?: string; number?: string; reason?: string } | null;
   updatedAt: string | null;
@@ -90,6 +92,7 @@ export interface WaMessageItem {
   id: string;
   channel: string;
   senderRef: string;
+  extractedJson?: { chatName?: string } | null;
   senderName: string | null;
   rawText: string;
   capturedAt: string;
@@ -223,8 +226,10 @@ export const api = {
       projectAssignments?: Array<{ projectId: string; role: string }>;
     },
   ) => request(`/users/${userId}/roles`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  waStatus: () => request<WaStatusResponse>('/whatsapp/status'),
-  waMessages: () => request<WaMessageItem[]>('/whatsapp/messages'),
+  waStatus: (signal?: AbortSignal) => request<WaStatusResponse>('/whatsapp/status', { signal }),
+  waMessages: (signal?: AbortSignal) => request<WaMessageItem[]>('/whatsapp/messages', { signal }),
+  waSendStatus: (jobId: string, signal?: AbortSignal) =>
+    request<{ status: 'SENT' | 'FAILED' | 'PENDING' }>(`/whatsapp/send/${jobId}`, { signal }),
   waSend: (to: string, message: string, projectId?: string) =>
     request<{ queued: boolean; jobId: string }>('/whatsapp/send', {
       method: 'POST',

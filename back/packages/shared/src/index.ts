@@ -48,19 +48,39 @@ export const DEFAULT_WORKING_HOURS: WorkingHoursPolicy = {
   holidays: [],
 };
 
-export const WA_REDIS_KEYS = {
-  STATUS: 'destraba:wa:status',
-  QR: 'destraba:wa:qr',
-  INFO: 'destraba:wa:info',
-  UPDATED_AT: 'destraba:wa:updated_at',
-} as const;
-
 export const WA_QUEUES = {
   INBOUND: 'wa-in',
   OUTBOUND: 'wa-out',
 } as const;
 
+// A deployment owns one WhatsApp account. Both processes must agree on its owner and client.
+export function getWaConfig() {
+  const tenantSlug = z.string().regex(/^[a-z0-9-]+$/).parse(process.env.WA_DEFAULT_TENANT_SLUG || 'andes');
+  const clientId = z.string().regex(/^[-_a-zA-Z0-9]+$/).parse(process.env.WA_CLIENT_ID || 'destraba-main');
+  const prefix = `destraba:wa:${tenantSlug}:${clientId}`;
+  const redisUrl = process.env.REDIS_URL || `redis://${process.env.REDIS_HOST || 'localhost'}:${process.env.REDIS_PORT || '6379'}`;
+  return { tenantSlug, clientId, prefix, redisUrl, statusKey: `${prefix}:status` };
+}
+
+export const WaStatusSchema = z.object({
+  status: z.enum(['STARTING', 'QR_READY', 'AUTHENTICATING', 'CONNECTED', 'DISCONNECTED', 'AUTH_FAILURE', 'OFFLINE']),
+  qrDataUrl: z.string().nullable(),
+  info: z.object({ pushname: z.string(), number: z.string() }).nullable(),
+  sessionId: z.string().min(1).optional(),
+  updatedAt: z.string().datetime(),
+});
+export type WaStatus = z.infer<typeof WaStatusSchema>;
+
+export const WaSendSchema = z.object({
+  to: z.string().trim().max(40).regex(/^\+?[0-9 ()-]+$/)
+    .transform(value => value.replace(/\D/g, ''))
+    .pipe(z.string().regex(/^[1-9]\d{7,14}$/)),
+  message: z.string().trim().min(1).max(2000),
+  projectId: z.string().trim().min(1).optional(),
+});
+
 export interface WaInboundJob {
+  projectCode?: string;
   externalId: string;
   from: string;
   chatName: string;
@@ -71,6 +91,7 @@ export interface WaInboundJob {
 }
 
 export interface WaOutboundJob {
+  sessionId: string;
   tenantId: string;
   projectId?: string;
   to: string;

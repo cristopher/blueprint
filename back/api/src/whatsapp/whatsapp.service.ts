@@ -1,185 +1,204 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
+  NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
-import { z } from 'zod';
 import {
+  getWaConfig,
   WA_QUEUES,
-  WA_REDIS_KEYS,
+  WaSendSchema,
+  WaStatusSchema,
   type WaInboundJob,
   type WaOutboundJob,
+  type WaStatus,
 } from '@destraba/shared';
 import { EventChannel } from '@destraba/database';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
-const SendMessageSchema = z.object({
-  to: z.string().min(6).max(40),
-  message: z.string().min(1).max(2000),
-  projectId: z.string().optional(),
-});
-
 @Injectable()
 export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WhatsappService.name);
+  private readonly config = getWaConfig();
   private redis: Redis;
   private outboundQueue: Queue<WaOutboundJob>;
   private inboundWorker: Worker<WaInboundJob>;
 
   constructor(private readonly prisma: PrismaService) {}
 
-  private getRedisConnection() {
-    return {
-      host: process.env.REDIS_HOST || 'localhost',
-      port: Number(process.env.REDIS_PORT || '6379'),
-      maxRetriesPerRequest: null as null,
-    };
-  }
-
-  async onModuleInit() {
-    const conn = this.getRedisConnection();
-    this.redis = new Redis(conn);
+  onModuleInit() {
+    const { redisUrl, prefix } = this.config;
+    this.redis = new Redis(redisUrl, { maxRetriesPerRequest: 1, commandTimeout: 3000 });
     this.outboundQueue = new Queue<WaOutboundJob>(WA_QUEUES.OUTBOUND, {
-      connection: conn,
+      prefix,
+      connection: { url: redisUrl, maxRetriesPerRequest: 1, enableOfflineQueue: false },
+      defaultJobOptions: {
+        removeOnComplete: { age: 3600, count: 500 },
+        removeOnFail: { age: 86400, count: 500 },
+      },
     });
-
     this.inboundWorker = new Worker<WaInboundJob>(
       WA_QUEUES.INBOUND,
-      async (job) => {
-        await this.handleInbound(job.data);
-      },
-      { connection: conn },
+      job => this.handleInbound(job.data),
+      { prefix, connection: { url: redisUrl } },
     );
 
-    this.inboundWorker.on('failed', (job, err) => {
-      this.logger.error(`Error procesando mensaje entrante WA (${job?.id}): ${err.message}`);
+    const logError = (err: Error) => this.logger.error(`Error de Redis WhatsApp: ${err.message}`);
+    this.redis.on('error', logError);
+    this.outboundQueue.on('error', logError);
+    this.inboundWorker.on('error', logError);
+    this.inboundWorker.on('failed', (_job, err) => {
+      this.logger.error(`Error procesando mensaje entrante WA: ${err.message}`);
     });
   }
 
   async onModuleDestroy() {
     await this.inboundWorker?.close();
     await this.outboundQueue?.close();
-    await this.redis?.quit();
+    this.redis?.disconnect();
   }
 
   private async handleInbound(msg: WaInboundJob) {
-    const normalizedPhone = msg.from.replace(/@.*$/, '');
-
-    // Intentar resolver tenant por teléfono de usuario registrado, o fallback a WA_DEFAULT_TENANT_SLUG
-    const matchedUser = await this.prisma.user.findFirst({
-      where: {
-        phone: { contains: normalizedPhone.slice(-8) },
-      },
-      select: { tenantId: true, fullName: true },
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { slug: this.config.tenantSlug },
+      select: { id: true, status: true },
     });
+    if (tenant?.status !== 'ACTIVE') {
+      throw new Error('La constructora configurada para WhatsApp no existe o está inactiva.');
+    }
 
-    let tenantId = matchedUser?.tenantId;
-    if (!tenantId) {
-      const defaultSlug = process.env.WA_DEFAULT_TENANT_SLUG || 'andes';
-      const defaultTenant = await this.prisma.tenant.findUnique({
-        where: { slug: defaultSlug },
+    const tenantId = tenant.id;
+    let projectId: string | undefined;
+    if (msg.projectCode) {
+      const project = await this.prisma.project.findFirst({
+        where: { tenantId, code: msg.projectCode },
         select: { id: true },
       });
-      tenantId = defaultTenant?.id;
+      if (!project) throw new Error('La obra configurada para WhatsApp no pertenece a esta constructora.');
+      projectId = project.id;
     }
-
-    if (!tenantId) {
-      this.logger.warn(`Mensaje WA descartado: no se encontró tenant para ${msg.from}`);
-      return;
-    }
-
-    const channel = msg.isGroup
-      ? EventChannel.WHATSAPP_GROUP
-      : EventChannel.WHATSAPP_DM;
+    const senderRef = (msg.isGroup && msg.author) || msg.from;
+    // LIDs and group identifiers are not telephone numbers.
+    const digits = /^(\d+)@c\.us$/.exec(senderRef)?.[1];
+    const matchedUser = digits ? await this.prisma.user.findFirst({
+      where: { tenantId, isActive: true, phone: { in: [digits, `+${digits}`] } },
+      select: { fullName: true },
+    }) : null;
+    const channel = msg.isGroup ? EventChannel.WHATSAPP_GROUP : EventChannel.WHATSAPP_DM;
 
     await this.prisma.siteEvent.upsert({
-      where: {
-        tenantId_channel_externalId: {
-          tenantId,
-          channel,
-          externalId: msg.externalId,
-        },
-      },
+      where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
       update: {},
       create: {
         tenantId,
+        projectId,
         channel,
         externalId: msg.externalId,
-        senderRef: msg.from,
-        senderName: matchedUser?.fullName || msg.chatName || msg.from,
+        senderRef,
+        senderName: matchedUser?.fullName || (msg.isGroup ? senderRef : msg.chatName) || senderRef,
+        extractedJson: msg.isGroup ? { chatId: msg.from, chatName: msg.chatName } : undefined,
         rawText: msg.body,
         capturedAt: new Date(msg.timestampIso),
       },
     });
-
-    this.logger.log(`Mensaje WA guardado para tenant ${tenantId} desde ${msg.from}`);
   }
 
-  async getStatus() {
-    const [status, qr, infoRaw, updatedAt] = await Promise.all([
-      this.redis.get(WA_REDIS_KEYS.STATUS),
-      this.redis.get(WA_REDIS_KEYS.QR),
-      this.redis.get(WA_REDIS_KEYS.INFO),
-      this.redis.get(WA_REDIS_KEYS.UPDATED_AT),
-    ]);
+  private canSend(ctx: AuthUserContext) {
+    return ctx.tenantSlug === this.config.tenantSlug &&
+      (ctx.tenantRole === 'TENANT_ADMIN' || ctx.tenantRole === 'OPERATIONS_MANAGER');
+  }
 
-    let info: Record<string, unknown> | null = null;
-    if (infoRaw) {
-      try {
-        info = JSON.parse(infoRaw) as Record<string, unknown>;
-      } catch {
-        info = null;
-      }
+  private async readStatus(): Promise<WaStatus | null> {
+    const raw = await this.redis.get(this.config.statusKey).catch(() => {
+      throw new ServiceUnavailableException('No se pudo consultar la conexión con WhatsApp.');
+    });
+    if (!raw) return null;
+    try {
+      return WaStatusSchema.parse(JSON.parse(raw));
+    } catch {
+      this.logger.warn('Estado de WhatsApp inválido en Redis.');
+      return null;
     }
+  }
 
+  async getStatus(ctx: AuthUserContext) {
+    const configured = ctx.tenantSlug === this.config.tenantSlug;
+    const state = configured ? await this.readStatus() : null;
+    const canLink = configured && ctx.tenantRole === 'TENANT_ADMIN';
     return {
-      status: status || 'OFFLINE',
-      qrDataUrl: qr || null,
-      info,
-      updatedAt: updatedAt || null,
+      status: configured ? state?.status ?? 'OFFLINE' : 'NOT_CONFIGURED',
+      qrDataUrl: canLink && state?.status === 'QR_READY' ? state.qrDataUrl : null,
+      info: state?.status === 'CONNECTED' && this.canSend(ctx) ? state.info : null,
+      updatedAt: state?.updatedAt ?? null,
+      canLink,
+      canSend: this.canSend(ctx),
     };
   }
 
   async sendMessage(ctx: AuthUserContext, input: unknown) {
-    const parsed = SendMessageSchema.safeParse(input);
+    if (!this.canSend(ctx)) throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
+    const parsed = WaSendSchema.safeParse(input);
     if (!parsed.success) {
-      throw new BadRequestException('Ingresa un número y mensaje válidos.');
+      throw new BadRequestException('Ingresa un número con código de país y un mensaje de hasta 2000 caracteres.');
+    }
+    const { to, projectId } = parsed.data;
+    if (projectId && !await this.prisma.project.findFirst({
+      where: { id: projectId, tenantId: ctx.tenantId },
+      select: { id: true },
+    })) {
+      throw new BadRequestException('La obra no pertenece a tu constructora.');
     }
 
+    const state = await this.readStatus();
+    if (state?.status !== 'CONNECTED' || !state.sessionId) {
+      throw new ServiceUnavailableException('WhatsApp no está conectado. Verifica el vínculo antes de enviar.');
+    }
     const job = await this.outboundQueue.add('send-wa', {
+      ...parsed.data,
       tenantId: ctx.tenantId,
-      projectId: parsed.data.projectId,
-      to: parsed.data.to,
-      message: parsed.data.message,
+      sessionId: state.sessionId,
       requestedByUserId: ctx.userId,
+    }).catch(() => {
+      throw new ServiceUnavailableException('No se pudo confirmar el envío a la cola de WhatsApp.');
     });
 
+    // The worker can already have sent the message. Never invite a retry on an audit failure.
     await this.prisma.auditLog.create({
       data: {
         tenantId: ctx.tenantId,
-        projectId: parsed.data.projectId,
+        projectId,
         actorUserId: ctx.userId,
         actorEmail: ctx.email,
         action: 'WA_MESSAGE_QUEUED',
-        payloadJson: { to: parsed.data.to, jobId: job.id },
+        payloadJson: { to, jobId: job.id },
       },
-    });
+    }).catch(() => this.logger.error(`No se pudo auditar el envío WA ${job.id}.`));
 
-    return {
-      queued: true,
-      jobId: job.id,
-    };
+    return { queued: true, jobId: job.id };
+  }
+
+  async getSendStatus(ctx: AuthUserContext, jobId: string) {
+    if (!this.canSend(ctx)) throw new ForbiddenException();
+    const job = /^\d+$/.test(jobId) ? await this.outboundQueue.getJob(jobId) : null;
+    if (!job || job.data.tenantId !== ctx.tenantId || job.data.requestedByUserId !== ctx.userId) {
+      throw new NotFoundException('Envío de WhatsApp no encontrado.');
+    }
+    const state = await job.getState();
+    return { status: state === 'completed' ? 'SENT' : state === 'failed' ? 'FAILED' : 'PENDING' };
   }
 
   async listMessages(ctx: AuthUserContext) {
     return this.prisma.siteEvent.findMany({
       where: {
         tenantId: ctx.tenantId,
+        projectId: ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined,
         channel: { in: [EventChannel.WHATSAPP_DM, EventChannel.WHATSAPP_GROUP] },
       },
       orderBy: { capturedAt: 'desc' },

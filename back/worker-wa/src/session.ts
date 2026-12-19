@@ -1,0 +1,154 @@
+import { randomUUID } from 'node:crypto';
+import QRCode from 'qrcode';
+import { MessageAck, type Client, type Message } from 'whatsapp-web.js';
+import { WaSendSchema, type WaInboundJob, type WaOutboundJob, type WaStatus } from '@destraba/shared';
+
+async function inboundMessage(client: Client, msg: Message): Promise<WaInboundJob | null> {
+  if (msg.fromMe || msg.isStatus || msg.broadcast || !msg.body?.trim() ||
+      !/@(g\.us|c\.us|lid)$/.test(msg.from)) return null;
+
+  // Missing contact/chat metadata must not discard the message.
+  const chat = await msg.getChat().catch(() => null);
+  const isGroup = msg.from.endsWith('@g.us');
+  let sender = isGroup ? msg.author : msg.from;
+  if (sender?.endsWith('@lid')) {
+    const [contact] = await client.getContactLidAndPhone([sender]).catch(() => []);
+    sender = contact?.pn || sender;
+  }
+  return {
+    externalId: msg.id._serialized,
+    from: isGroup ? msg.from : sender || msg.from,
+    chatName: chat?.name || msg.from,
+    isGroup,
+    author: isGroup ? sender : undefined,
+    body: msg.body,
+    timestampIso: new Date(msg.timestamp ? msg.timestamp * 1000 : Date.now()).toISOString(),
+  };
+}
+
+export class WhatsappSession {
+  private client?: Client;
+  private state: Omit<WaStatus, 'updatedAt'> = { status: 'OFFLINE', qrDataUrl: null, info: null };
+  private revision = 0;
+  private changedAt = 0;
+  private heartbeat?: NodeJS.Timeout;
+  private retry?: NodeJS.Timeout;
+  private stopped = false;
+
+  constructor(
+    private readonly createClient: () => Client,
+    private readonly publish: (state: WaStatus) => Promise<unknown>,
+    private readonly receive: (data: WaInboundJob) => Promise<unknown>,
+  ) {}
+
+  private async report() {
+    try {
+      await this.publish({ ...this.state, updatedAt: new Date().toISOString() });
+    } catch {
+      console.error('[worker-wa] No se pudo publicar el estado de WhatsApp.');
+    }
+  }
+
+  private transition(status: WaStatus['status'], fields: Partial<Pick<WaStatus, 'qrDataUrl' | 'info' | 'sessionId'>> = {}) {
+    this.revision++;
+    this.changedAt = Date.now();
+    this.state = { status, qrDataUrl: null, info: null, ...fields };
+    console.log(`[worker-wa] ${status}`);
+    return this.report();
+  }
+
+  async start() {
+    this.heartbeat = setInterval(() => {
+      const age = Date.now() - this.changedAt;
+      const stalled = this.state.status === 'QR_READY'
+        ? age > 65_000
+        : this.state.status !== 'CONNECTED' && age > 120_000;
+      if (stalled || this.client?.pupBrowser?.connected === false) {
+        this.reconnect('DISCONNECTED');
+      } else {
+        void this.report();
+      }
+    }, 10000);
+    await this.connect();
+  }
+
+  private async connect() {
+    const client = this.createClient();
+    this.client = client;
+    void this.transition('STARTING');
+
+    client.on('qr', (text: string) => {
+      const revision = ++this.revision;
+      void QRCode.toDataURL(text, { width: 320, margin: 4 }).then(dataUrl => {
+        if (revision === this.revision) void this.transition('QR_READY', { qrDataUrl: dataUrl });
+      }).catch(() => {
+        if (revision === this.revision) this.reconnect('DISCONNECTED');
+      });
+    });
+    client.on('authenticated', () => void this.transition('AUTHENTICATING'));
+    client.on('ready', () => {
+      void this.transition('CONNECTED', {
+        sessionId: randomUUID(),
+        info: { pushname: client.info?.pushname || 'Destraba', number: client.info?.wid?.user || '' },
+      });
+    });
+    client.on('auth_failure', () => this.reconnect('AUTH_FAILURE'));
+    client.on('disconnected', () => this.reconnect('DISCONNECTED'));
+    client.on('message', (msg: Message) => {
+      void inboundMessage(client, msg).then(data => data && this.receive(data)).catch(() => {
+        console.error('[worker-wa] Error reenviando mensaje entrante.');
+      });
+    });
+
+    try {
+      await client.initialize();
+    } catch (err) {
+      if (this.client === client && !this.stopped) {
+        console.error('[worker-wa] Error al iniciar el navegador:', err);
+        this.reconnect('DISCONNECTED');
+      }
+    }
+  }
+
+  private reconnect(status: 'AUTH_FAILURE' | 'DISCONNECTED') {
+    if (this.retry || this.stopped) return;
+    this.client?.removeAllListeners();
+    void this.transition(status);
+    // Allow LocalAuth to finish logout before opening another browser on this profile.
+    this.retry = setTimeout(async () => {
+      await this.client?.destroy().catch(() => undefined);
+      this.retry = undefined;
+      if (!this.stopped) await this.connect();
+    }, 5000);
+  }
+
+  async send(job: WaOutboundJob) {
+    const client = this.client;
+    if (!client || !job.sessionId || this.state.sessionId !== job.sessionId) {
+      throw new Error('La sesión de WhatsApp ya no está conectada.');
+    }
+    const { to, message } = WaSendSchema.parse(job);
+    const address = await client.getNumberId(to);
+    if (!address?._serialized) throw new Error('El número no está registrado en WhatsApp.');
+    if (this.state.sessionId !== job.sessionId) throw new Error('La sesión de WhatsApp cambió.');
+    const sent = await client.sendMessage(address._serialized, message, {
+      sendSeen: false,
+      waitUntilMsgSent: true,
+    });
+    if (!sent?.id?._serialized || sent.ack === MessageAck.ACK_ERROR) {
+      throw new Error('WhatsApp no confirmó el envío.');
+    }
+  }
+
+  async stop() {
+    if (this.stopped) return;
+    this.stopped = true;
+    clearInterval(this.heartbeat);
+    clearTimeout(this.retry);
+    this.client?.removeAllListeners();
+    await Promise.all([
+      this.transition('OFFLINE'),
+      this.client?.destroy().catch(() => undefined),
+    ]);
+  }
+}
