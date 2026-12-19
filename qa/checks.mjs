@@ -240,6 +240,8 @@ await patch('Schedule accepts valid policy', path + '/working-hours', ops, sched
 for (const [desc, body] of [
   ['impossible time', { start: '99:99' }],
   ['invalid weekday', { days: ['BAD'] }],
+  ['empty working week', { days: [] }],
+  ['duplicate days', { days: ['SAT', 'SAT'] }],
   ['unknown timezone', { timezone: 'QA/Missing' }],
   ['zero duration', { end: '07:00' }],
   ['nonexistent date', { holidays: ['2026-02-29'] }],
@@ -253,6 +255,44 @@ check(
   'Schedule readback',
   (await get('projects', a)).find((p) => p.id === project.id).workingHoursJson.holidays[0] === '2026-12-25',
 );
+await patch('Select weekend workdays', path + '/working-hours', ops, { ...schedule, days: ['SAT', 'SUN'] });
+const weekend = (await get('projects', a)).find(p => p.id === project.id).workingHoursJson;
+check('Persist workdays and holidays', weekend.days.join() === 'SAT,SUN' && weekend.holidays[0] === '2026-12-25');
+
+const receipts = path + '/material-receipts';
+const receipt = { quantity: 2.75, material: { kind: 'new', sku: ' cem ', name: 'Cemento', unit: 'kg' } };
+await post('Member cannot record material', receipts, m, receipt, 403);
+await post('Foreign tenant cannot record material', receipts, b, receipt, 404);
+for (const quantity of [0, -2, 0.0001]) {
+  await post('Reject invalid material quantity ' + quantity, receipts, ops, { ...receipt, quantity }, 400);
+}
+const stock = await post('Receive new material', receipts, ops, receipt, 201);
+await post('Prevent duplicate material code', receipts, a, receipt, 409);
+const existing = { quantity: 1.25, material: { kind: 'existing', resourceId: stock.resourceId } };
+await post('Cannot restock a different project', 'projects/' + cord.id + '/material-receipts', a, existing, 404);
+const tool = cord.stocks.find(s => s.resource.resourceType === 'TOOL');
+await post('Tools cannot receive materials', 'projects/' + cord.id + '/material-receipts', a,
+  { ...existing, material: { kind: 'existing', resourceId: tool.resource.id } }, 404);
+await Promise.all([a, ops].map(user => post('Concurrent material receipt', receipts, user, existing, 201)));
+const stocked = (await get('projects', a)).find(p => p.id === project.id);
+check('Material receipts add to a single stock', stocked.resources[0].sku === 'CEM' && stocked.stocks.length === 1 &&
+  stocked.stocks[0].availableQty === 5.25 && stocked.stocks[0].onHandQty === 5.25 && stocked.stocks[0].reservedQty === 0);
+
+const order = cord.purchaseOrders[0];
+const dispatchPath = id => 'projects/' + id + '/purchase-orders/' + order.id + '/dispatch-request';
+const balance = { expectedRemainingQty: order.remainingQty };
+await patch('Member cannot request dispatch', dispatchPath(cord.id), m, balance, 403);
+await patch('Other company cannot request dispatch', dispatchPath(cord.id), b, balance, 404);
+await patch('Order must belong to project', dispatchPath(pon.id), a, balance, 404);
+await patch('Reject stale balance', dispatchPath(cord.id), a, { expectedRemainingQty: 1 }, 409);
+const requests = await Promise.all([ops, a].map(user => req(dispatchPath(cord.id), user, balance, 'PATCH')));
+check('Only one dispatch request accepted', requests.map(r => r.s).sort().join() === '200,409');
+const afterDispatch = (await get('projects', a)).find(p => p.id === cord.id);
+check('Dispatch request preserves balance and stock', afterDispatch.purchaseOrders[0].dispatchRequested &&
+  afterDispatch.purchaseOrders[0].remainingQty === order.remainingQty &&
+  afterDispatch.purchaseOrders[0].dispatchedQty === order.dispatchedQty &&
+  afterDispatch.stocks.every(s => s.availableQty === cord.stocks.find(prev => prev.id === s.id).availableQty));
+
 const users = await get('users', a);
 check(
   'User list tenant and credentials redaction',

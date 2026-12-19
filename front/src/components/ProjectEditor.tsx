@@ -1,10 +1,29 @@
 import { useState, type FormEvent } from 'react';
 import { api, type ProjectItem } from '../lib/api';
 
+export const DAY_LABELS: Record<string, string> = {
+  MON: 'Lun',
+  TUE: 'Mar',
+  WED: 'Mié',
+  THU: 'Jue',
+  FRI: 'Vie',
+  SAT: 'Sáb',
+  SUN: 'Dom',
+};
+
+const qtyFormat = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 3 });
+
+export function formatQuantity(quantity: number, unit: string) {
+  const label = unit === 'unidad' && quantity !== 1 ? 'unidades' : unit;
+  return qtyFormat.format(quantity) + ' ' + label;
+}
+
 type Building = ProjectItem['buildings'][number];
 
 export type Editor =
   | { kind: 'project'; project?: ProjectItem }
+  | { kind: 'receipt'; project: ProjectItem }
+  | { kind: 'dispatch'; project: ProjectItem; order: ProjectItem['purchaseOrders'][number] }
   | { kind: 'hours'; project: ProjectItem }
   | { kind: 'building'; project: ProjectItem; building?: Building }
   | { kind: 'delete'; project: ProjectItem; building: Building };
@@ -33,11 +52,27 @@ async function save(editor: Editor, data: FormData) {
     case 'delete':
       await api.deleteBuilding(editor.project.id, editor.building.id);
       return 'Edificio eliminado.';
-    case 'hours':
+    case 'receipt': {
+      const resourceId = text('resourceId');
+      await api.receiveMaterial(editor.project.id, {
+        quantity: Number(text('quantity')),
+        material: resourceId
+          ? { kind: 'existing', resourceId }
+          : { kind: 'new', sku: text('sku'), name: text('name'), unit: text('unit') },
+      });
+      return 'Entrada registrada en la bodega de ' + editor.project.name + '.';
+    }
+    case 'dispatch':
+      await api.requestDispatch(editor.project.id, editor.order.id, editor.order.remainingQty);
+      return 'Solicitud de despacho registrada para ' + editor.order.poNumber + '.';
+    case 'hours': {
+      const days = data.getAll('days').map(String);
+      if (!days.length) throw new Error('Selecciona al menos un día laboral.');
       await api.updateWorkingHours(editor.project.id, {
-        ...editor.project.workingHoursJson, start: text('start'), end: text('end'),
+        ...editor.project.workingHoursJson, days, start: text('start'), end: text('end'),
       });
       return 'Horario laboral de la obra actualizado.';
+    }
   }
 }
 
@@ -51,11 +86,46 @@ interface Props {
 
 const field = 'block w-full min-w-0 mt-1 h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white font-normal';
 
+function ReceiptFields({ project }: { project: ProjectItem }) {
+  const [resourceId, setResourceId] = useState('');
+  const selected = project.resources?.find(r => r.id === resourceId);
+  return (
+    <>
+      <label className="w-full min-w-0">Material
+        <select className={field} name="resourceId" value={resourceId} onChange={e => setResourceId(e.target.value)}>
+          <option value="">Nuevo material</option>
+          {project.resources?.map(r => <option key={r.id} value={r.id}>{r.sku} · {r.name} ({r.unit})</option>)}
+        </select>
+      </label>
+      {!selected && (
+        <>
+          <label className="flex-1 min-w-0 basis-32">Código (SKU)
+            <input className={field} name="sku" required maxLength={40} placeholder="CEM-01" />
+          </label>
+          <label className="flex-1 min-w-0 basis-40">Nombre del material
+            <input className={field} name="name" required minLength={2} maxLength={120} placeholder="Cemento" />
+          </label>
+          <label className="flex-1 min-w-0 basis-24">Unidad
+            <input className={field} name="unit" required maxLength={24} placeholder="kg" />
+          </label>
+        </>
+      )}
+      <label className="flex-1 min-w-0 basis-40">Cantidad recibida{selected && ' (' + selected.unit + ')'}
+        <input key={resourceId} className={field} name="quantity" type="number" required
+          min="0.001" step="0.001" max="1000000000" />
+      </label>
+      <p className="w-full text-[#4B525E] font-normal">La cantidad se suma a las existencias de {project.name}.</p>
+    </>
+  );
+}
+
 export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved }: Props) {
   const [error, setError] = useState('');
   const deleting = editor.kind === 'delete';
   const editing = (editor.kind === 'project' && editor.project) || (editor.kind === 'building' && editor.building);
   const submitLabel = deleting ? 'Eliminar edificio'
+    : editor.kind === 'receipt' ? 'Registrar entrada'
+    : editor.kind === 'dispatch' ? 'Confirmar solicitud'
     : editor.kind === 'hours' ? 'Guardar horario'
     : editing ? 'Guardar cambios' : 'Guardar';
 
@@ -95,8 +165,28 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved }: Prop
             </label>
           </>
         )}
+        {editor.kind === 'receipt' && <ReceiptFields project={editor.project} />}
+        {editor.kind === 'dispatch' && (
+          <div className="w-full space-y-1 [overflow-wrap:anywhere]">
+            <p>Solicitar despacho de {editor.order.poNumber} · {editor.project.name}</p>
+            <p>{editor.order.supplierName} · {editor.order.resource.name} · {formatQuantity(editor.order.remainingQty, editor.order.resource.unit)}</p>
+            <p className="font-normal text-[#4B525E]">La solicitud queda registrada en Destraba. Debes contactar al proveedor por separado. El stock se mantiene hasta que registres la recepción.</p>
+          </div>
+        )}
         {editor.kind === 'hours' && (
           <>
+            <fieldset className="w-full">
+              <legend className="mb-1">Días laborales</legend>
+              <div className="flex flex-wrap gap-2">
+                {Object.entries(DAY_LABELS).map(([day, label]) => (
+                  <label key={day} className="inline-flex items-center gap-1.5 rounded-md border border-[#C8C5BA] bg-white px-2 py-2 cursor-pointer has-checked:bg-[#EBF0FA] has-checked:border-[#1C3D8C]">
+                    <input type="checkbox" className="accent-[#1C3D8C]" name="days" value={day}
+                      defaultChecked={editor.project.workingHoursJson.days.includes(day)} />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <label>Inicio jornada
               <input className={field} name="start" type="time" required
                 defaultValue={editor.project.workingHoursJson?.start || '08:00'} />

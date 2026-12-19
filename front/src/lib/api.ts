@@ -35,6 +35,12 @@ export interface WorkingHours {
   holidays: string[];
 }
 
+export type MaterialReceipt = {
+  quantity: number;
+  material: { kind: 'new'; sku: string; name: string; unit: string }
+    | { kind: 'existing'; resourceId: string };
+};
+
 type BuildingInput = { code: string; name: string; floors: number };
 
 export interface ProjectItem {
@@ -44,7 +50,8 @@ export interface ProjectItem {
   location?: string | null;
   siteFixedDailyClp: number;
   workingHoursJson: WorkingHours;
-  buildings: Array<BuildingInput & { id: string }>;
+  buildings: Array<BuildingInput & { id: string; status: string; createdAt: string; updatedAt: string }>;
+  resources?: Array<{ id: string; sku: string; name: string; unit: string }>;
   budgetAccounts: Array<{
     id: string;
     code: string;
@@ -317,6 +324,12 @@ export const api = {
     request(`/projects/${projectId}/buildings/${buildingId}`, { method: 'DELETE' }),
   addBuilding: (projectId: string, payload: BuildingInput) =>
     request('/projects/' + projectId + '/buildings', { method: 'POST', body: JSON.stringify(payload) }),
+  receiveMaterial: (projectId: string, payload: MaterialReceipt) =>
+    request(`/projects/${projectId}/material-receipts`, { method: 'POST', body: JSON.stringify(payload) }),
+  requestDispatch: (projectId: string, orderId: string, expectedRemainingQty: number) =>
+    request(`/projects/${projectId}/purchase-orders/${orderId}/dispatch-request`, {
+      method: 'PATCH', body: JSON.stringify({ expectedRemainingQty }),
+    }),
   updateWorkingHours: (projectId: string, payload: WorkingHours) =>
     request('/projects/' + projectId + '/working-hours', { method: 'PATCH', body: JSON.stringify(payload) }),
   listUsers: () => request<TenantUserItem[]>('/users'),

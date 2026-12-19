@@ -31,6 +31,27 @@ export class ProjectsController {
     return this.projectsService.addBuilding(user, id, body);
   }
 
+  @Post(':id/material-receipts')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  receiveMaterial(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.projectsService.receiveMaterial(user, id, body);
+  }
+
+  @Patch(':id/purchase-orders/:orderId/dispatch-request')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  requestDispatch(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Param('orderId') orderId: string,
+    @Body() body: unknown,
+  ) {
+    return this.projectsService.requestDispatch(user, id, orderId, body);
+  }
+
   @Patch(':id/working-hours')
   @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
   updateWorkingHours(

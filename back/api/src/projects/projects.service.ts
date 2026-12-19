@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { validationError, onDuplicate } from '../common/validation';
 import { DEFAULT_WORKING_HOURS, WorkingHoursSchema } from '@destraba/shared';
@@ -19,6 +19,24 @@ const CreateBuildingSchema = z.object({
   name: z.string().trim().min(2).max(80),
   floors: z.number().int().min(1).max(120).default(5),
 });
+
+const MaterialReceiptSchema = z.object({
+  quantity: z.number().finite().positive().max(1_000_000_000)
+    .multipleOf(0.001, 'usa hasta tres decimales'),
+  material: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('new'),
+      sku: z.string().trim().toUpperCase().min(1).max(40),
+      name: z.string().trim().min(2).max(120),
+      unit: z.string().trim().min(1).max(24),
+    }).strict(),
+    z.object({ kind: z.literal('existing'), resourceId: z.string().trim().min(1) }).strict(),
+  ]),
+}).strict();
+
+const DispatchRequestSchema = z.object({
+  expectedRemainingQty: z.number().finite().positive(),
+}).strict();
 
 const UpdateProjectSchema = CreateProjectSchema.pick({ name: true, siteFixedDailyClp: true })
   .partial().strict().refine(data => Object.keys(data).length > 0, 'Indica qué modificar.');
@@ -60,7 +78,13 @@ export class ProjectsService {
       include: {
         buildings: { orderBy: { code: 'asc' } },
         budgetAccounts: { orderBy: { code: 'asc' } },
+        resources: isPortfolioRole && {
+          where: { resourceType: 'MATERIAL' },
+          select: { id: true, sku: true, name: true, unit: true },
+          orderBy: { name: 'asc' },
+        },
         stocks: {
+          orderBy: { resource: { name: 'asc' } },
           include: { resource: true },
         },
         purchaseOrders: {
@@ -176,6 +200,65 @@ export class ProjectsService {
       }).catch(onMissing('Edificio no encontrado en esta obra.'));
       await tx.auditLog.create({
         data: audit(ctx, projectId, 'BUILDING_DELETED', { buildingId, code, name, floors }),
+      });
+      return { ok: true };
+    });
+  }
+
+  async receiveMaterial(ctx: AuthUserContext, projectId: string, input: unknown) {
+    const parsed = MaterialReceiptSchema.safeParse(input);
+    if (!parsed.success) throw validationError(parsed.error);
+    const { quantity, material } = parsed.data;
+    const scope = { tenantId: ctx.tenantId, projectId };
+
+    return this.prisma.$transaction(async tx => {
+      const project = await tx.project.findFirst({
+        where: { tenantId: ctx.tenantId, id: projectId, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (!project) throw new NotFoundException('Obra no encontrada en tu constructora.');
+
+      const resource = material.kind === 'new'
+        ? await tx.resourceItem.create({
+            data: { ...scope, resourceType: 'MATERIAL', sku: material.sku, name: material.name, unit: material.unit },
+          }).catch(onDuplicate('Ese código ya existe en la obra. Selecciona el material o usa otro código.'))
+        : await tx.resourceItem.findFirst({
+            where: { ...scope, id: material.resourceId, resourceType: 'MATERIAL' },
+          });
+      if (!resource) throw new NotFoundException('Material no encontrado en esta obra.');
+
+      const resourceId = resource.id;
+      const stock = await tx.inventoryStock.upsert({
+        where: { projectId_resourceId: { projectId, resourceId } },
+        create: { ...scope, resourceId, onHandQty: quantity, availableQty: quantity },
+        update: { onHandQty: { increment: quantity }, availableQty: { increment: quantity }, syncedAt: new Date() },
+      });
+      await tx.auditLog.create({
+        data: audit(ctx, projectId, 'MATERIAL_RECEIVED', { resourceId, sku: resource.sku, quantity, unit: resource.unit }),
+      });
+      return stock;
+    });
+  }
+
+  async requestDispatch(ctx: AuthUserContext, projectId: string, orderId: string, input: unknown) {
+    const parsed = DispatchRequestSchema.safeParse(input);
+    if (!parsed.success) throw validationError(parsed.error);
+    const scope = { id: orderId, tenantId: ctx.tenantId, projectId, project: { status: 'ACTIVE' } };
+
+    return this.prisma.$transaction(async tx => {
+      const order = await tx.purchaseOrder.findFirst({ where: scope });
+      if (!order) throw new NotFoundException('Orden de compra no encontrada en esta obra.');
+
+      // Only one request may claim the exact open balance confirmed in the UI.
+      const { count } = await tx.purchaseOrder.updateMany({
+        where: { ...scope, status: 'OPEN', dispatchRequested: false, remainingQty: parsed.data.expectedRemainingQty },
+        data: { dispatchRequested: true },
+      });
+      if (!count) throw new ConflictException('La orden cambió o el despacho ya se solicitó. Actualiza la vista.');
+      await tx.auditLog.create({
+        data: audit(ctx, projectId, 'DISPATCH_REQUESTED', {
+          orderId, poNumber: order.poNumber, quantity: parsed.data.expectedRemainingQty,
+        }),
       });
       return { ok: true };
     });
