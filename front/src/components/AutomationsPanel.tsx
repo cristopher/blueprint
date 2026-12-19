@@ -1,4 +1,5 @@
 import { matchesQuery } from '../industrial/FilterField';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { WorkspaceDialog } from '../industrial/WorkspaceDialog';
 import { reveal } from '../industrial/motion';
 import '../industrial/automation.css';
@@ -1133,11 +1134,7 @@ export function AutomationsPanel({
   }, [catalog, catalogTab, catalogSearch]);
 
   if (loading) {
-    return (
-      <div className="p-8 text-[14px] text-[#4B525E]">
-        Cargando automatizaciones y gestiones...
-      </div>
-    );
+    return <ViewSkeleton view="automations" label="Cargando automatizaciones y gestiones…" />;
   }
 
   const promptDialog = promptOpen && catalog && canEdit && (

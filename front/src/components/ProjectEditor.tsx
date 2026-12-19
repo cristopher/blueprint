@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { api, ApiError, type DispatchPreview, type DispatchRecipient, type MaterialReceipt, type ProjectItem } from '../lib/api';
 
 export const DAY_LABELS: Record<string, string> = {
@@ -247,7 +248,7 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
           <div className="w-full space-y-1 [overflow-wrap:anywhere]">
             <h2>Solicitar despacho de {editor.order.poNumber} · {editor.project.name}</h2>
             <p>{editor.order.supplierName} · {editor.order.resource.name} · {formatQuantity(editor.order.remainingQty, editor.order.resource.unit)}</p>
-            {!preview && !error && <p role="status">Consultando contacto y conexión de WhatsApp…</p>}
+            {!preview && !error && <ViewSkeleton view="rows" count={1} label="Consultando contacto y conexión de WhatsApp…" />}
             {preview?.reason && <p className="text-amber-800">{preview.reason}</p>}
             {preview?.recipient && (
               <fieldset className="min-w-0 pt-2">

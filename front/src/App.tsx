@@ -2,11 +2,14 @@ import { Brand, Navigation, type NavItemConfig } from './industrial/Navigation';
 import './industrial/industrial.css';
 import { QuickFind } from './industrial/QuickFind';
 import { ViewBoundary } from './industrial/ViewBoundary';
+import { StartupScreen } from './industrial/StartupScreen';
+import { ViewSkeleton } from './industrial/ViewSkeleton';
 import { prefersReducedMotion, reveal } from './industrial/motion';
 import { canReportHse } from './lib/hse';
 import { identity as assistantIdentity } from './assistant/identity';
 import { HsePanel } from './components/HsePanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { createPortal } from 'react-dom';
 import {
   matchPath,
   NavLink,
@@ -106,18 +109,8 @@ const NAV_PATH_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id,
 const PROJECT_ROUTE = '/obras/:projectId';
 const DECISION_ROUTE = '/obras/:projectId/decisiones/:constraintId';
 
-// rendering-hoist-jsx: static loading fallbacks hoisted out of render
-const AUTH_LOADING_FALLBACK = (
-  <div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center text-[#4B525E]">
-    Cargando dextraba…
-  </div>
-);
-
-const PANEL_LOADING_FALLBACK = (
-  <div role="status" className="py-8 text-[14px] text-[#4B525E]">
-    Cargando vista…
-  </div>
-);
+const AUTH_LOADING_FALLBACK = <StartupScreen />;
+const EMPTY_WORKSPACE = { projects: [], users: [] };
 
 function resolveActiveTab(pathname: string): NavTab {
   if (matchPath(DECISION_ROUTE, pathname)) return 'decisions';
@@ -131,8 +124,8 @@ export function App() {
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [users, setUsers] = useState<TenantUserItem[]>([]);
+  const [workspaceData, setWorkspaceData] = useState<{ projects: ProjectItem[]; users: TenantUserItem[] }>();
+  const { projects, users } = workspaceData ?? EMPTY_WORKSPACE;
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
   const [assistantRevision, refreshView] = useState(0);
   const [liveToast, setLiveToast] = useState<{
@@ -214,8 +207,7 @@ export function App() {
       ]);
       if (version !== workspaceVersion.current) return;
       if (me) setUser(me);
-      setProjects(p);
-      setUsers(u);
+      setWorkspaceData({ projects: p, users: u });
       setWorkspace('ready');
     } catch (error) {
       if (version !== workspaceVersion.current) return;
@@ -239,8 +231,7 @@ export function App() {
     clearTokens();
     setUser(null);
     setLiveToast(null);
-    setProjects([]);
-    setUsers([]);
+    setWorkspaceData(undefined);
     setWorkspace('loading');
   }, []);
 
@@ -326,16 +317,19 @@ export function App() {
 
   const visibleItems = NAV_ITEMS.filter(item => item.id !== 'erp' || erpProjects.length);
   const isFullBleed = activeTab === 'whatsapp' || activeTab === 'calls';
-  const lookaheadRouteElement =
-    workspace === 'ready' ? (
-      <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
-    ) : null;
-  const planningRouteElement =
-    workspace === 'loading' ? (
-      <p role="status">Cargando planificación…</p>
-    ) : workspace === 'ready' ? (
-      <RealPlanningView user={user} projects={projects} navigate={navigateTo} />
-    ) : null;
+  // Inboxes and other independently fetched panels can still open during a
+  // workspace outage. Only hold views that would mistake missing data for an empty list.
+  const needsWorkspace = ['projects', 'users', 'erp', 'planning', 'decisions'].includes(activeTab);
+  const view = matchPath(DECISION_ROUTE, path) ? 'decision'
+    : matchPath(PROJECT_ROUTE, path) ? 'project-plan' : activeTab;
+  const loading = (
+    <>
+      {view === 'projects' && projectSlot &&
+        createPortal(<ViewSkeleton view="sites" label="Cargando lista de obras…" />, projectSlot)}
+      <ViewSkeleton view={view} label={`Cargando ${NAV_LABEL_BY_ID.get(activeTab)}…`} />
+    </>
+  );
+  const planningRouteElement = <RealPlanningView user={user} projects={projects} navigate={navigateTo} />;
 
   const initials = user.fullName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   return (
@@ -457,8 +451,10 @@ export function App() {
             </div>
           ) : null}
 
-          <ViewBoundary resetKey={location.key} loading={PANEL_LOADING_FALLBACK}>
-            <Routes key={assistantRevision}>
+          {/* A new section needs its own Suspense boundary during router transitions.
+              Keep it stable for inbox history, decisions and workspace refreshes. */}
+          <ViewBoundary key={view === 'decision' ? 'decisions' : view} resetKey={location.key} loading={loading}>
+            {needsWorkspace && !workspaceData ? (workspace === 'loading' && loading) : <Routes key={assistantRevision}>
               <Route
                 path="/"
                 element={
@@ -466,7 +462,12 @@ export function App() {
                 }
               />
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
-              <Route path="/portafolio" element={<div className="space-y-6">{lookaheadRouteElement}{planningRouteElement}</div>} />
+              <Route path="/portafolio" element={
+                <div className="space-y-6">
+                  <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
+                  {planningRouteElement}
+                </div>
+              } />
               <Route path="/trabas" element={planningRouteElement} />
               <Route path={PROJECT_ROUTE} element={planningRouteElement} />
               <Route path={DECISION_ROUTE} element={planningRouteElement} />
@@ -515,7 +516,7 @@ export function App() {
                 }
               />
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            </Routes>}
           </ViewBoundary>
         </main>
         <ViewBoundary assistant loading={null}>

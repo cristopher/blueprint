@@ -2,12 +2,6 @@
 @import './panels.css';
 
 @font-face {
-  font-family: 'DM Sans';
-  src: url('./fonts/dm.woff2') format('woff2');
-  font-weight: 400 900;
-  font-display: swap;
-}
-@font-face {
   font-family: 'Barlow Condensed';
   src: url('./fonts/barlow.woff2') format('woff2');
   font-weight: 600;
@@ -197,9 +191,8 @@
   letter-spacing: -0.06em;
   gap: 4px;
 }
-.dx-brand svg {
+.dx-brand img {
   width: 1.2em;
-  color: #f47c22;
 }
 .dx-company,
 .dx-verb,

@@ -1,4 +1,5 @@
 import { FilterField, matchesQuery } from '../industrial/FilterField';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { canReportHse, openHseReport } from '../lib/hse';
 import { PublishedPlan } from './PublishedPlan';
 import { Jump } from './PlanNavigation';
@@ -237,7 +238,7 @@ function DecisionEvaluator({
   const submission = useRef<{ payload: string; key: string } | null>(null);
   const simScenario = preview?.costClp === costClp && preview.recoverDays === recoverDays ? preview.scenario : null;
   const [retry, setRetry] = useState(0);
-  const [simulating, setSimulating] = useState(false);
+  const [simulating, setSimulating] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -398,7 +399,9 @@ function DecisionEvaluator({
           </div>
 
           <div className="space-y-3">
-            {simulating && <p role="status" className="text-sm">Calculando el impacto de la medida…</p>}
+            {simulating && (
+              <ViewSkeleton view="table" count={4} label="Calculando el impacto de la medida…" />
+            )}
             {simScenario && (
               <>
                 <div className="border border-[#E2E0D8] rounded-[8px] overflow-x-auto text-[13px]">
@@ -512,7 +515,11 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
   const isTrabas = !!useMatch('/trabas');
   const isPortfolio = !!useMatch('/portafolio');
   const [portfolio, setPortfolio] = useState<RealPlanningProject[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Route changes can reuse this component. Avoid mounting the new detail with
+  // the previous portfolio before the navigation effect starts its request.
+  const [requestedPath, setRequestedPath] = useState(pathname);
+  const [pending, setPending] = useState(true);
+  const loading = pending || requestedPath !== pathname;
   const [weeklyReady, setWeeklyReady] = useState(false);
   const markWeeklyReady = useCallback(() => setWeeklyReady(true), []);
   const [error, setError] = useState<string | null>(null);
@@ -534,12 +541,13 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
     } catch (err) {
       if (request === generation.current) setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
     } finally {
-      if (request === generation.current) setLoading(false);
+      if (request === generation.current) setPending(false);
     }
   }, []);
 
   useEffect(() => {
-    setLoading(true);
+    setRequestedPath(pathname);
+    setPending(true);
     setWeeklyReady(false);
     void loadPortfolio();
     const onSse = (ev: Event) => {
@@ -567,14 +575,23 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
   }, [hash, key, isTrabas, loading, projects.length, weeklyReady]);
 
   if (loading) {
-    return <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1} role="status">Cargando planificación…</div>;
+    const view = isPortfolio ? 'portfolio' : isTrabas ? 'decisions' : constraintId ? 'decision' : 'project-plan';
+    return (
+      <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1}>
+        <ViewSkeleton view={view} label="Cargando planificación…" />
+      </div>
+    );
   }
 
   if (error) {
     return (
       <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1} role="alert"
         className="p-4 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[14px]">
-        {error} <button className="underline" onClick={loadPortfolio}>Reintentar</button>
+        {error} <button className="underline" onClick={() => {
+          setPending(true);
+          setWeeklyReady(false);
+          void loadPortfolio();
+        }}>Reintentar</button>
       </div>
     );
   }

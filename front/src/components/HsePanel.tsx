@@ -1,4 +1,5 @@
 import { reveal } from '../industrial/motion';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
@@ -174,7 +175,7 @@ function AlertCard({ item, user, onChange }: { item: HseAlert; user: AuthUser; o
 export function HsePanel({ actionSlot, user, projects, users, decisions, quickAction, onDecisions }: Team & {
   actionSlot: HTMLElement | null; decisions: boolean; quickAction: boolean; onDecisions: () => void;
 }) {
-  const [alerts, setAlerts] = useState<HseAlert[]>([]);
+  const [alerts, setAlerts] = useState<HseAlert[]>();
   const [draft, setDraft] = useState<HseDraft | null>(null);
   const [hidden, hide] = useState<string[]>([]);
   const [error, setError] = useState(false);
@@ -220,13 +221,13 @@ export function HsePanel({ actionSlot, user, projects, users, decisions, quickAc
 
   function saved(alert: HseAlert) {
     setDraft(null);
-    setAlerts(previous => [alert, ...previous.filter(item => item.id !== alert.id)]);
+    setAlerts((previous = []) => [alert, ...previous.filter(item => item.id !== alert.id)]);
     void sync();
     window.scrollTo(0, 0);
   }
 
-  const pending = alerts.filter(a => a.status !== 'RESOLVED');
-  const closed = alerts.filter(a => a.status === 'RESOLVED');
+  const pending = alerts?.filter(a => a.status !== 'RESOLVED') ?? [];
+  const closed = alerts?.filter(a => a.status === 'RESOLVED') ?? [];
   const banner = pending.find(a => a.status === 'OPEN' && !hidden.includes(a.id)) ?? pending.find(a => !hidden.includes(a.id));
   const showReport = quickAction && allowed.length > 0;
 
@@ -253,12 +254,13 @@ export function HsePanel({ actionSlot, user, projects, users, decisions, quickAc
           <ShieldAlert size={18} /><span><span className="dx-verb">Reportar </span>urgencia</span>
         </button>, actionSlot
       )}
-      {decisions && (showReport || alerts.length > 0) && (
+      {decisions && (showReport || !!alerts?.length) && (
         <section aria-label="Seguridad en terreno" className="px-3 sm:px-6 lg:px-8 pt-3 max-w-[1280px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold text-base">Urgencias de seguridad · {pending.length} activas</h2>
+            <h2 className="font-semibold text-base">Urgencias de seguridad{alerts && ` · ${pending.length} activas`}</h2>
           </div>
           <div className="mt-2 space-y-2">
+              {!alerts && !error && <ViewSkeleton view="rows" label="Cargando urgencias de seguridad…" count={1} />}
               <div aria-live="polite" className="space-y-2">
                 {pending.map(a => <AlertCard key={a.id} item={a} user={user} onChange={saved} />)}
               </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import {
   AlertTriangle,
   Paperclip,
@@ -61,7 +62,8 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [latestUpload, setLatestUpload] = useState<WeeklyUploadRecord>();
+  // Undefined until the first read settles. Null means there is no upload to show.
+  const [latestUpload, setLatestUpload] = useState<WeeklyUploadRecord | null>();
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -74,10 +76,10 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
     const serial = ++request.current;
     try {
       const data = await api.listWeeklyAlerts(projectId);
-      if (request.current === serial) setLatestUpload(data.find(u => u.projectId === projectId));
+      if (request.current === serial) setLatestUpload(data.find(u => u.projectId === projectId) ?? null);
     } catch (err) {
       if (request.current !== serial) return;
-      setLatestUpload(undefined);
+      setLatestUpload(null);
       setError(err instanceof Error ? err.message : 'No se pudieron cargar los avisos de esta obra.');
     }
   }, [projectId]);
@@ -200,6 +202,9 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
       )}
 
       {/* Scannable Preventive Alerts */}
+      {latestUpload === undefined && (
+        <ViewSkeleton view="rows" count={2} label="Cargando alertas del plan semanal…" />
+      )}
       {latestUpload && (
         <div className="space-y-3">
           <div className="flex flex-wrap gap-1 items-center justify-between text-[12.5px] text-[#4B525E] px-0.5">
