@@ -349,11 +349,15 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await see('debe ser distinta');
     await page.getByLabel('Fin jornada').fill('16:40');
     await click('Guardar horario');
-    await see('Lun, Sáb · 07:20–16:40');
-    assert.deepEqual((await site()).workingHoursJson.holidays, ['2026-01-01']);
+    const savedHours = 'Lun, Sáb 07:20–16:40';
+    await page.locator('.dx-metrics').getByText(savedHours, { exact: true }).waitFor();
+    const { start, end, days, holidays } = (await site()).workingHoursJson;
+    assert.deepEqual({ start, end, days, holidays }, {
+      start: '07:20', end: '16:40', days: ['MON', 'SAT'], holidays: ['2026-01-01'],
+    });
     await page.reload();
     await building.click();
-    await page.locator('details[open]').getByText('Lun, Sáb · 07:20–16:40').waitFor();
+    await page.locator('details[open]').getByText(savedHours, { exact: true }).waitFor();
     await building.getByText('11 pisos').waitFor();
     await fits('Building details');
     await action('Cambiar horario');
