@@ -11,6 +11,8 @@ node qa/assistant-check.mjs https://dextraba.cl 'auditor/|litoral/'
 
 The [scenario list](assistant-scenarios.mjs) must cover every operation in the generated assistant catalog. An optional regular expression filters `role/operation`. The runner signs in through the browser, checks the tenant and role returned by the application, exercises the floating assistant and signs out. It checks the AI planner response, visible result and selected parameters. Analysis and classification require a model response. It also tests a mobile auditor session, conversations with follow-up corrections and isolation between two companies.
 
+Run both companies in the same invocation to check for overlapping project, user, contact and automation IDs. IDs stay in memory. The two administrators see a starter rule with the same name, so the suite verifies the record referenced by each deletion preview. The contact checks rely on the demo fixtures Héctor Morales (company-wide) and Patricio Salinas (CORD-01). If the fixtures change, verify their ownership before adjusting the scenarios.
+
 The [browser guard](assistant-live.mjs) blocks business writes on the public demo and cancels previews. It admits reads, authentication, AI requests and non-persisting previews. Normal authentication and AI activity may produce audit records. Results distinguish an answer or preview from a permission denial, an inaccessible project, a missing record, a disallowed unit, an ineligible operation or an unavailable channel. A missing record verifies lookup behavior only. The lab supplies records for the corresponding success paths.
 
 ## Disposable confirmation tests

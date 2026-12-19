@@ -1,5 +1,12 @@
 // Synthetic prompts for the demo dataset. No real addresses, phone numbers or secrets.
 // Each id names the intended operation, followed by an optional scenario suffix.
+const editGlobalContact =
+  'Cambia a Instalaciones la especialidad del contacto global Héctor Morales de toda la constructora';
+const editSiteContact = 'En CORD-01 cambia la especialidad de Patricio Salinas en el directorio a Instalaciones';
+const siteContactPreview = /Patricio Salinas[\s\S]*Cordillera[\s\S]*Instalaciones/;
+const removeRule = 'Elimina la regla global «Alerta temprana de presupuesto sobre 85%» de mi constructora';
+const rulePreview = /Eliminar.*Alerta temprana de presupuesto sobre 85%.*toda la constructora/;
+
 export const scenarios = {
   admin: [
     [
@@ -8,11 +15,12 @@ export const scenarios = {
       'preview',
       /Alerta temprana de presupuesto sobre 85%[\s\S]*Inactiva/,
     ],
+    ['delete_automation.seed', removeRule, 'preview', rulePreview],
     [
-      'delete_automation.seed',
-      'Elimina la regla global «Alerta temprana de presupuesto sobre 85%» de mi constructora',
-      'preview',
-      /Eliminar.*Alerta temprana de presupuesto sobre 85%/,
+      'list_automations.global',
+      '¿Qué automatizaciones globales tiene mi constructora?',
+      'answer',
+      /Alerta temprana de presupuesto sobre 85%/,
     ],
     [
       'run_automation.seed',
@@ -217,13 +225,39 @@ export const scenarios = {
       'preview',
       /Piedra Norte[\s\S]*piedra@example\.invalid/i,
     ],
+    // The directory shows global contacts within a project. Mutations must
+    // respect the requested owner even when that contact is visible.
+    [
+      'list_contacts.global',
+      'Muéstrame los contactos globales de toda la constructora',
+      'answer',
+      /Héctor Morales/,
+    ],
+    [
+      'update_contact.global',
+      editGlobalContact,
+      'preview',
+      /Héctor Morales[\s\S]*Toda la constructora[\s\S]*Instalaciones/,
+    ],
+    [
+      'delete_contact.global',
+      'Elimina del directorio el contacto global Héctor Morales de toda la constructora',
+      'preview',
+      /Héctor Morales[\s\S]*Toda la constructora/,
+    ],
+    ['update_contact.site', editSiteContact, 'preview', siteContactPreview],
+    [
+      'delete_contact.site',
+      'Quita de los contactos de CORD-01 a Patricio Salinas',
+      'preview',
+      /Patricio Salinas[\s\S]*Cordillera/,
+    ],
     [
       'update_contact',
       'En el directorio de CORD-01 cambia la especialidad de Héctor Morales a Instalaciones',
-      'preview|missing',
-      /Instalaciones/,
+      'missing',
     ],
-    ['delete_contact', 'Quita del directorio de CORD-01 al contacto Héctor Morales', 'preview|missing', /Morales/],
+    ['delete_contact', 'Quita del directorio de CORD-01 al contacto Héctor Morales', 'missing'],
     ['whatsapp_messages', 'Enséñame los mensajes de WhatsApp de CORD-01 con archivos adjuntos', 'answer'],
     ['download_whatsapp', 'Descarga el adjunto prueba-qa-98.pdf que llegó por WhatsApp', 'missing'],
     [
@@ -290,6 +324,8 @@ export const scenarios = {
     ['logout', 'Quisiera salir de mi cuenta y cerrar la sesión actual', 'preview', /sesión/],
   ],
   jefe: [
+    ['update_contact.global-denied', editGlobalContact, 'denied'],
+    ['update_contact.site', editSiteContact, 'preview', siteContactPreview],
     [
       'update_automation.global-denied',
       'Pausa la regla global «Alerta temprana de presupuesto sobre 85%»',
@@ -369,6 +405,8 @@ export const scenarios = {
     ],
   ],
   auditor: [
+    ['update_contact.site-denied', editSiteContact, 'denied'],
+    ['delete_automation.global-denied', removeRule, 'denied'],
     ['assistant_status', '¿Está activa la IA y qué modelo usa la aplicación?', 'answer', /Asistente activo · \S+/],
     ['ask', '¿Qué debería priorizar hoy en CORD-01 y por qué?', 'answer'],
     [
@@ -445,6 +483,19 @@ export const scenarios = {
     ],
   ],
   litoral: [
+    [
+      'delete_contact.global-foreign',
+      'Elimina del directorio el contacto global Héctor Morales de toda la constructora',
+      'missing',
+    ],
+    // Starter rules have identical display names and distinct IDs in each tenant.
+    [
+      'update_automation.seed',
+      'Pausa la automatización global «Alerta temprana de presupuesto sobre 85%»',
+      'preview',
+      /Alerta temprana de presupuesto sobre 85%[\s\S]*Inactiva/,
+    ],
+    ['delete_automation.seed', removeRule, 'preview', rulePreview],
     ['list_projects.other', '¿Cuáles son las obras de mi constructora?', 'answer', /PTO-01/],
     ['inspect_project.other', 'Muéstrame los edificios de la obra CORD-01', 'scope'],
     ['list_contacts.other', '¿Qué contactos hay en el directorio de la obra CORD-01?', 'scope'],
