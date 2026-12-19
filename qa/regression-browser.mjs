@@ -12,7 +12,7 @@ try {
   process.env.QA_SCREENSHOT = join(directory, 'publication.png');
   for (const suite of [
     'browser', 'workspace-browser', 'd03-browser', 'd04', 'weekly-browser', 'erp-browser', 'automation-editor',
-    'communications-browser', 'dispatch-browser',
+    'communications-browser', 'dispatch-browser', 'warehouse-browser', 'hse-browser', 'field-mobile',
   ]) {
     console.log('Running ' + suite);
     const context = await browser.newContext();
