@@ -14,8 +14,18 @@ require('node:http')
     // Unmatched instructions exercise the assistant's offline parser.
     let selected = classification;
     if (b.tools && b.messages[0].content.includes('Catálogo de herramientas')) {
-      const { message, previous } = JSON.parse(q);
-      if (message === 'Quiero registrar una nueva obra de ensayo') {
+      const { message, previous, intent } = JSON.parse(q);
+      if (intent === 'create_automation') {
+        selected = message === 'Si faltan 25 unidades de acero, asigna a Bodega la revisión del stock en 2 días.'
+          ? { clarification: '', rule: { project: null, horario: 'LABORAL',
+              name: 'Revisión de acero', trigger: { type: 'WEEKLY_PLAN_SHORTAGE', params: { minShortageQty: 25 } },
+              conditions: [{ type: 'MATERIAL_CONTAINS', params: { keyword: 'acero' } }],
+              actions: [{ type: 'CREATE_ACTION_ITEM', params: {
+                ownerRole: 'Bodega', dueInDays: 2, titleTemplate: 'Revisar stock de {{material}}',
+              } }],
+            } }
+          : { rule: null, clarification: '¿Qué debe ocurrir para iniciar la regla?' };
+      } else if (message === 'Quiero registrar una nueva obra de ensayo') {
         selected = { tool: 'clarify', argumentsJson: '{}', clarification: '¿Qué nombre y código tendrá la obra?' };
       } else if (message.startsWith('Se llamará Mirador QA, código ') && previous.includes('Quiero registrar una nueva obra de ensayo')) {
         selected = { tool: 'create_project', argumentsJson: JSON.stringify({ name: 'Mirador QA', code: message.split(' ').at(-1) }), clarification: '' };
