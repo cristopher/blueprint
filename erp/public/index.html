@@ -3,40 +3,303 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Cordillera ERP · Abastecimiento</title>
+  <title>Cordillera ERP · Abastecimiento, Bodega y Adquisiciones</title>
   <link rel="stylesheet" href="/app.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
-<header><div><strong><svg viewBox="0 0 38 32" width="38" height="32" aria-hidden="true"><path fill="#f5804a" d="M0 29 16 2h7L7 29zm12 0L25 7l4 7-9 15zm13 0 7-11 6 11z"/></svg>Cordillera <span>ERP</span></strong><small>Entorno de simulación</small></div></header>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand-group">
+      <strong>
+        <svg viewBox="0 0 38 32" width="34" height="28" aria-hidden="true">
+          <path fill="#f5804a" d="M0 29 16 2h7L7 29zm12 0L25 7l4 7-9 15zm13 0 7-11 6 11z"/>
+        </svg>
+        Cordillera <span>ERP</span>
+      </strong>
+      <small class="org-pill">ANDES · Centro CORD-01 · Bodega BOD-CORD</small>
+    </div>
+    <div class="topbar-actions">
+      <span id="apiStatusBadge" class="status-pill ok">API Defontana Operativa</span>
+      <button id="refresh" type="button" class="secondary">Actualizar datos</button>
+      <button id="resetDemo" type="button" class="ghost-light" title="Restaurar catálogo y OC-412 al estado base">Restaurar base</button>
+    </div>
+  </div>
+</header>
+
 <main>
-  <div class="intro"><div><p>Constructora Andes / <b>CORD-01</b></p><h1>Conjunto Cordillera</h1></div>
-  <button id="refresh" class="secondary">Actualizar datos</button></div>
+  <div class="intro">
+    <div>
+      <p class="eyebrow">Constructora Andes SpA · Sistema ERP de Obra</p>
+      <h1>Conjunto Cordillera</h1>
+    </div>
+    <div class="kpi-strip" aria-label="Resumen operativo">
+      <div class="kpi-cell"><span>SKUs activos</span><b id="kpiSkus">3</b></div>
+      <div class="kpi-cell"><span>OCs abiertas</span><b id="kpiOpenOrders">1</b></div>
+      <div class="kpi-cell"><span>Saldo pendiente OC</span><b id="kpiPendingUnits">15</b></div>
+      <div class="kpi-cell"><span>Movimientos Kardex</span><b id="kpiMovements">1</b></div>
+    </div>
+  </div>
+
   <p role="alert" id="error" hidden></p>
-  <section class="supply">
-    <div><h2>Orden de compra <span>OC-412</span></h2><p>Sanitarios del Pacífico S.A.</p>
-      <h3>WC Cerámico Completo</h3>
-      <progress max="20" value="0" aria-label="Recepción de WC"></progress>
-      <div class="row"><b id="count"></b><span id="balance"></span></div>
-      <form id="supply"><label>Unidades recibidas<input id="received" type="number" min="0" max="20" required></label><button>Guardar recepción</button></form>
-      <label class="switch"><input type="checkbox" id="outage"> Simular caída de la consulta de órdenes</label>
-      <p class="note" role="status" id="supplyMessage"></p>
+  <p role="status" id="globalNotice" class="global-notice" hidden></p>
+
+  <!-- 1. ADQUISICIONES Y ÓRDENES DE COMPRA -->
+  <section class="panel" aria-labelledby="orders-heading">
+    <div class="panel-head">
+      <div>
+        <h2 id="orders-heading">Órdenes de compra <span>/api/PurchaseOrder/*</span></h2>
+        <p>Emite nuevas OCs, recepciona despachos parciales o totales en bodega y administra estados.</p>
+      </div>
     </div>
-    <div><h2>Bodega de obra <span>BOD-CORD</span></h2><p>Existencias disponibles para integración</p>
-      <table aria-label="Inventario"><thead><tr><th>Artículo</th><th>Disponible</th></tr></thead><tbody id="items"></tbody></table>
-      <p class="note">Las recepciones actualizan el stock y el saldo de la orden en esta empresa de prueba.</p>
+
+    <div class="supply">
+      <div class="quick-oc">
+        <div class="subhead">
+          <h3>Control directo <span>OC-412</span> · Sanitarios del Pacífico S.A.</h3>
+          <span class="sku-tag">SAN-WC-01</span>
+        </div>
+        <p class="muted">WC Cerámico Completo · Recepción acumulada rápida y estado del conector</p>
+        <progress max="20" value="0" aria-label="Recepción de WC"></progress>
+        <div class="row"><b id="count"></b><span id="balance"></span></div>
+        <form id="supply" class="compact-form">
+          <label>Unidades recibidas
+            <input id="received" type="number" min="0" max="20" required>
+          </label>
+          <button type="submit">Guardar recepción</button>
+        </form>
+        <label class="switch">
+          <input type="checkbox" id="outage"> Simular caída de la consulta de órdenes (HTTP 503)
+        </label>
+        <p class="note" role="status" id="supplyMessage"></p>
+      </div>
+
+      <div class="new-oc">
+        <h3>Emitir nueva orden de compra</h3>
+        <form id="orderForm" class="stack-form">
+          <div class="form-grid-3">
+            <label>Proveedor
+              <select id="orderSupplierSelect"></select>
+            </label>
+            <label id="customSupplierWrap" hidden>Razón social nuevo proveedor
+              <input id="orderSupplierCustom" maxlength="140" placeholder="Ej. Hormigones Bicentenario S.A.">
+            </label>
+            <label>N° OC (Serie OC)
+              <input id="orderNumber" type="number" min="1" required>
+            </label>
+            <label>Centro de negocio
+              <input id="orderCenter" value="CORD-01" maxlength="24" required>
+            </label>
+          </div>
+
+          <div class="lines-box">
+            <div class="lines-header">
+              <span>Líneas de productos</span>
+              <button type="button" id="addOrderLine" class="secondary small-btn">+ Agregar línea</button>
+            </div>
+            <div id="orderLines" class="lines-list"></div>
+          </div>
+
+          <div class="form-row-end">
+            <label class="grow">Observación / Glosa de compra
+              <input id="orderNotes" maxlength="180" placeholder="Ej. Despacho programado obra Cordillera">
+            </label>
+            <button type="submit">Emitir OC</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="panel-body border-top">
+      <h3>Libro de órdenes emitidas</h3>
+      <div class="table-scroll">
+        <table aria-label="Listado de órdenes de compra" class="ledger-table">
+          <thead>
+            <tr>
+              <th>OC</th>
+              <th>Proveedor / Centro</th>
+              <th>Estado</th>
+              <th>Líneas (SKU · Pedido / Recibido / Saldo)</th>
+              <th>Recepción y acciones</th>
+            </tr>
+          </thead>
+          <tbody id="ordersList"></tbody>
+        </table>
+      </div>
     </div>
   </section>
-  <section class="units">
-    <h2>WC por edificio</h2><p>Planificar una unidad no descuenta existencias de bodega.</p>
-    <form id="unit">
-      <label>Edificio<select id="building" required></select></label>
-      <label>Piso<input id="floor" type="number" min="1" value="4" required></label>
-      <label>Código<input id="code" required pattern="WC-[0-9]{1,6}" placeholder="WC-402" maxlength="9" title="WC- seguido de uno a seis dígitos"></label>
-      <button>Crear WC</button>
-    </form>
-    <p class="note" role="status" id="unitMessage"></p>
-    <table aria-label="WC planificados"><thead><tr><th>Código</th><th>Edificio</th><th>Piso</th><th>Artículo</th></tr></thead><tbody id="unitList"></tbody></table>
+
+  <!-- 2. BODEGA E INVENTARIO + KARDEX -->
+  <section class="panel" aria-labelledby="warehouse-heading">
+    <div class="panel-head">
+      <div>
+        <h2 id="warehouse-heading">Bodega de obra <span>BOD-CORD · /api/sale/GetProducts</span></h2>
+        <p>Existencias físicas, reservas y disponible real expuesto a Destraba (Disponible = Físico − Reservado).</p>
+      </div>
+    </div>
+
+    <div class="panel-body">
+      <div class="table-scroll">
+        <table aria-label="Inventario" class="ledger-table">
+          <thead>
+            <tr>
+              <th>Artículo</th>
+              <th>Unidad</th>
+              <th class="num">Físico</th>
+              <th class="num">Reservado</th>
+              <th class="num">Disponible</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="items"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="supply border-top">
+      <div>
+        <h3>Modificar stock / Movimiento de bodega</h3>
+        <p class="muted">Registra entradas, salidas a terreno, reservas o ajustes exactos de conteo.</p>
+        <form id="movementForm" class="stack-form">
+          <div class="form-grid-2">
+            <label>Producto (SKU)
+              <select id="movSku" required></select>
+            </label>
+            <label>Tipo de operación
+              <select id="movType" required>
+                <option value="IN">Ingreso a bodega (+)</option>
+                <option value="OUT">Salida a terreno (−)</option>
+                <option value="ADJUST">Fijar stock físico exacto (=)</option>
+                <option value="RESERVE">Reservar stock para partida</option>
+                <option value="UNRESERVE">Liberar stock reservado</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row-end">
+            <label>Cantidad
+              <input id="movQty" type="number" min="0" step="any" value="1" required>
+            </label>
+            <label class="grow">Referencia / Guía / Partida WBS
+              <input id="movNote" maxlength="140" placeholder="Ej. Salida cuadrilla piso 4 · Guía 8821">
+            </label>
+            <button type="submit">Aplicar stock</button>
+          </div>
+        </form>
+      </div>
+
+      <div>
+        <h3 id="productFormTitle">Crear nuevo producto en catálogo</h3>
+        <p class="muted">Todo SKU dado de alta queda disponible de inmediato para OCs y cruce semanal en Destraba.</p>
+        <form id="productForm" class="stack-form">
+          <div class="form-grid-3">
+            <label>Código SKU
+              <input id="prodCode" required maxlength="40" placeholder="MAT-CEM-25">
+            </label>
+            <label class="span-2">Nombre del material o equipo
+              <input id="prodName" required maxlength="120" placeholder="Cemento Especial Saco 25 kg">
+            </label>
+          </div>
+          <div class="form-row-end">
+            <label>Unidad
+              <select id="prodUnit">
+                <option value="unidad">unidad</option>
+                <option value="kg">kg</option>
+                <option value="ton">ton</option>
+                <option value="saco">saco</option>
+                <option value="m2">m2</option>
+                <option value="m3">m3</option>
+                <option value="m">m</option>
+                <option value="lt">lt</option>
+                <option value="gl">gl</option>
+              </select>
+            </label>
+            <label>Stock físico inicial
+              <input id="prodStock" type="number" min="0" step="any" value="0" required>
+            </label>
+            <label>Reservado
+              <input id="prodReserved" type="number" min="0" step="any" value="0" required>
+            </label>
+            <button type="submit" id="prodSubmitBtn">Crear producto</button>
+            <button type="button" id="prodCancelEdit" class="secondary" hidden>Cancelar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="panel-body border-top">
+      <h3>Kardex reciente de bodega</h3>
+      <div class="table-scroll">
+        <table aria-label="Kardex de movimientos" class="ledger-table compact-table">
+          <thead>
+            <tr>
+              <th>Fecha / Hora</th>
+              <th>Operación</th>
+              <th>SKU</th>
+              <th class="num">Variación</th>
+              <th class="num">Stock final</th>
+              <th>Detalle</th>
+            </tr>
+          </thead>
+          <tbody id="movementsList"></tbody>
+        </table>
+      </div>
+    </div>
   </section>
+
+  <!-- 3. UNIDADES DE OBRA Y MAESTRO DE PROVEEDORES -->
+  <div class="dual-panels">
+    <section class="panel units">
+      <h2>WC por edificio <span>/api/Construction/Units</span></h2>
+      <p>Planificar una unidad registra ubicación por edificio y piso sin descontar existencias de bodega.</p>
+      <form id="unit" class="compact-form">
+        <label>Edificio<select id="building" required></select></label>
+        <label>Piso<input id="floor" type="number" min="1" value="4" required></label>
+        <label>Código<input id="code" required pattern="WC-[0-9]{1,6}" placeholder="WC-402" maxlength="9" title="WC- seguido de uno a seis dígitos"></label>
+        <button type="submit">Crear WC</button>
+      </form>
+      <p class="note" role="status" id="unitMessage"></p>
+      <div class="table-scroll">
+        <table aria-label="WC planificados" class="ledger-table compact-table">
+          <thead>
+            <tr><th>Código</th><th>Edificio</th><th>Piso</th><th>Artículo</th><th></th></tr>
+          </thead>
+          <tbody id="unitList"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel units">
+      <h2>Proveedores registrados</h2>
+      <p>La razón social viaja en las OCs hacia Destraba para vincular contactos, WhatsApp y llamadas.</p>
+      <form id="supplierForm" class="stack-form">
+        <div class="form-grid-2">
+          <label>Razón social
+            <input id="supName" required maxlength="140" placeholder="Ej. Comercial Sanitaria Sur Ltda.">
+          </label>
+          <label>RUT
+            <input id="supRut" maxlength="20" placeholder="76.543.210-8">
+          </label>
+        </div>
+        <div class="form-row-end">
+          <label>Especialidad / Giro
+            <input id="supSpecialty" maxlength="80" placeholder="Sanitarios, Fierro, Hormigón…">
+          </label>
+          <label>Teléfono
+            <input id="supPhone" maxlength="24" placeholder="+569...">
+          </label>
+          <button type="submit">Agregar proveedor</button>
+        </div>
+      </form>
+      <div class="table-scroll">
+        <table aria-label="Proveedores" class="ledger-table compact-table">
+          <thead>
+            <tr><th>Razón social</th><th>RUT / Giro</th><th>Contacto</th><th></th></tr>
+          </thead>
+          <tbody id="suppliersList"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
 </main>
-</body></html>
+</body>
+</html>

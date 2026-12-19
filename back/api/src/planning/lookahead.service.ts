@@ -582,6 +582,7 @@ export class LookaheadService {
 
     // Merge live Defontana ERP mock data when enabled for this project
     let liveErpConnected = false;
+    let liveErpName: string | null = null;
     type MergedResource = {
       sku: string;
       name: string;
@@ -613,27 +614,30 @@ export class LookaheadService {
 
     if (this.erpService) {
       try {
-        const preview = await this.erpService.preview(ctx, projectId, { scenario: 'partial' });
-        liveErpConnected = true;
-        for (const item of preview.items) {
-          const itemOrders = preview.orders
-            .filter((o) => o.sku === item.sku)
-            .map((o) => ({
-              poNumber: o.poNumber,
-              supplierName: o.supplierName,
-              remainingQty: o.remainingQty,
-              status: o.remainingQty > 0 ? 'OPEN' : 'CLOSED',
-            }));
-          mergedBySku.set(item.sku, {
-            sku: item.sku,
-            name: item.name,
-            unit: item.unit,
-            stocks: [{ onHandQty: item.availableQty, availableQty: item.availableQty }],
-            purchaseOrders: itemOrders,
-          });
+        const snap = await this.erpService.projectSnapshot(ctx, project);
+        if (snap) {
+          liveErpConnected = true;
+          liveErpName = snap.source;
+          for (const item of snap.items) {
+            const itemOrders = snap.orders
+              .filter((o) => o.sku === item.sku)
+              .map((o) => ({
+                poNumber: o.poNumber,
+                supplierName: o.supplierName,
+                remainingQty: o.remainingQty,
+                status: o.remainingQty > 0 ? 'OPEN' : 'CLOSED',
+              }));
+            mergedBySku.set(item.sku, {
+              sku: item.sku,
+              name: item.name,
+              unit: item.unit,
+              stocks: [{ onHandQty: item.availableQty, availableQty: item.availableQty }],
+              purchaseOrders: itemOrders,
+            });
+          }
         }
       } catch {
-        // Fallback silently to Prisma ERP tables when Defontana mock is not active for this project
+        // Fallback silently to Prisma ERP tables when external ERP is not active or unreachable
       }
     }
 
@@ -658,7 +662,7 @@ export class LookaheadService {
     const erpSummary: ErpProjectSummary = {
       connected: true,
       systemName: liveErpConnected
-        ? 'Defontana ERP (Live) · Bodega & Presupuesto'
+        ? `${liveErpName || 'Defontana ERP'} (Live) · Bodega & Presupuesto`
         : 'ERP Obra · Bodega & Presupuesto',
       lastSyncedAt: new Date().toISOString(),
       materialsBudgetClp,
