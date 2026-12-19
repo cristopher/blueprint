@@ -1,0 +1,45 @@
+require('node:http')
+  .createServer(async (req, res) => {
+    let s = '';
+    for await (const c of req) s += c;
+    const b = JSON.parse(s);
+    const q = b.messages.at(-1).content;
+    const classification = {
+      category4m: 'MATERIALES',
+      isHseCritical: true,
+      summary: 'QA material',
+      suggestedAction: 'QA revisar',
+    };
+    const content = q.includes('Reporte recibido')
+      ? JSON.stringify(classification)
+      : 'QA respuesta ' +
+        JSON.stringify({
+          cord: q.includes('CORD-01'),
+          pon: q.includes('PON-02'),
+          inbox: q.includes('qa-inbound'),
+          po: q.includes('OC-412'),
+          other: q.includes('Obra Puerto'),
+        });
+    const message = { role: 'assistant', content };
+    if (b.tools) {
+      message.tool_calls = [
+        {
+          type: 'function',
+          id: 'fixture',
+          function: { name: b.tools[0].function.name, arguments: JSON.stringify(classification) },
+        },
+      ];
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        id: 'stub',
+        created: 1730000000,
+        model: b.model,
+        object: 'chat.completion',
+        choices: [{ index: 0, message, finish_reason: b.tools ? 'tool_calls' : 'stop' }],
+        usage: { prompt_tokens: 4, completion_tokens: 5, total_tokens: 9 },
+      }),
+    );
+  })
+  .listen(3900);

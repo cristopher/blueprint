@@ -1,0 +1,54 @@
+name: destraba-regression
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: qa, POSTGRES_PASSWORD: fixture }
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U qa -d qa']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    tmpfs: [/data]
+  api:
+    build: { context: ../back, dockerfile: api/Dockerfile }
+    environment:
+      DATABASE_URL: postgresql://qa:fixture@db:5432/qa
+      REDIS_URL: redis://redis:6379
+      REDIS_HOST: redis
+      WA_CLIENT_ID: isolated-qa
+      WA_DEFAULT_TENANT_SLUG: andes
+      AUTO_SEED_DEMO: true
+      JWT_ACCESS_SECRET: isolated-qa-only
+      OPENAI_API_KEY: fixture-not-valid
+      OPENAI_BASE_URL: http://model:3900/v1
+      API_PORT: 3000
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+  web:
+    build: { context: ../front }
+    depends_on: [api]
+  worker:
+    build: { context: ../back, dockerfile: worker-wa/Dockerfile }
+    command: ['node', '/qa/provider.cjs']
+    volumes: ['./provider.cjs:/qa/provider.cjs:ro']
+    environment:
+      WA_CLIENT_ID: isolated-qa
+      WA_DEFAULT_TENANT_SLUG: andes
+      WA_PROJECT_CODE: CORD-01
+      REDIS_URL: redis://redis:6379
+    depends_on: [redis]
+  model:
+    image: node:22-bookworm-slim
+    entrypoint: ['node', '/qa/model.cjs']
+    volumes: ['./model.cjs:/qa/model.cjs:ro']
+  checks:
+    image: node:22-bookworm-slim
+    command: ['node', '/qa/checks.mjs']
+    volumes: ['./checks.mjs:/qa/checks.mjs:ro']
+    depends_on: [web, worker, model]
+networks:
+  default: { internal: true }
