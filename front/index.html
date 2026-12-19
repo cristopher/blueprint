@@ -8,11 +8,18 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
-      rel="stylesheet"
+      rel="preload" as="style"
+      onload="this.onload=null;this.rel='stylesheet'"
     />
   </head>
   <body class="bg-[#F6F5F1] text-[#17191C] antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <!-- Remains usable if the browser can't fetch the entry module. -->
+      <div class="dx-view-error" role="status">
+        Cargando dextraba…
+        <button type="button" onclick="window.location.reload()">Recargar página</button>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

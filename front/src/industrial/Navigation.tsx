@@ -89,6 +89,7 @@ export function Navigation({
     const item = items.find((candidate) => candidate.id === id);
     if (!item) return null;
     const Icon = item.icon;
+    const preload = () => void item.preload().catch(() => undefined);
     return (
       <NavLink
         key={id}
@@ -97,8 +98,8 @@ export function Navigation({
         aria-label={item.label}
         data-active={active === id}
         data-section-link={id}
-        onMouseEnter={() => void item.preload()}
-        onFocus={() => void item.preload()}
+        onMouseEnter={preload}
+        onFocus={preload}
         onClick={() => {
           menu.current?.close();
           if (item.to === location.pathname)

@@ -1,11 +1,12 @@
 import { Brand, Navigation, type NavItemConfig } from './industrial/Navigation';
 import './industrial/industrial.css';
 import { QuickFind } from './industrial/QuickFind';
+import { ViewBoundary } from './industrial/ViewBoundary';
 import { reveal } from './industrial/motion';
 import { canReportHse } from './lib/hse';
 import { identity as assistantIdentity } from './assistant/identity';
 import { HsePanel } from './components/HsePanel';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   NavLink,
   Navigate,
@@ -40,47 +41,37 @@ import {
   type TenantUserItem,
 } from './lib/api';
 
-// bundle-dynamic-imports + bundle-preload: lazy-load route modules and expose preloaders
-const loadLoginPage = () =>
-  import('./components/LoginPage').then((m) => ({ default: m.LoginPage }));
-const loadErpPanel = () =>
-  import('./components/ErpPanel').then((m) => ({ default: m.ErpPanel }));
-const ErpPanel = lazy(loadErpPanel);
-const loadProjectsPanel = () =>
-  import('./components/ProjectsPanel').then((m) => ({ default: m.ProjectsPanel }));
-const loadUsersPanel = () =>
-  import('./components/UsersPanel').then((m) => ({ default: m.UsersPanel }));
-const loadAssistantPanel = () =>
-  import('./components/AssistantPanel').then((m) => ({ default: m.AssistantPanel }));
-const loadDevTestPage = () =>
-  import('./components/DevTestPage').then((m) => ({ default: m.DevTestPage }));
-const loadWhatsappWebPanel = () =>
-  import('./components/WhatsappWebPanel').then((m) => ({ default: m.WhatsappWebPanel }));
-const loadCallsInboxPanel = () =>
-  import('./components/CallsInboxPanel').then((m) => ({ default: m.CallsInboxPanel }));
-const loadContactsPanel = () =>
-  import('./components/ContactsPanel').then((m) => ({ default: m.ContactsPanel }));
-const loadAutomationsPanel = () =>
-  import('./components/AutomationsPanel').then((m) => ({ default: m.AutomationsPanel }));
-const loadRealPlanningView = () =>
-  import('./planning/RealPlanningView').then((m) => ({ default: m.RealPlanningView }));
-const loadLookaheadPlanningPanel = () =>
-  import('./planning/LookaheadPlanningPanel').then((m) => ({
-    default: m.LookaheadPlanningPanel,
-  }));
+// Share the entire import (including Vite's stylesheet preload) between hover,
+// focus and navigation. Only render a failure when the user opens that view.
+function lazyPanel<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>) {
+  let request: ReturnType<typeof loader> | undefined;
+  const load = () => (request ??= loader());
+  return [lazy(load), load] as const;
+}
 
-const LoginPage = lazy(loadLoginPage);
+const LoginPage = lazy(() => import('./components/LoginPage').then(m => ({ default: m.LoginPage })));
 const FloatingAssistant = lazy(() => import('./assistant/Assistant'));
-const ProjectsPanel = lazy(loadProjectsPanel);
-const UsersPanel = lazy(loadUsersPanel);
-const AssistantPanel = lazy(loadAssistantPanel);
-const DevTestPage = lazy(loadDevTestPage);
-const WhatsappWebPanel = lazy(loadWhatsappWebPanel);
-const CallsInboxPanel = lazy(loadCallsInboxPanel);
-const ContactsPanel = lazy(loadContactsPanel);
-const AutomationsPanel = lazy(loadAutomationsPanel);
-const RealPlanningView = lazy(loadRealPlanningView);
-const LookaheadPlanningPanel = lazy(loadLookaheadPlanningPanel);
+const DevTestPage = lazy(() => import('./components/DevTestPage').then(m => ({ default: m.DevTestPage })));
+const [ErpPanel, loadErpPanel] = lazyPanel(() =>
+  import('./components/ErpPanel').then(m => ({ default: m.ErpPanel })));
+const [ProjectsPanel, loadProjectsPanel] = lazyPanel(() =>
+  import('./components/ProjectsPanel').then(m => ({ default: m.ProjectsPanel })));
+const [UsersPanel, loadUsersPanel] = lazyPanel(() =>
+  import('./components/UsersPanel').then(m => ({ default: m.UsersPanel })));
+const [AssistantPanel, loadAssistantPanel] = lazyPanel(() =>
+  import('./components/AssistantPanel').then(m => ({ default: m.AssistantPanel })));
+const [WhatsappWebPanel, loadWhatsappWebPanel] = lazyPanel(() =>
+  import('./components/WhatsappWebPanel').then(m => ({ default: m.WhatsappWebPanel })));
+const [CallsInboxPanel, loadCallsInboxPanel] = lazyPanel(() =>
+  import('./components/CallsInboxPanel').then(m => ({ default: m.CallsInboxPanel })));
+const [ContactsPanel, loadContactsPanel] = lazyPanel(() =>
+  import('./components/ContactsPanel').then(m => ({ default: m.ContactsPanel })));
+const [AutomationsPanel, loadAutomationsPanel] = lazyPanel(() =>
+  import('./components/AutomationsPanel').then(m => ({ default: m.AutomationsPanel })));
+const [RealPlanningView, loadRealPlanningView] = lazyPanel(() =>
+  import('./planning/RealPlanningView').then(m => ({ default: m.RealPlanningView })));
+const [LookaheadPlanningPanel, loadLookaheadPlanningPanel] = lazyPanel(() =>
+  import('./planning/LookaheadPlanningPanel').then(m => ({ default: m.LookaheadPlanningPanel })));
 
 export type NavTab =
   | 'projects'
@@ -468,7 +459,7 @@ export function App() {
             </div>
           ) : null}
 
-          <Suspense fallback={PANEL_LOADING_FALLBACK}>
+          <ViewBoundary resetKey={location.key} loading={PANEL_LOADING_FALLBACK}>
             <Routes key={assistantRevision}>
               <Route
                 path="/"
@@ -530,15 +521,15 @@ export function App() {
               />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-          </Suspense>
+          </ViewBoundary>
         </main>
+        <ViewBoundary assistant loading={null}>
+          <FloatingAssistant
+            key={assistantIdentity(user)}
+            user={user} projects={projects} section={activeTab} logout={handleLogout} refresh={refreshAfterAction}
+          />
+        </ViewBoundary>
       </div>
-      <Suspense fallback={null}>
-        <FloatingAssistant
-          key={assistantIdentity(user)}
-          user={user} projects={projects} section={activeTab} logout={handleLogout} refresh={refreshAfterAction}
-        />
-      </Suspense>
     </div>
   );
 }
