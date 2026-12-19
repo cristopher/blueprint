@@ -14,8 +14,8 @@ type DevChannelTab = 'voice' | 'whatsapp';
 
 export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
   const [channel, setChannel] = useState<DevChannelTab>('voice');
-  const [voiceMode, setVoiceMode] = useState<'real' | 'sim'>('real');
-  const [waMode, setWaMode] = useState<'real' | 'sim'>('real');
+  const [voiceMode, setVoiceMode] = useState<'real' | 'sim'>();
+  const [waMode, setWaMode] = useState<'real' | 'sim'>();
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState('');
   const canSwitch = user.tenantRole === 'TENANT_ADMIN';
@@ -23,10 +23,10 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
   useEffect(() => {
     void api.voiceStatus().then((s) => {
       if (s.transportMode) setVoiceMode(s.transportMode);
-    }).catch(() => undefined);
+    }).catch(() => setError('No se pudo consultar el modo de voz. Actualiza la página.'));
     void api.waStatus().then((s) => {
       setWaMode(s.transportMode);
-    }).catch(() => undefined);
+    }).catch(() => setError('No se pudo consultar el modo de WhatsApp. Actualiza la página.'));
   }, []);
 
   async function toggleVoiceMode(next: 'real' | 'sim') {
@@ -83,7 +83,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
             <span className="text-[#9FB0CE]">Voz:</span>
             <button
               type="button"
-              disabled={!canSwitch || switching}
+              disabled={!canSwitch || switching || !voiceMode}
               onClick={() => void toggleVoiceMode(voiceMode === 'real' ? 'sim' : 'real')}
               className={`px-2 py-0.5 rounded-[4px] font-medium ${
                 voiceMode === 'sim'
@@ -91,7 +91,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
                   : 'bg-[#DCFCE7] text-[#166534]'
               }`}
             >
-              {voiceMode === 'sim' ? 'Simulador IA (LLM)' : 'Real (Twilio)'}
+              {!voiceMode ? 'Sin verificar' : voiceMode === 'sim' ? 'Simulador IA (LLM)' : 'Real (Twilio)'}
             </button>
           </div>
 
@@ -100,7 +100,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
             <span className="text-[#9FB0CE]">WA:</span>
             <button
               type="button"
-              disabled={!canSwitch || switching}
+              disabled={!canSwitch || switching || !waMode}
               onClick={() => void toggleWaMode(waMode === 'real' ? 'sim' : 'real')}
               className={`px-2 py-0.5 rounded-[4px] font-medium ${
                 waMode === 'sim'
@@ -108,7 +108,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
                   : 'bg-[#DCFCE7] text-[#166534]'
               }`}
             >
-              {waMode === 'sim' ? 'Simulador IA (LLM)' : 'Real (WhatsApp)'}
+              {!waMode ? 'Sin verificar' : waMode === 'sim' ? 'Simulador IA (LLM)' : 'Real (WhatsApp)'}
             </button>
           </div>
 
@@ -156,8 +156,8 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
       <main className="flex-1 px-6 py-7 max-w-[1280px] w-full mx-auto">
         {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
         {channel === 'voice'
-          ? <VoicePanel key={voiceMode} projects={projects} mode={voiceMode} />
-          : <WhatsappPanel key={waMode} mode={waMode} />}
+          ? voiceMode && <VoicePanel key={voiceMode} projects={projects} mode={voiceMode} />
+          : waMode && <WhatsappPanel key={waMode} mode={waMode} projects={projects} />}
       </main>
     </div>
   );

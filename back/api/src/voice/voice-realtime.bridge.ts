@@ -129,6 +129,8 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
     let markQueue: string[] = [];
     let responseStartTimestampTwilio: number | null = null;
     let markNumber = 0;
+    let receivedAudio = false;
+    let sentAudio = false;
 
     // Graceful hangup state
     let currentResponseHadAudio = false;
@@ -320,9 +322,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
         if (LOG_EVENT_TYPES.has(response.type)) {
           console.log(`[Voice] OpenAI event: ${response.type}`);
           if (response.type === 'error') {
-            const errMsg = response.error?.message || JSON.stringify(response);
-            console.error('[Voice] OpenAI error payload:', response);
-            voiceService.appendLog(callContext, 'openai', 'error', errMsg);
+            voiceService.appendLog(callContext, 'openai', 'error', 'OpenAI rechazó la solicitud de voz.');
           } else if (response.type !== 'response.function_call_arguments.done') {
             voiceService.appendLog(callContext, 'openai', response.type);
           }
@@ -362,7 +362,6 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
             callContext,
             'openai',
             'tool.end_call',
-            `reason=${hangupReason} | summary=${parsedArgs.summary || '-'}`,
           );
 
           pendingHangup = true;
@@ -387,6 +386,10 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
                 media: { payload: response.delta },
               }),
             );
+            if (!sentAudio) {
+              sentAudio = true;
+              voiceService.appendLog(callContext, 'twilio', 'audio.sent');
+            }
           }
 
           if (responseStartTimestampTwilio == null) {
@@ -473,6 +476,10 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
                   audio: data.media.payload,
                 }),
               );
+              if (!receivedAudio && data.media.payload) {
+                receivedAudio = true;
+                voiceService.appendLog(callContext, 'twilio', 'audio.received');
+              }
             }
             break;
 
@@ -529,8 +536,8 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
       onModelLoss();
     });
 
-    openAiWs.on('error', (error) => {
-      voiceService.appendLog(callContext, 'openai', 'ws.error', String(error));
+    openAiWs.on('error', () => {
+      voiceService.appendLog(callContext, 'openai', 'ws.error', 'No se pudo mantener la conexión de voz.');
       onModelLoss();
     });
   }

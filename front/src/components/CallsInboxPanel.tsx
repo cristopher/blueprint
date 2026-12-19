@@ -9,6 +9,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { api, type ProjectItem, type TenantUserItem } from '../lib/api';
+import { VoiceAvailability, voiceCallLabel, trialObjective } from './VoiceAvailability';
 
 interface CallsInboxPanelProps {
   projects: ProjectItem[];
@@ -27,6 +28,7 @@ function normalizePhoneKey(raw?: string | null): string {
 
 export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
   const [status, setStatus] = useState<VoiceStatusData | null>(null);
+  const [trialKey, setTrialKey] = useState('');
   const [selectedId, setSelectedId] = useState<string>('');
   const [showDialer, setShowDialer] = useState(false);
   const [to, setTo] = useState('');
@@ -39,12 +41,16 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
 
   const loadStatus = useCallback(async () => {
     try {
-      const data = await api.voiceStatus();
+      const data = await api.voiceStatus(trialKey);
       setStatus(data);
+      if (trialKey && data.requiresTrialKey) {
+        setTrialKey('');
+        setError('La llave de ensayo no es válida.');
+      }
     } catch {
       setStatus(null);
     }
-  }, []);
+  }, [trialKey]);
 
   useEffect(() => {
     void loadStatus();
@@ -52,7 +58,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
     return () => clearInterval(timer);
   }, [loadStatus]);
 
-  const effectiveProjectId = projectId || projects[0]?.id || '';
+  const effectiveProjectId = trialKey ? projectId : projectId || projects[0]?.id || '';
 
   const userByPhone = useMemo(() => {
     const map = new Map<string, TenantUserItem>();
@@ -89,21 +95,23 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
 
   async function handleStartCall(e: React.FormEvent) {
     e.preventDefault();
-    if (!to.trim() || !status?.configured || calling) return;
+    if (!to.trim() || !status?.canCall || calling) return;
     setCalling(true);
     setError(null);
     try {
       const res = await api.voiceCall({
+        requestId: crypto.randomUUID(),
         to: to.trim(),
         transportMode: status.transportMode,
         projectId: effectiveProjectId || undefined,
         objective: objective.trim() || undefined,
-      });
+      }, trialKey);
       setShowDialer(false);
       await loadStatus();
       handleSelectCall(res.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo iniciar la llamada.');
+      setError((err instanceof Error ? err.message : 'No se pudo confirmar la llamada.') + ' Revisa el historial antes de reintentar.');
+      await loadStatus();
     } finally {
       setCalling(false);
     }
@@ -111,7 +119,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
 
   async function handleHangup(id: string) {
     try {
-      await api.voiceHangup(id);
+      await api.voiceHangup(id, trialKey);
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo colgar la llamada.');
@@ -147,6 +155,14 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
           </div>
         </div>
 
+        <div className="p-2 border-b border-gray-200">
+          <VoiceAvailability status={status} onTrialKey={value => {
+            setError(null);
+            setProjectId('');
+            setObjective(trialObjective);
+            setTrialKey(value);
+          }} />
+        </div>
         {error && !showDialer && <p role="alert" className="p-2 text-sm text-red-800">{error}</p>}
         {showDialer && (
           <form
@@ -157,7 +173,8 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
               <label className="block text-[11px] font-medium text-[#4B525E] mb-1">
                 Contacto del equipo o número
               </label>
-              <select
+              {trialKey ? <input type="tel" required placeholder="Destino autorizado (+…)"
+                className="w-full h-9 px-2 border rounded" value={to} onChange={e => setTo(e.target.value)} /> : <select
                 value={to}
                 onChange={(e) => setTo(e.target.value)}
                 required
@@ -171,7 +188,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                       {u.fullName} ({u.phone})
                     </option>
                   ))}
-              </select>
+              </select>}
             </div>
             <div>
               <label className="block text-[11px] font-medium text-[#4B525E] mb-1">Obra</label>
@@ -180,6 +197,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                 onChange={(e) => setProjectId(e.target.value)}
                 className="w-full h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
               >
+                {trialKey && <option value="">Sin obra</option>}
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} — {p.name}
@@ -198,11 +216,10 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                 className="w-full p-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[12px]"
               />
             </div>
-            {!status?.configured && <div className="text-sm text-red-800">Canal de voz no disponible.</div>}
             {error && <div className="text-[12px] text-[#B42318]">{error}</div>}
             <button
               type="submit"
-              disabled={calling || !to || !status?.configured}
+              disabled={calling || !to || !status?.canCall}
               className="w-full h-9 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium"
             >
               {calling ? 'Conectando llamada...' : 'Iniciar llamada ahora'}
@@ -242,6 +259,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                       </span>
                       <span className="text-[11px] text-[#6B7280] shrink-0">
                         {new Date(c.createdAt).toLocaleTimeString('es-CL', {
+                          timeZone: 'America/Santiago',
                           hour: '2-digit',
                           minute: '2-digit',
                         })}
@@ -260,7 +278,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                               : 'bg-[#FEF3C7] text-[#92400E]'
                         }`}
                       >
-                        {c.status === 'completed' ? 'Completada' : c.status}
+                        {voiceCallLabel(c.status)}
                       </span>
                       <span className="text-[11px] text-[#6B7280]">
                         {c.transcript?.length || 0} turnos
@@ -285,7 +303,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                 </div>
                 <div className="text-[12px] text-[#6B7280]">
                   {activeCall.projectName ? `${activeCall.projectName} · ` : ''}
-                  {activeCall.direction === 'inbound' ? activeCall.from : activeCall.to} · {new Date(activeCall.createdAt).toLocaleString('es-CL')}
+                  {activeCall.direction === 'inbound' ? activeCall.from : activeCall.to} · {new Date(activeCall.createdAt).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}
                 </div>
               </div>
               {['initiating', 'queued', 'ringing', 'in-progress'].includes(activeCall.status) && (
@@ -301,6 +319,8 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
             </header>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <p className="text-xs break-all text-gray-600">Intento {activeCall.id}</p>
+              {!activeCall.summary && activeCall.endedReason && <p>{activeCall.endedReason}</p>}
               {/* AI Summary */}
               {activeCall.summary && (
                 <div className="bg-[#EBF0FA] border border-[#C5D4F2] rounded-[8px] p-4 space-y-1">

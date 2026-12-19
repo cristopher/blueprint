@@ -46,6 +46,112 @@ function voiceFixture(t) {
   });
 }
 
+function readyVoice(t, values = {}) {
+  const env = {
+    TWILIO_ACCOUNT_SID: 'AC' + '1'.repeat(32), TWILIO_API_KEY_SID: 'SK' + '2'.repeat(32),
+    TWILIO_API_KEY_SECRET: 'fixture-api-key', TWILIO_AUTH_TOKEN: 'fixture-token',
+    VOICE_ALLOWED_DESTINATION: '', VOICE_TRIAL_KEY: '', AUTO_SEED_DEMO: 'false',
+    NODE_ENV: 'test', PUBLIC_BASE_URL: 'https://qa.example.test', ...values,
+  };
+  for (const [name, value] of Object.entries(env)) {
+    const before = process.env[name];
+    t.after(() => { if (before == null) delete process.env[name]; else process.env[name] = before; });
+    process.env[name] = value;
+  }
+  const service = voiceFixture(t);
+  const sent = [];
+  service.getTwilioClient = () => ({ calls: { create: async options => {
+    sent.push(options);
+    return { sid: 'CA-fixture', status: 'queued' };
+  } } });
+  return { service, sent };
+}
+
+test('voice reports incomplete configuration to admins, records a rejected attempt and never dials', async t => {
+  const { service, sent } = readyVoice(t, { TWILIO_AUTH_TOKEN: ' ', PUBLIC_BASE_URL: 'https://qa.example.test/api/v1' });
+  const status = service.getStatus(ctx);
+  assert.equal(status.configured, false);
+  assert.deepEqual(status.missingFields.sort(), ['PUBLIC_BASE_URL', 'TWILIO_AUTH_TOKEN']);
+  assert.match(status.blockedReason, /configura/i);
+  assert.equal(service.getStatus(member).missingFields, undefined);
+  await assert.rejects(service.createOutboundCall(ctx, { to }), { status: 503 });
+  const [attempt] = service.getStatus(ctx).recentCalls;
+  assert.ok(attempt.id && attempt.createdAt && attempt.endedAt);
+  assert.equal(attempt.status, 'rejected');
+  assert.equal(attempt.callSid, undefined);
+  assert.equal(sent.length, 0);
+  assert.equal(service.getStatus(other).recentCalls.length, 0);
+  service.setTransportMode(ctx.tenantId, 'sim');
+  assert.equal(service.getStatus(ctx).configured, true);
+  assert.equal(service.getStatus(ctx).blockedReason, null);
+});
+
+test('voice validates callback origin, suppresses provider secrets and never redials a repeated request', async t => {
+  const { service, sent } = readyVoice(t);
+  assert.equal(service.getStatus(ctx).configured, true);
+  assert.equal(service.getStatus(ctx).blockedReason, null);
+  const request = { to, requestId: 'b6b29a51-6d30-42ef-bdd6-b7803134f977' };
+  const first = await service.createOutboundCall(ctx, request);
+  assert.equal((await service.createOutboundCall(ctx, request)).id, first.id);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, process.env.PUBLIC_BASE_URL + '/api/v1/voice/incoming?contextId=' + first.id);
+  assert.ok(sent[0].statusCallback.endsWith('/api/v1/voice/callback?contextId=' + first.id));
+  assert.throws(() => service.acceptStatus({ AccountSid: service.accountSid, CallSid: 'other', CallStatus: 'completed' }, first.id));
+  service.acceptStatus({ AccountSid: service.accountSid, CallSid: 'CA-fixture', CallStatus: 'no-answer' }, first.id);
+  assert.equal(first.status, 'no-answer');
+  assert.ok(first.endedAt);
+  service.getTwilioClient = () => ({ calls: { create: async () => {
+    throw Object.assign(Error('sensitive-provider-error secret'), { code: 21211, status: 400 });
+  } } });
+  await assert.rejects(service.createOutboundCall(ctx, { to }), e => e.status === 400 && !e.message.includes('secret'));
+  const history = service.getStatus(ctx).recentCalls;
+  assert.equal(history[0].status, 'failed');
+  assert.match(history[0].endedReason, /21211/);
+  assert.doesNotMatch(JSON.stringify(history), /sensitive-provider-error|secret/);
+  process.env.PUBLIC_BASE_URL = 'https://user:private@qa.example.test';
+  assert.equal(service.getStatus(ctx).configured, false);
+  assert.doesNotMatch(JSON.stringify(service.getStatus(ctx)), /private/);
+});
+
+test('public demo allows just one authorized real trial, even after an HTTP retry or restart', async t => {
+  const trialKey = 'a'.repeat(40);
+  const { service, sent } = readyVoice(t, { NODE_ENV: 'demo', AUTO_SEED_DEMO: 'true' });
+  assert.equal(service.isConfigured, false);
+  process.env.VOICE_ALLOWED_DESTINATION = to;
+  process.env.VOICE_TRIAL_KEY = trialKey;
+  assert.equal(service.isConfigured, true);
+  assert.equal(service.getStatus(ctx).requiresTrialKey, true);
+  assert.equal(service.getStatus(ctx, trialKey).canCall, true);
+  assert.equal(service.getStatus(member, trialKey).canCall, false);
+  const claims = new Set();
+  service.prisma.auditLog = { create: async ({ data }) => {
+    assert.doesNotMatch(JSON.stringify(data), /a{40}/);
+    if (claims.has(data.id)) throw Object.assign(Error(), { code: 'P2002' });
+    claims.add(data.id);
+  } };
+  const attempt = (key, phone = to) => service.createOutboundCall(ctx, { to: phone }, { trialKey: key });
+  await assert.rejects(attempt(), { status: 403 });
+  await assert.rejects(attempt('incorrect'), { status: 403 });
+  await assert.rejects(attempt(trialKey, '+56900000001'), { status: 403 });
+  assert.equal(sent.length, 0);
+  const results = await Promise.allSettled([attempt(trialKey), attempt(trialKey)]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(sent.length, 1);
+  const restarted = new VoiceService(service.prisma);
+  restarted.getTwilioClient = service.getTwilioClient;
+  await assert.rejects(restarted.createOutboundCall(ctx, { to }, { trialKey }), { status: 409 });
+  assert.equal(sent.length, 1);
+  assert.equal(service.getStatus(ctx).canCall, false);
+  assert.equal(service.getStatus(ctx, trialKey).canCall, false);
+  assert.equal(service.getStatus(ctx, trialKey).recentCalls[0].callSid, 'CA-fixture');
+  assert.doesNotMatch(JSON.stringify(service.getStatus(ctx)), /56900000000|CA-fixture|a{40}/);
+  assert.doesNotMatch(fs.readFileSync(process.env.VOICE_LOG_PATH, 'utf8'), /a{40}/);
+  service.setTransportMode(ctx.tenantId, 'sim');
+  const simulated = await service.createOutboundCall(ctx, { to: '+56900000001' });
+  assert.notEqual(simulated.from, process.env.TWILIO_PHONE_NUMBER);
+  assert.doesNotMatch(JSON.stringify(service.getStatus(ctx)), /56900000000|CA-fixture|a{40}/);
+});
+
 test('voice modes, history, read/write checks and invalid numbers', async t => {
   const service = voiceFixture(t);
   service.setTransportMode(ctx.tenantId, 'sim');
@@ -115,6 +221,7 @@ test('WA job polling waits for the worker and reports failure or pending without
   service.outboundQueue = {
     getJob: async () => ({
       data: { tenantId: 'one', requestedByUserId: 'admin' },
+      failedReason: 'La sesión de WhatsApp cambió.',
       getState: async () => ++checks < 3 ? 'active' : 'failed',
     }),
   };
@@ -283,6 +390,8 @@ test('bridge forwards audio and transcripts, interrupts outstanding playback aft
   model.message({ type: 'response.output_audio_transcript.done', transcript: 'Hola' });
   model.message({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'Recibido' });
   assert.deepEqual(ctx.transcript.map(t => t.text), ['Hola', 'Recibido']);
+  assert.ok(ctx.logs.some(l => l.event === 'audio.received'));
+  assert.ok(ctx.logs.some(l => l.event === 'audio.sent'));
   model.message({ type: 'response.done' });
   phone.message({ event: 'media', media: { timestamp: 205, payload: 'AA==' } });
   model.message({ type: 'input_audio_buffer.speech_started' });

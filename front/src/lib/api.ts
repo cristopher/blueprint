@@ -550,20 +550,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
-  voiceStatus: () =>
+  voiceStatus: (trialKey?: string) =>
     request<{
       configured: boolean;
-      transportMode?: 'real' | 'sim';
+      canCall: boolean;
+      requiresTrialKey: boolean;
+      blockedReason: string | null;
+      missingFields?: string[];
+      transportMode: 'real' | 'sim';
       openaiConfigured: boolean;
-      accountSid: string | null;
-      twimlAppSid: string | null;
       phoneNumber: string | null;
       publicBaseUrl: string | null;
-      incomingWebhookUrl: string;
-      mediaStreamUrl: string;
+      incomingWebhookUrl: string | null;
+      mediaStreamUrl: string | null;
       realtimeModel: string;
       recentCalls: Array<{
         id: string;
+        requestId?: string;
         tenantName: string;
         projectName?: string;
         objective?: string;
@@ -590,14 +593,15 @@ export const api = {
           detail?: string;
         }>;
       }>;
-    }>('/voice/status'),
+    }>('/voice/status', { headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {} }),
   voiceCall: (payload: {
     transportMode?: 'real' | 'sim';
+    requestId?: string;
     to: string;
     projectId?: string;
     objective?: string;
     voice?: string;
-  }) =>
+  }, trialKey?: string) =>
     request<{
       id: string;
       callSid?: string;
@@ -607,11 +611,13 @@ export const api = {
       createdAt: string;
     }>('/voice/call', {
       method: 'POST',
+      headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {},
       body: JSON.stringify(payload),
     }),
-  voiceHangup: (id: string) =>
+  voiceHangup: (id: string, trialKey?: string) =>
     request<{ id: string; status: string }>(`/voice/calls/${id}/hangup`, {
       method: 'POST',
+      headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {},
     }),
   voiceSetMode: (mode: 'real' | 'sim') =>
     request<{ transportMode: 'real' | 'sim' }>('/voice/mode', {

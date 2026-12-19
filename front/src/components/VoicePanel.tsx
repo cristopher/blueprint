@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { PhoneCall, PhoneForwarded, PhoneOff, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { api, type ProjectItem } from '../lib/api';
+import { VoiceAvailability, voiceCallLabel, trialObjective } from './VoiceAvailability';
 
 interface VoicePanelProps {
   projects: ProjectItem[];
@@ -11,6 +12,7 @@ type VoiceStatusData = Awaited<ReturnType<typeof api.voiceStatus>>;
 
 export function VoicePanel({ projects, mode }: VoicePanelProps) {
   const [status, setStatus] = useState<VoiceStatusData | null>(null);
+  const [trialKey, setTrialKey] = useState('');
   const [loading, setLoading] = useState(true);
   const [to, setTo] = useState('+569');
   const [projectId, setProjectId] = useState<string>(projects[0]?.id || '');
@@ -24,15 +26,19 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
 
   const loadStatus = useCallback(async () => {
     try {
-      const data = await api.voiceStatus();
+      const data = await api.voiceStatus(trialKey);
       setStatus(data);
+      if (trialKey && data.requiresTrialKey) {
+        setTrialKey('');
+        setError('La llave de ensayo no es válida.');
+      }
     } catch (err) {
       setStatus(null);
       setError(err instanceof Error ? err.message : 'No se pudo cargar estado de llamadas');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [trialKey]);
 
   useEffect(() => {
     loadStatus();
@@ -51,7 +57,7 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
 
   async function handleHangup(id: string) {
     try {
-      await api.voiceHangup(id);
+      await api.voiceHangup(id, trialKey);
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo colgar la llamada');
@@ -59,7 +65,7 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
   }
 
   const modeChanged = status && mode !== status.transportMode;
-  const canCall = !calling && status?.configured && !modeChanged;
+  const canCall = !calling && status?.canCall && !modeChanged;
 
   async function handleCall(e: React.FormEvent) {
     e.preventDefault();
@@ -68,17 +74,19 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
     setSuccessMsg(null);
     setCalling(true);
     try {
-      const res = await api.voiceCall({
+      await api.voiceCall({
+        requestId: crypto.randomUUID(),
         to,
         transportMode: mode,
         projectId: projectId || undefined,
         objective: objective.trim() || undefined,
         voice,
-      });
-      setSuccessMsg(mode === 'sim' ? `Simulación completada con ${res.to}.` : `Llamada iniciada hacia ${res.to}.`);
+      }, trialKey);
+      setSuccessMsg(mode === 'sim' ? 'Simulación completada.' : 'Solicitud aceptada. Consulta el estado en el historial.');
       await loadStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al iniciar la llamada');
+      setError((err instanceof Error ? err.message : 'No se pudo confirmar la llamada.') + ' Revisa el historial antes de reintentar.');
+      await loadStatus();
     } finally {
       setCalling(false);
     }
@@ -204,6 +212,12 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
             </button>
           </div>
 
+          <VoiceAvailability status={status} onTrialKey={value => {
+            setError(null);
+            setProjectId('');
+            setObjective(trialObjective);
+            setTrialKey(value);
+          }} />
           {loading ? (
             <div className="text-[13px] text-[#6B7280]">Cargando...</div>
           ) : status?.transportMode === 'sim' ? (
@@ -232,21 +246,21 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
                       : 'bg-[#FEF3C7] text-[#92400E]'
                   }`}
                 >
-                  {status?.openaiConfigured ? status.realtimeModel : 'Falta OPENAI_API_KEY'}
+                  {status?.openaiConfigured ? status.realtimeModel : 'Sin configurar'}
                 </span>
               </div>
 
               <div className="pt-2 border-t border-[#ECEAE3] space-y-1.5">
                 <div className="text-[12px] text-[#6B7280]">Número activo</div>
                 <div className="font-mono text-[13px] font-medium text-[#17191C]">
-                  {status?.phoneNumber || 'No configurado'}
+                  {status?.phoneNumber || 'No visible'}
                 </div>
               </div>
 
               <div className="space-y-1">
                 <div className="text-[12px] text-[#6B7280]">Webhook Entrante (TwiML)</div>
                 <div className="font-mono text-[11px] bg-[#F6F5F1] p-2 rounded-[4px] break-all text-[#374151]">
-                  {status?.incomingWebhookUrl}
+                  {status?.incomingWebhookUrl || 'Origen HTTPS sin configurar'}
                 </div>
               </div>
             </div>
@@ -257,7 +271,7 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
       <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-6">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-[15px] font-semibold text-[#17191C]">
-            Llamadas recientes, transcripciones y logs
+            Intentos de llamada, transcripciones y eventos
           </h3>
           <button
             type="button"
@@ -317,14 +331,15 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
                               : 'bg-[#EEF2FF] text-[#1E3A8A]'
                         }`}
                       >
-                        {c.status}
+                        {voiceCallLabel(c.status)}
                       </span>
                       <div className="text-[11px] text-[#9CA3AF] mt-1">
-                        {new Date(c.createdAt).toLocaleTimeString('es-CL')}
+                        {new Date(c.createdAt).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}
                       </div>
                     </div>
                   </div>
                 </summary>
+                <div className="mt-1 text-xs break-all text-gray-600">Intento {c.id}</div>
 
                 {(c.summary || c.endedReason) && (
                   <div className="mt-3 p-2.5 rounded-[6px] bg-white border border-[#E2E0D8] text-[12px] space-y-1">
