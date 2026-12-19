@@ -9,6 +9,8 @@ const labels: Record<string, string> = {
   code: 'Código', name: 'Nombre', floors: 'Pisos', siteFixedDailyClp: 'Costo diario',
   start: 'Hora de inicio', end: 'Hora de término', timezone: 'Zona horaria',
   holidays: 'Feriados', days: 'Días laborales',
+  sku: 'Código de material', unit: 'Unidad', quantity: 'Cantidad', resourceId: 'Material',
+  expectedRemainingQty: 'Saldo de la orden',
 };
 
 export function validationError(error: ZodError) {

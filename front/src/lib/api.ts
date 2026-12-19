@@ -35,6 +35,14 @@ export interface WorkingHours {
   holidays: string[];
 }
 
+export type MaterialReceipt = {
+  quantity: number;
+  material: { kind: 'new'; sku: string; name: string; unit: string }
+    | { kind: 'existing'; resourceId: string };
+};
+
+type BuildingInput = { code: string; name: string; floors: number };
+
 export interface ProjectItem {
   id: string;
   code: string;
@@ -42,7 +50,8 @@ export interface ProjectItem {
   location?: string | null;
   siteFixedDailyClp: number;
   workingHoursJson: WorkingHours;
-  buildings: Array<{ id: string; code: string; name: string; floors: number }>;
+  buildings: Array<BuildingInput & { id: string; status: string; createdAt: string; updatedAt: string }>;
+  resources?: Array<{ id: string; sku: string; name: string; unit: string }>;
   budgetAccounts: Array<{
     id: string;
     code: string;
@@ -353,8 +362,20 @@ export const api = {
   listProjects: () => request<ProjectItem[]>('/projects'),
   createProject: (payload: { code: string; name: string; location?: string; siteFixedDailyClp: number }) =>
     request<ProjectItem>('/projects', { method: 'POST', body: JSON.stringify(payload) }),
-  addBuilding: (projectId: string, payload: { code: string; name: string; floors: number }) =>
+  updateProject: (projectId: string, payload: Pick<ProjectItem, 'name' | 'siteFixedDailyClp'>) =>
+    request('/projects/' + projectId, { method: 'PATCH', body: JSON.stringify(payload) }),
+  updateBuilding: (projectId: string, buildingId: string, payload: BuildingInput) =>
+    request(`/projects/${projectId}/buildings/${buildingId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteBuilding: (projectId: string, buildingId: string) =>
+    request(`/projects/${projectId}/buildings/${buildingId}`, { method: 'DELETE' }),
+  addBuilding: (projectId: string, payload: BuildingInput) =>
     request('/projects/' + projectId + '/buildings', { method: 'POST', body: JSON.stringify(payload) }),
+  receiveMaterial: (projectId: string, payload: MaterialReceipt) =>
+    request(`/projects/${projectId}/material-receipts`, { method: 'POST', body: JSON.stringify(payload) }),
+  requestDispatch: (projectId: string, orderId: string, expectedRemainingQty: number) =>
+    request(`/projects/${projectId}/purchase-orders/${orderId}/dispatch-request`, {
+      method: 'PATCH', body: JSON.stringify({ expectedRemainingQty }),
+    }),
   updateWorkingHours: (projectId: string, payload: WorkingHours) =>
     request('/projects/' + projectId + '/working-hours', { method: 'PATCH', body: JSON.stringify(payload) }),
   listUsers: () => request<TenantUserItem[]>('/users'),

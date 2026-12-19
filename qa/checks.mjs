@@ -187,11 +187,46 @@ await post('Blank project name and code', 'projects', t, { code: '  ', name: '  
 await post('Member cannot create project', 'projects', m, newP, 403);
 const path = 'projects/' + project.id;
 const building = { code: 'uno', name: 'Torre Uno', floors: 120 };
-await post('Add building at upper floor limit', path + '/buildings', ops, building, 201);
+const tower = await post('Add building at upper floor limit', path + '/buildings', ops, building, 201);
 await post('Duplicate building rejected as conflict', path + '/buildings', ops, building, [409, 400]);
 await post('Reject building above floor limit', path + '/buildings', ops, { ...building, floors: 121 }, 400);
 await post('Member cannot add building', path + '/buildings', m, building, 403);
 await post('Cross-company building prevented', path + '/buildings', b, building, 404);
+const projectEdit = { name: ' QA Renombrada ', siteFixedDailyClp: 853000 };
+await patch('Member cannot edit project', path, m, projectEdit, 403);
+await patch('Other company cannot edit project', path, b, projectEdit, 404);
+await patch('Cannot change project code', path, ops, { code: 'OTHER' }, 400);
+await patch('Blank project name', path, ops, { name: '   ' }, 400);
+for (const cost of [-1, 0.5, 2147483648]) {
+  await patch('Invalid daily cost ' + cost, path, ops, { siteFixedDailyClp: cost }, 400);
+}
+await patch('Edit project and cost', path, ops, projectEdit);
+const edited = (await get('projects', a)).find(p => p.id === project.id);
+check('Project edits persist without changing accounts', edited.name === 'QA Renombrada' &&
+  edited.siteFixedDailyClp === 853000 && edited.budgetAccounts.length === 7);
+const zeroCost = await patch('Reset daily cost only', path, a, { siteFixedDailyClp: 0 });
+check('Zero is valid and name is preserved', zeroCost.siteFixedDailyClp === 0 && zeroCost.name === edited.name);
+
+const towerPath = path + '/buildings/' + tower.id;
+const towerEdit = { code: ' dos ', name: 'Torre Dos', floors: 9 };
+const wrongParent = 'projects/' + first.id + '/buildings/' + tower.id;
+for (const [desc, url, user, status] of [
+  ['Member', towerPath, m, 403], ['Other company', towerPath, b, 404], ['Wrong project', wrongParent, a, 404],
+]) {
+  await patch(desc + ' cannot edit building', url, user, towerEdit, status);
+  await post(desc + ' cannot delete building', url, user, null, status, 'DELETE');
+}
+await patch('Reject invalid floor count', towerPath, a, { floors: 0 }, 400);
+await patch('Edit building', towerPath, a, towerEdit);
+const sibling = await post('Reuse former code', path + '/buildings', ops, building, 201);
+await patch('Duplicate code on edit', towerPath, ops, { code: ' uno ' }, 409);
+const readBuildings = async () => (await get('projects', a)).find(p => p.id === project.id).buildings;
+const savedTower = (await readBuildings()).find(row => row.id === tower.id);
+check('Building edits persist', savedTower.code === 'DOS' && savedTower.name === towerEdit.name && savedTower.floors === 9);
+await post('Delete building', towerPath, ops, null, 200, 'DELETE');
+await post('Missing building', towerPath, ops, null, 404, 'DELETE');
+const remaining = await readBuildings();
+check('Only the selected building was deleted', remaining.length === 1 && remaining[0].id === sibling.id);
 const schedule = {
   start: '07:00',
   end: '17:00',
@@ -205,6 +240,8 @@ await patch('Schedule accepts valid policy', path + '/working-hours', ops, sched
 for (const [desc, body] of [
   ['impossible time', { start: '99:99' }],
   ['invalid weekday', { days: ['BAD'] }],
+  ['empty working week', { days: [] }],
+  ['duplicate days', { days: ['SAT', 'SAT'] }],
   ['unknown timezone', { timezone: 'QA/Missing' }],
   ['zero duration', { end: '07:00' }],
   ['nonexistent date', { holidays: ['2026-02-29'] }],
@@ -218,6 +255,44 @@ check(
   'Schedule readback',
   (await get('projects', a)).find((p) => p.id === project.id).workingHoursJson.holidays[0] === '2026-12-25',
 );
+await patch('Select weekend workdays', path + '/working-hours', ops, { ...schedule, days: ['SAT', 'SUN'] });
+const weekend = (await get('projects', a)).find(p => p.id === project.id).workingHoursJson;
+check('Persist workdays and holidays', weekend.days.join() === 'SAT,SUN' && weekend.holidays[0] === '2026-12-25');
+
+const receipts = path + '/material-receipts';
+const receipt = { quantity: 2.75, material: { kind: 'new', sku: ' cem ', name: 'Cemento', unit: 'kg' } };
+await post('Member cannot record material', receipts, m, receipt, 403);
+await post('Foreign tenant cannot record material', receipts, b, receipt, 404);
+for (const quantity of [0, -2, 0.0001]) {
+  await post('Reject invalid material quantity ' + quantity, receipts, ops, { ...receipt, quantity }, 400);
+}
+const stock = await post('Receive new material', receipts, ops, receipt, 201);
+await post('Prevent duplicate material code', receipts, a, receipt, 409);
+const existing = { quantity: 1.25, material: { kind: 'existing', resourceId: stock.resourceId } };
+await post('Cannot restock a different project', 'projects/' + cord.id + '/material-receipts', a, existing, 404);
+const tool = cord.stocks.find(s => s.resource.resourceType === 'TOOL');
+await post('Tools cannot receive materials', 'projects/' + cord.id + '/material-receipts', a,
+  { ...existing, material: { kind: 'existing', resourceId: tool.resource.id } }, 404);
+await Promise.all([a, ops].map(user => post('Concurrent material receipt', receipts, user, existing, 201)));
+const stocked = (await get('projects', a)).find(p => p.id === project.id);
+check('Material receipts add to a single stock', stocked.resources[0].sku === 'CEM' && stocked.stocks.length === 1 &&
+  stocked.stocks[0].availableQty === 5.25 && stocked.stocks[0].onHandQty === 5.25 && stocked.stocks[0].reservedQty === 0);
+
+const order = cord.purchaseOrders[0];
+const dispatchPath = id => 'projects/' + id + '/purchase-orders/' + order.id + '/dispatch-request';
+const balance = { expectedRemainingQty: order.remainingQty };
+await patch('Member cannot request dispatch', dispatchPath(cord.id), m, balance, 403);
+await patch('Other company cannot request dispatch', dispatchPath(cord.id), b, balance, 404);
+await patch('Order must belong to project', dispatchPath(pon.id), a, balance, 404);
+await patch('Reject stale balance', dispatchPath(cord.id), a, { expectedRemainingQty: 1 }, 409);
+const requests = await Promise.all([ops, a].map(user => req(dispatchPath(cord.id), user, balance, 'PATCH')));
+check('Only one dispatch request accepted', requests.map(r => r.s).sort().join() === '200,409');
+const afterDispatch = (await get('projects', a)).find(p => p.id === cord.id);
+check('Dispatch request preserves balance and stock', afterDispatch.purchaseOrders[0].dispatchRequested &&
+  afterDispatch.purchaseOrders[0].remainingQty === order.remainingQty &&
+  afterDispatch.purchaseOrders[0].dispatchedQty === order.dispatchedQty &&
+  afterDispatch.stocks.every(s => s.availableQty === cord.stocks.find(prev => prev.id === s.id).availableQty));
+
 const users = await get('users', a);
 check(
   'User list tenant and credentials redaction',

@@ -42,6 +42,8 @@ export const WorkingHoursSchema = z.object({
   }, 'zona horaria desconocida').default('America/Santiago'),
   days: z
     .array(z.enum(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']))
+    .min(1).max(7)
+    .refine(days => new Set(days).size === days.length, 'no repitas días laborales')
     .default(['MON', 'TUE', 'WED', 'THU', 'FRI']),
   start: clockTime.default('08:00'),
   end: clockTime.default('18:00'),
