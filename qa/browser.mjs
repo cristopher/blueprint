@@ -12,8 +12,16 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   const button = (name, p = page) => p.getByRole('button', { name, exact: true });
   const click = name => button(name).click();
   const navigate = async name => {
-    const link = page.getByRole('link', { name, exact: true });
-    if (page.viewportSize().width <= 950 && !(await link.count())) await click('Más');
+    const mobile = page.viewportSize().width <= 950;
+    // The browser can resize before React switches from the rail to the dock.
+    const nav = page.getByRole('navigation', { name: mobile ? 'Navegación móvil' : 'Secciones' });
+    await nav.waitFor();
+    const link = nav.getByRole('link', { name, exact: true });
+    if (mobile && !(await link.count())) {
+      await click('Más');
+      const menu = page.getByRole('dialog', { name: 'Todas las secciones' });
+      return menu.getByRole('link', { name, exact: true }).click();
+    }
     await link.click();
   };
   const see = text => page.getByText(text, { exact: false }).first().waitFor();

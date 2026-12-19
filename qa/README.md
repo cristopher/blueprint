@@ -20,6 +20,7 @@ The [regression script](regression.sh) builds the current checkout and runs the 
 
 | Workflow | Regression coverage |
 | --- | --- |
+| Navigation and assistant | [Desktop tabs, mobile commands, history, direct links and missing build assets](navigation-browser.mjs), [assistant workflows and access by role](assistant-browser.mjs) |
 | Projects, team and sessions | [Browser](browser.mjs), [publication](d03-browser.mjs), [roles and revisions](d03.mjs), [database scope](d03-scope.cjs) |
 | Project editor and inventory | [Concurrent edits, receipt retries, reservations and archived projects](projects.mjs), [delayed responses](workspace-browser.mjs), [repeated demo seed](projects-seed.mjs) |
 | Dispatch | [Supplier matching, stale confirmations, retries and concurrent requests](dispatch.mjs), [internal, simulated and provider flows](dispatch-browser.mjs), [upgrade from 0007](dispatch-upgrade.sh) |
