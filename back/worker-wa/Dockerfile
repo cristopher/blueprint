@@ -29,11 +29,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xdg-utils \
  && rm -rf /var/lib/apt/lists/*
 
-COPY package.json tsconfig.base.json ./
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/shared/
 COPY worker-wa/package.json worker-wa/tsconfig.json ./worker-wa/
 
-RUN npm install --workspace=@destraba/shared --workspace=@destraba/worker-wa --include-workspace-root
+RUN npm ci --workspace=@destraba/shared --workspace=@destraba/worker-wa --include-workspace-root
 
 COPY packages/shared/src ./packages/shared/src
 COPY worker-wa/src ./worker-wa/src

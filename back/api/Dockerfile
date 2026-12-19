@@ -3,12 +3,12 @@ FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 
-COPY package.json tsconfig.base.json ./
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/shared/
 COPY packages/database/package.json packages/database/tsconfig.json ./packages/database/
 COPY api/package.json api/tsconfig.json ./api/
 
-RUN npm install --workspace=@destraba/shared --workspace=@destraba/database --workspace=@destraba/api --include-workspace-root
+RUN npm ci --workspace=@destraba/shared --workspace=@destraba/database --workspace=@destraba/api --include-workspace-root
 
 COPY packages/shared/src ./packages/shared/src
 COPY packages/database/prisma ./packages/database/prisma
