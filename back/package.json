@@ -1,0 +1,18 @@
+{
+  "name": "destraba-back",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "api",
+    "worker-wa"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@destraba/shared && npm run build --workspace=@destraba/database && npm run build --workspace=@destraba/api && npm run build --workspace=@destraba/worker-wa",
+    "typecheck": "npm run typecheck --workspace=@destraba/shared && npm run typecheck --workspace=@destraba/api && npm run typecheck --workspace=@destraba/worker-wa",
+    "db:generate": "npm run generate --workspace=@destraba/database",
+    "db:push": "npm run push --workspace=@destraba/database",
+    "db:seed": "npm run seed --workspace=@destraba/database",
+    "dev:api": "npm run dev --workspace=@destraba/api",
+    "dev:wa": "npm run dev --workspace=@destraba/worker-wa"
+  }
+}

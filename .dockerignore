@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+**/dist
+.git
+.wwebjs_auth
+.wwebjs_cache
+video-presentacion
+datasets
+docs
+*.log
+.DS_Store

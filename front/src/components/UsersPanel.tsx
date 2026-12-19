@@ -1,0 +1,284 @@
+import { useState } from 'react';
+import { UserPlus } from 'lucide-react';
+import {
+  api,
+  PROJECT_ROLE_TEXT,
+  TENANT_ROLE_TEXT,
+  type AuthUser,
+  type ProjectItem,
+  type TenantUserItem,
+} from '../lib/api';
+
+interface UsersPanelProps {
+  currentUser: AuthUser;
+  users: TenantUserItem[];
+  projects: ProjectItem[];
+  onRefresh: () => Promise<void>;
+}
+
+const PROJECT_ROLE_OPTIONS = Object.entries(PROJECT_ROLE_TEXT);
+
+export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPanelProps) {
+  const canCreate =
+    currentUser.tenantRole === 'TENANT_ADMIN' ||
+    currentUser.tenantRole === 'OPERATIONS_MANAGER';
+  const canEditRoles = currentUser.tenantRole === 'TENANT_ADMIN';
+
+  const [showForm, setShowForm] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('Destraba2026!');
+  const [tenantRole, setTenantRole] = useState<'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER'>('MEMBER');
+  const [projectId, setProjectId] = useState(projects[0]?.id || '');
+  const [projectRole, setProjectRole] = useState('FIELD_CHIEF');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function handleCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.createUser({
+        fullName,
+        email,
+        password,
+        phone: phone || undefined,
+        tenantRole,
+        projectAssignments: projectId ? [{ projectId, role: projectRole }] : [],
+      });
+      setFullName('');
+      setEmail('');
+      setPhone('');
+      setShowForm(false);
+      await onRefresh();
+      setMessage('Usuario agregado correctamente a tu constructora.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'No se pudo crear el usuario.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRoleChange(
+    userId: string,
+    newRole: 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER',
+  ) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.updateUserRoles(userId, { tenantRole: newRole });
+      await onRefresh();
+      setMessage('Permisos actualizados.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'No se pudo actualizar el rol.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-[17px] font-semibold text-[#17191C]">
+            Equipo y permisos · {currentUser.tenant.name}
+          </h2>
+          <p className="text-[13px] text-[#4B525E]">
+            Solo ves y administras a las personas de tu constructora.
+          </p>
+        </div>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex items-center gap-2"
+          >
+            <UserPlus className="w-4 h-4" strokeWidth={1.75} />
+            Agregar persona
+          </button>
+        )}
+      </div>
+
+      {message && (
+        <div className="px-4 py-3 rounded-[6px] bg-[#EBF0FA] border border-[#C5D4F2] text-[#1C3D8C] text-[14px]">
+          {message}
+        </div>
+      )}
+
+      {showForm && (
+        <form
+          onSubmit={handleCreateUser}
+          className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 grid grid-cols-1 md:grid-cols-3 gap-4"
+        >
+          <div>
+            <label className="block text-[13px] font-medium mb-1">Nombre completo</label>
+            <input
+              required
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Ej. Pedro Soto"
+              className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA]"
+            />
+          </div>
+          <div>
+            <label className="block text-[13px] font-medium mb-1">Correo electrónico</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="psoto@andes.cl"
+              className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA]"
+            />
+          </div>
+          <div>
+            <label className="block text-[13px] font-medium mb-1">Teléfono WhatsApp</label>
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+56912345678"
+              className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] font-numeric"
+            />
+          </div>
+          <div>
+            <label className="block text-[13px] font-medium mb-1">Contraseña inicial</label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA]"
+            />
+          </div>
+          <div>
+            <label className="block text-[13px] font-medium mb-1">Nivel en constructora</label>
+            <select
+              value={tenantRole}
+              onChange={(e) =>
+                setTenantRole(e.target.value as 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER')
+              }
+              className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white"
+            >
+              <option value="MEMBER">Integrante de Obra</option>
+              <option value="OPERATIONS_MANAGER">Gerente de Operaciones</option>
+              <option value="TENANT_ADMIN">Administrador de Constructora</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[13px] font-medium mb-1">Obra y cargo</label>
+            <div className="flex gap-2">
+              <select
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="flex-1 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+              >
+                <option value="">Sin obra fija</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={projectRole}
+                onChange={(e) => setProjectRole(e.target.value)}
+                className="flex-1 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+              >
+                {PROJECT_ROLE_OPTIONS.map(([val, label]) => (
+                  <option key={val} value={val}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="md:col-span-3 flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              className="h-10 px-4 rounded-[6px] border border-[#C8C5BA] text-[14px]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] text-white text-[14px] font-medium"
+            >
+              Guardar persona
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="bg-white border border-[#E2E0D8] rounded-[8px] overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-[#E2E0D8] bg-[#F6F5F1] text-[13px] text-[#4B525E]">
+              <th className="py-3 px-4 font-medium">Persona</th>
+              <th className="py-3 px-4 font-medium">Teléfono</th>
+              <th className="py-3 px-4 font-medium">Nivel constructora</th>
+              <th className="py-3 px-4 font-medium">Cargos por obra</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E2E0D8] text-[14px]">
+            {users.map((u) => (
+              <tr key={u.id}>
+                <td className="py-3.5 px-4">
+                  <div className="font-medium text-[#17191C]">{u.fullName}</div>
+                  <div className="text-[12px] text-[#6B7280] font-numeric">{u.email}</div>
+                </td>
+                <td className="py-3.5 px-4 font-numeric text-[13px] text-[#4B525E]">
+                  {u.phone || '—'}
+                </td>
+                <td className="py-3.5 px-4">
+                  {canEditRoles && u.id !== currentUser.id ? (
+                    <select
+                      value={u.tenantRole}
+                      disabled={busy}
+                      onChange={(e) =>
+                        handleRoleChange(
+                          u.id,
+                          e.target.value as 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER',
+                        )
+                      }
+                      className="h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+                    >
+                      <option value="TENANT_ADMIN">Administrador de Constructora</option>
+                      <option value="OPERATIONS_MANAGER">Gerente de Operaciones</option>
+                      <option value="MEMBER">Integrante de Obra</option>
+                    </select>
+                  ) : (
+                    <span className="text-[13px] text-[#17191C]">
+                      {TENANT_ROLE_TEXT[u.tenantRole] || u.tenantRole}
+                    </span>
+                  )}
+                </td>
+                <td className="py-3.5 px-4">
+                  {u.projectRoles.length === 0 ? (
+                    <span className="text-[13px] text-[#6B7280]">Todas las obras (según nivel)</span>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {u.projectRoles.map((r, idx) => (
+                        <span
+                          key={`${r.projectId}-${idx}`}
+                          className="px-2 py-0.5 rounded-[4px] bg-[#F6F5F1] border border-[#E2E0D8] text-[12px]"
+                        >
+                          {r.projectName}: <strong>{PROJECT_ROLE_TEXT[r.role] || r.role}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

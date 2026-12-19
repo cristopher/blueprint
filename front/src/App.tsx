@@ -1,0 +1,178 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Building2,
+  Users,
+  MessageSquare,
+  Search,
+  LogOut,
+} from 'lucide-react';
+import {
+  api,
+  clearTokens,
+  getAccessToken,
+  TENANT_ROLE_TEXT,
+  type AuthUser,
+  type ProjectItem,
+  type TenantUserItem,
+} from './lib/api';
+import { LoginPage } from './components/LoginPage';
+import { ProjectsPanel } from './components/ProjectsPanel';
+import { UsersPanel } from './components/UsersPanel';
+import { WhatsappPanel } from './components/WhatsappPanel';
+import { AssistantPanel } from './components/AssistantPanel';
+
+type NavTab = 'projects' | 'users' | 'whatsapp' | 'assistant';
+
+const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Building2 }> = [
+  { id: 'projects', label: 'Obras y Edificios', icon: Building2 },
+  { id: 'users', label: 'Equipo y permisos', icon: Users },
+  { id: 'whatsapp', label: 'WhatsApp de obra', icon: MessageSquare },
+  { id: 'assistant', label: 'Consultas rápidas', icon: Search },
+];
+
+export function App() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [activeTab, setActiveTab] = useState<NavTab>('projects');
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [users, setUsers] = useState<TenantUserItem[]>([]);
+
+  const loadWorkspaceData = useCallback(async () => {
+    const [p, u] = await Promise.all([api.listProjects(), api.listUsers()]);
+    setProjects(p);
+    setUsers(u);
+  }, []);
+
+  useEffect(() => {
+    if (!getAccessToken()) {
+      setCheckingAuth(false);
+      return;
+    }
+
+    api
+      .me()
+      .then(async (me) => {
+        setUser(me);
+        await loadWorkspaceData();
+      })
+      .catch(() => {
+        clearTokens();
+        setUser(null);
+      })
+      .finally(() => setCheckingAuth(false));
+  }, [loadWorkspaceData]);
+
+  async function handleLoginSuccess(loggedUser: AuthUser) {
+    setUser(loggedUser);
+    await loadWorkspaceData();
+  }
+
+  async function handleLogout() {
+    await api.logout().catch(() => undefined);
+    clearTokens();
+    setUser(null);
+    setProjects([]);
+    setUsers([]);
+    setActiveTab('projects');
+  }
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center text-[#4B525E]">
+        Cargando Destraba...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage onSuccess={handleLoginSuccess} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F6F5F1] flex">
+      <aside className="w-[232px] shrink-0 bg-[#132347] text-[#F1F5F9] flex flex-col sticky top-0 h-screen">
+        <div className="px-5 py-5 border-b border-[#24407D]">
+          <div className="flex items-center gap-2.5">
+            <Building2 className="w-5 h-5 text-[#F1F5F9]" strokeWidth={1.75} />
+            <span className="text-[18px] font-semibold tracking-[-0.01em]">Destraba</span>
+          </div>
+          <div className="mt-3 px-2.5 py-2 rounded-[6px] bg-[#1C3263]">
+            <div className="text-[11px] uppercase tracking-wider text-[#9FB0CE]">
+              Mi Constructora
+            </div>
+            <div className="text-[13px] font-medium text-[#F1F5F9] truncate mt-0.5">
+              {user.tenant.name}
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full h-10 px-3 rounded-[6px] flex items-center gap-2.5 text-[14px] font-medium transition-colors ${
+                  active
+                    ? 'bg-[#24407D] text-white'
+                    : 'text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-[#24407D]">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full h-9 px-3 rounded-[6px] text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white text-[13px] flex items-center gap-2 transition-colors"
+          >
+            <LogOut className="w-4 h-4" strokeWidth={1.75} />
+            <span>Cerrar sesión</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="h-[56px] bg-white border-b border-[#E2E0D8] px-8 flex items-center justify-between">
+          <h1 className="text-[17px] font-semibold text-[#17191C]">
+            {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
+          </h1>
+          <div className="text-right">
+            <div className="text-[13px] font-medium text-[#17191C]">{user.fullName}</div>
+            <div className="text-[12px] text-[#6B7280]">
+              {TENANT_ROLE_TEXT[user.tenantRole] || user.tenantRole}
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 px-8 py-7 max-w-[1280px] w-full">
+          {activeTab === 'projects' && (
+            <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
+          )}
+          {activeTab === 'users' && (
+            <UsersPanel
+              currentUser={user}
+              users={users}
+              projects={projects}
+              onRefresh={loadWorkspaceData}
+            />
+          )}
+          {activeTab === 'whatsapp' && <WhatsappPanel />}
+          {activeTab === 'assistant' && (
+            <AssistantPanel defaultProjectName={projects[0]?.name} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default App;

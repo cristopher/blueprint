@@ -1,0 +1,291 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantRole {
+  TENANT_ADMIN
+  OPERATIONS_MANAGER
+  MEMBER
+}
+
+enum ProjectRole {
+  SITE_ADMIN
+  SITE_CHIEF
+  FIELD_CHIEF
+  MACHINERY_CHIEF
+  BIM_COORDINATOR
+  HSE_OFFICER
+  WAREHOUSE_KEEPER
+  PROCUREMENT
+  OPERATOR
+  AUDITOR_ITO
+}
+
+enum Category4M {
+  MANO_DE_OBRA
+  MATERIALES
+  MAQUINARIA
+  METODO
+}
+
+enum BudgetAccountType {
+  MATERIALES
+  SUBCONTRATOS
+  PERSONAL
+  MAQUINARIA_PROPIA
+  OTROS_EXPLOTACION
+  GASTOS_GENERALES
+  OTROS_ADMIN
+}
+
+enum ResourceType {
+  MATERIAL
+  TOOL
+  CREW
+}
+
+enum EventChannel {
+  WHATSAPP_DM
+  WHATSAPP_GROUP
+  WEB
+  PWA_QR
+  EMAIL
+  TEAMS
+  ERP
+}
+
+model Tenant {
+  id                         String   @id @default(cuid())
+  slug                       String   @unique
+  name                       String
+  rut                        String?
+  defaultCurrency            String   @default("CLP")
+  corporateFixedHrMonthlyClp Int      @default(0)
+  status                     String   @default("ACTIVE")
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  users          User[]
+  projects       Project[]
+  buildings      ProjectBuilding[]
+  projectRoles   UserProjectRole[]
+  budgetAccounts BudgetAccount[]
+  resources      ResourceItem[]
+  stocks         InventoryStock[]
+  purchaseOrders PurchaseOrder[]
+  siteEvents     SiteEvent[]
+  auditLogs      AuditLog[]
+}
+
+model User {
+  id           String     @id @default(cuid())
+  tenantId     String
+  email        String     @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  tenantRole   TenantRole @default(MEMBER)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projectRoles  UserProjectRole[]
+  refreshTokens RefreshToken[]
+
+  @@index([tenantId])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Project {
+  id                String   @id @default(cuid())
+  tenantId          String
+  code              String
+  name              String
+  location          String?
+  siteFixedDailyClp Int      @default(1200000)
+  workingHoursJson  Json
+  status            String   @default("ACTIVE")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  buildings      ProjectBuilding[]
+  userRoles      UserProjectRole[]
+  budgetAccounts BudgetAccount[]
+  resources      ResourceItem[]
+  stocks         InventoryStock[]
+  purchaseOrders PurchaseOrder[]
+  siteEvents     SiteEvent[]
+  auditLogs      AuditLog[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+model ProjectBuilding {
+  id        String   @id @default(cuid())
+  tenantId  String
+  projectId String
+  code      String
+  name      String
+  floors    Int      @default(1)
+  status    String   @default("ACTIVE")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, code])
+  @@index([tenantId, projectId])
+}
+
+model UserProjectRole {
+  id        String      @id @default(cuid())
+  tenantId  String
+  userId    String
+  projectId String
+  role      ProjectRole
+  createdAt DateTime    @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId, role])
+  @@index([tenantId, projectId])
+}
+
+model BudgetAccount {
+  id           String            @id @default(cuid())
+  tenantId     String
+  projectId    String
+  code         String
+  accountType  BudgetAccountType
+  budgetClp    Int?
+  committedClp Int?
+  spentClp     Int?
+  updatedAt    DateTime          @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, code])
+  @@index([tenantId, projectId])
+}
+
+model ResourceItem {
+  id           String       @id @default(cuid())
+  tenantId     String
+  projectId    String
+  sku          String
+  name         String
+  resourceType ResourceType
+  unit         String
+  createdAt    DateTime     @default(now())
+
+  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project        Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stocks         InventoryStock[]
+  purchaseOrders PurchaseOrder[]
+
+  @@unique([projectId, sku])
+  @@index([tenantId, projectId])
+}
+
+model InventoryStock {
+  id           String   @id @default(cuid())
+  tenantId     String
+  projectId    String
+  resourceId   String
+  onHandQty    Float    @default(0)
+  reservedQty  Float    @default(0)
+  availableQty Float    @default(0)
+  syncedAt     DateTime @default(now())
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  resource ResourceItem @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, resourceId])
+  @@index([tenantId, projectId])
+}
+
+model PurchaseOrder {
+  id                String    @id @default(cuid())
+  tenantId          String
+  projectId         String
+  resourceId        String
+  poNumber          String
+  supplierName      String
+  orderedQty        Float
+  dispatchedQty     Float     @default(0)
+  remainingQty      Float
+  dispatchRequested Boolean   @default(false)
+  promisedDate      DateTime?
+  status            String    @default("OPEN")
+  createdAt         DateTime  @default(now())
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  resource ResourceItem @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, poNumber])
+  @@index([tenantId, projectId])
+}
+
+model SiteEvent {
+  id            String       @id @default(cuid())
+  tenantId      String
+  projectId     String?
+  channel       EventChannel
+  externalId    String?
+  senderRef     String
+  senderName    String?
+  rawText       String
+  category4m    Category4M?
+  isHseCritical Boolean      @default(false)
+  extractedJson Json?
+  capturedAt    DateTime     @default(now())
+  createdAt     DateTime     @default(now())
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, channel, externalId])
+  @@index([tenantId, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  tenantId    String
+  projectId   String?
+  actorUserId String?
+  actorEmail  String?
+  action      String
+  payloadJson Json?
+  createdAt   DateTime @default(now())
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+}

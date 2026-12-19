@@ -1,0 +1,43 @@
+import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { ProjectsService } from './projects.service';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { CurrentUser, RequireTenantRoles } from '../common/decorators';
+import type { AuthUserContext } from '../common/tenant-context';
+
+@Controller('projects')
+@UseGuards(JwtAuthGuard, RolesGuard)
+export class ProjectsController {
+  constructor(private readonly projectsService: ProjectsService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthUserContext) {
+    return this.projectsService.list(user);
+  }
+
+  @Post()
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  create(@CurrentUser() user: AuthUserContext, @Body() body: unknown) {
+    return this.projectsService.create(user, body);
+  }
+
+  @Post(':id/buildings')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  addBuilding(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.projectsService.addBuilding(user, id, body);
+  }
+
+  @Patch(':id/working-hours')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  updateWorkingHours(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.projectsService.updateWorkingHours(user, id, body);
+  }
+}

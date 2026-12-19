@@ -1,0 +1,299 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { DEFAULT_WORKING_HOURS } from '@destraba/shared';
+import { PrismaService } from '../prisma/prisma.service';
+import type { AuthUserContext } from '../common/tenant-context';
+
+const LoginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(6),
+});
+
+const RegisterTenantSchema = z.object({
+  companyName: z.string().min(2).max(120),
+  companySlug: z
+    .string()
+    .min(2)
+    .max(40)
+    .regex(/^[a-z0-9-]+$/, 'Solo minúsculas, números y guiones'),
+  rut: z.string().optional(),
+  fullName: z.string().min(2).max(100),
+  email: z.string().email(),
+  password: z.string().min(8),
+  phone: z.string().optional(),
+  initialProjectName: z.string().min(2).max(120).optional(),
+});
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwtService: JwtService,
+  ) {}
+
+  private hashToken(raw: string): string {
+    return crypto.createHash('sha256').update(raw).digest('hex');
+  }
+
+  private async issueTokens(user: {
+    id: string;
+    tenantId: string;
+    email: string;
+    tenantRole: string;
+  }) {
+    const accessToken = await this.jwtService.signAsync(
+      {
+        sub: user.id,
+        tenantId: user.tenantId,
+        email: user.email,
+        tenantRole: user.tenantRole,
+      },
+      {
+        secret: process.env.JWT_ACCESS_SECRET || 'destraba_dev_access_secret',
+        expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN || '15m') as '15m',
+      },
+    );
+
+    const rawRefresh = crypto.randomBytes(40).toString('hex');
+    const days = Number(process.env.JWT_REFRESH_EXPIRES_DAYS || '7');
+    const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+
+    await this.prisma.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: this.hashToken(rawRefresh),
+        expiresAt,
+      },
+    });
+
+    return { accessToken, refreshToken: rawRefresh };
+  }
+
+  async login(input: unknown) {
+    const parsed = LoginSchema.safeParse(input);
+    if (!parsed.success) {
+      throw new BadRequestException('Correo o contraseña con formato inválido.');
+    }
+
+    const email = parsed.data.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      include: {
+        tenant: true,
+        projectRoles: { select: { projectId: true, role: true } },
+      },
+    });
+
+    if (!user || !user.isActive || user.tenant.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Credenciales inválidas.');
+    }
+
+    const ok = await bcrypt.compare(parsed.data.password, user.passwordHash);
+    if (!ok) {
+      throw new UnauthorizedException('Credenciales inválidas.');
+    }
+
+    const tokens = await this.issueTokens(user);
+
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId: user.tenantId,
+        actorUserId: user.id,
+        actorEmail: user.email,
+        action: 'AUTH_LOGIN',
+      },
+    });
+
+    return {
+      ...tokens,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        tenantRole: user.tenantRole,
+        tenant: {
+          id: user.tenant.id,
+          slug: user.tenant.slug,
+          name: user.tenant.name,
+          defaultCurrency: user.tenant.defaultCurrency,
+        },
+        projectRoles: user.projectRoles,
+      },
+    };
+  }
+
+  async registerTenant(input: unknown) {
+    const parsed = RegisterTenantSchema.safeParse(input);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.flatten().fieldErrors);
+    }
+
+    const data = parsed.data;
+    const email = data.email.trim().toLowerCase();
+
+    const [existingSlug, existingEmail] = await Promise.all([
+      this.prisma.tenant.findUnique({ where: { slug: data.companySlug } }),
+      this.prisma.user.findUnique({ where: { email } }),
+    ]);
+
+    if (existingSlug) {
+      throw new ConflictException('Ya existe una constructora con ese identificador.');
+    }
+    if (existingEmail) {
+      throw new ConflictException('Ya existe una cuenta registrada con ese correo.');
+    }
+
+    const passwordHash = await bcrypt.hash(data.password, 10);
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({
+        data: {
+          slug: data.companySlug,
+          name: data.companyName,
+          rut: data.rut,
+        },
+      });
+
+      const user = await tx.user.create({
+        data: {
+          tenantId: tenant.id,
+          email,
+          passwordHash,
+          fullName: data.fullName,
+          phone: data.phone,
+          tenantRole: 'TENANT_ADMIN',
+        },
+      });
+
+      const project = await tx.project.create({
+        data: {
+          tenantId: tenant.id,
+          code: 'OBRA-01',
+          name: data.initialProjectName || 'Obra Principal',
+          workingHoursJson: DEFAULT_WORKING_HOURS,
+        },
+      });
+
+      await tx.projectBuilding.create({
+        data: {
+          tenantId: tenant.id,
+          projectId: project.id,
+          code: 'ED-01',
+          name: 'Edificio 1',
+          floors: 5,
+        },
+      });
+
+      await tx.userProjectRole.create({
+        data: {
+          tenantId: tenant.id,
+          userId: user.id,
+          projectId: project.id,
+          role: 'SITE_ADMIN',
+        },
+      });
+
+      return { tenant, user, project };
+    });
+
+    const tokens = await this.issueTokens(created.user);
+
+    return {
+      ...tokens,
+      user: {
+        id: created.user.id,
+        email: created.user.email,
+        fullName: created.user.fullName,
+        tenantRole: created.user.tenantRole,
+        tenant: {
+          id: created.tenant.id,
+          slug: created.tenant.slug,
+          name: created.tenant.name,
+          defaultCurrency: created.tenant.defaultCurrency,
+        },
+        projectRoles: [{ projectId: created.project.id, role: 'SITE_ADMIN' }],
+      },
+    };
+  }
+
+  async refresh(refreshToken: string) {
+    if (!refreshToken) {
+      throw new UnauthorizedException('Token de renovación ausente.');
+    }
+
+    const tokenHash = this.hashToken(refreshToken);
+    const stored = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash },
+      include: { user: { include: { tenant: true } } },
+    });
+
+    if (
+      !stored ||
+      stored.revokedAt ||
+      stored.expiresAt < new Date() ||
+      !stored.user.isActive
+    ) {
+      throw new UnauthorizedException('Token de renovación inválido o vencido.');
+    }
+
+    await this.prisma.refreshToken.update({
+      where: { id: stored.id },
+      data: { revokedAt: new Date() },
+    });
+
+    return this.issueTokens(stored.user);
+  }
+
+  async logout(refreshToken?: string) {
+    if (!refreshToken) return { ok: true };
+    const tokenHash = this.hashToken(refreshToken);
+    await this.prisma.refreshToken.updateMany({
+      where: { tokenHash, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return { ok: true };
+  }
+
+  async me(ctx: AuthUserContext) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: ctx.userId, tenantId: ctx.tenantId },
+      include: {
+        tenant: true,
+        projectRoles: {
+          include: { project: { select: { id: true, name: true, code: true } } },
+        },
+      },
+    });
+    if (!user) throw new UnauthorizedException();
+
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      phone: user.phone,
+      tenantRole: user.tenantRole,
+      tenant: {
+        id: user.tenant.id,
+        slug: user.tenant.slug,
+        name: user.tenant.name,
+        defaultCurrency: user.tenant.defaultCurrency,
+        corporateFixedHrMonthlyClp: user.tenant.corporateFixedHrMonthlyClp,
+      },
+      projectRoles: user.projectRoles.map((r) => ({
+        projectId: r.projectId,
+        projectName: r.project.name,
+        projectCode: r.project.code,
+        role: r.role,
+      })),
+    };
+  }
+}

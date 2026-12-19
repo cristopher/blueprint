@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --surface-canvas: #F6F5F1;
+    --surface-card: #FFFFFF;
+    --surface-subtle: #EFEDE7;
+    --surface-sidebar: #132347;
+    --border-default: #E2E0D8;
+    --border-strong: #C8C5BA;
+    --text-primary: #17191C;
+    --text-secondary: #4B525E;
+    --text-muted: #6B7280;
+    --brand-primary: #1C3D8C;
+    --brand-primary-hover: #153070;
+  }
+
+  body {
+    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    font-size: 15px;
+    line-height: 22px;
+  }
+
+  .font-numeric {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #1C3D8C;
+    outline-offset: 2px;
+  }
+}
