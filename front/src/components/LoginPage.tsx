@@ -10,7 +10,7 @@ const DEMO_ACCOUNTS = [
   {
     label: 'Constructora Andes · Administrador',
     email: 'admin@andes.cl',
-    desc: 'Ve todas las obras, equipo, permisos y WhatsApp',
+    desc: 'Ve todas las obras, planificación, equipo y permisos',
   },
   {
     label: 'Constructora Andes · Jefe de Obra',
@@ -159,6 +159,9 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                     placeholder="ej. pacifico"
                     className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[15px] font-numeric"
                   />
+                  <p className="text-[11px] text-[#6B7280] mt-1">
+                    Código interno único de tu empresa (solo minúsculas, números y guiones).
+                  </p>
                 </div>
 
                 <div>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { UserPlus } from 'lucide-react';
+import { Eye, EyeOff, UserPlus } from 'lucide-react';
 import {
   api,
   PROJECT_ROLE_TEXT,
@@ -29,6 +29,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('Destraba2026!');
+  const [showPassword, setShowPassword] = useState(false);
   const [tenantRole, setTenantRole] = useState<'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER'>('MEMBER');
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
   const [projectRole, setProjectRole] = useState('FIELD_CHIEF');
@@ -87,7 +88,9 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
             Equipo y permisos · {currentUser.tenant.name}
           </h2>
           <p className="text-[13px] text-[#4B525E]">
-            Solo ves y administras a las personas de tu constructora.
+            {canCreate
+              ? 'Solo ves y administras a las personas de tu constructora.'
+              : 'Directorio de personas con acceso a tu constructora (solo lectura).'}
           </p>
         </div>
         {canCreate && (
@@ -145,14 +148,24 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
           </div>
           <div>
             <label className="block text-[13px] font-medium mb-1">Contraseña inicial</label>
-            <input
-              type="password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA]"
-            />
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full h-10 pl-3 pr-10 rounded-[6px] border border-[#C8C5BA]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#17191C]"
+                title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
           <div>
             <label className="block text-[13px] font-medium mb-1">Nivel en constructora</label>

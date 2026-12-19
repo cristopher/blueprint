@@ -78,8 +78,12 @@ model Tenant {
   resources      ResourceItem[]
   stocks         InventoryStock[]
   purchaseOrders PurchaseOrder[]
-  siteEvents     SiteEvent[]
-  auditLogs      AuditLog[]
+  siteEvents       SiteEvent[]
+  auditLogs        AuditLog[]
+  externalContacts ExternalContact[]
+  qrPoints         QrPoint[]
+  planVersions     PlanVersion[]
+  ganttTasks       GanttTask[]
 }
 
 model User {
@@ -133,8 +137,12 @@ model Project {
   resources      ResourceItem[]
   stocks         InventoryStock[]
   purchaseOrders PurchaseOrder[]
-  siteEvents     SiteEvent[]
-  auditLogs      AuditLog[]
+  siteEvents       SiteEvent[]
+  auditLogs        AuditLog[]
+  externalContacts ExternalContact[]
+  qrPoints         QrPoint[]
+  planVersions     PlanVersion[]
+  ganttTasks       GanttTask[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -288,4 +296,95 @@ model AuditLog {
   project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, createdAt])
+}
+
+model ExternalContact {
+  id           String   @id @default(cuid())
+  tenantId     String
+  projectId    String
+  name         String
+  company      String?
+  roleLabel    String?
+  phone        String?
+  email        String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId])
+}
+
+model QrPoint {
+  id          String    @id @default(cuid())
+  tenantId    String
+  projectId   String
+  code        String
+  label       String
+  floor       String?
+  sector      String?
+  machineRef  String?
+  tokenHash   String    @unique
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, code])
+  @@index([tenantId, projectId])
+}
+
+model PlanVersion {
+  id                String   @id @default(cuid())
+  tenantId          String
+  projectId         String
+  versionNumber     Int
+  kind              String   @default("BASE")
+  label             String
+  calendarJson      Json
+  siteFixedDailyClp Int
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks   GanttTask[]
+
+  @@unique([projectId, versionNumber])
+  @@index([tenantId, projectId])
+}
+
+model GanttTask {
+  id               String    @id @default(cuid())
+  tenantId         String
+  projectId        String
+  planVersionId    String
+  wbsCode          String
+  name             String
+  durationDays     Int
+  predecessorsJson Json
+  plannedStart     String?
+  plannedEnd       String?
+  actualEnd        String?
+  status           String    @default("PENDING")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  planVersion PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([planVersionId, wbsCode])
+  @@index([tenantId, projectId, planVersionId])
+}
+
+model UfDailyRate {
+  id        String   @id @default(cuid())
+  rateDate  String   @unique
+  valueClp  Float
+  source    String   @default("SEED")
+  createdAt DateTime @default(now())
 }

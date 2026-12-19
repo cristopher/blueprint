@@ -300,6 +300,128 @@ async function main() {
     },
   });
 
+  // D03: Tasa UF diaria, PlanVersion base + GanttTask (A, B, C, D), ExternalContact y QrPoint
+  await prisma.ufDailyRate.upsert({
+    where: { rateDate: '2026-12-16' },
+    update: { valueClp: 40000, source: 'SEED' },
+    create: { rateDate: '2026-12-16', valueClp: 40000, source: 'SEED' },
+  });
+
+  const basePlan = await prisma.planVersion.upsert({
+    where: {
+      projectId_versionNumber: { projectId: cordillera.id, versionNumber: 1 },
+    },
+    update: {},
+    create: {
+      tenantId: andes.id,
+      projectId: cordillera.id,
+      versionNumber: 1,
+      kind: 'BASE',
+      label: 'Línea Base Oficial v1',
+      calendarJson: { workdays: [1, 2, 3, 4, 5], holidays: [] },
+      siteFixedDailyClp: cordillera.siteFixedDailyClp,
+      isActive: true,
+    },
+  });
+
+  const seedTasks = [
+    {
+      wbsCode: 'A',
+      name: 'Obra gruesa piso 4',
+      durationDays: 2,
+      predecessorsJson: [],
+      plannedStart: '2026-12-14',
+      plannedEnd: '2026-12-15',
+      actualEnd: '2026-12-15',
+      status: 'DONE',
+    },
+    {
+      wbsCode: 'B',
+      name: 'Instalación sanitarios piso 4',
+      durationDays: 3,
+      predecessorsJson: ['A'],
+      plannedStart: '2026-12-16',
+      plannedEnd: '2026-12-18',
+      actualEnd: null,
+      status: 'IN_PROGRESS',
+    },
+    {
+      wbsCode: 'C',
+      name: 'Tabiquería hall piso 4',
+      durationDays: 1,
+      predecessorsJson: ['A'],
+      plannedStart: '2026-12-16',
+      plannedEnd: '2026-12-16',
+      actualEnd: null,
+      status: 'PENDING',
+    },
+    {
+      wbsCode: 'D',
+      name: 'Recepción terminaciones piso 4',
+      durationDays: 2,
+      predecessorsJson: ['B', 'C'],
+      plannedStart: '2026-12-21',
+      plannedEnd: '2026-12-22',
+      actualEnd: null,
+      status: 'PENDING',
+    },
+  ];
+
+  for (const t of seedTasks) {
+    await prisma.ganttTask.upsert({
+      where: {
+        planVersionId_wbsCode: {
+          planVersionId: basePlan.id,
+          wbsCode: t.wbsCode,
+        },
+      },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: cordillera.id,
+        planVersionId: basePlan.id,
+        ...t,
+      },
+    });
+  }
+
+  await prisma.qrPoint.upsert({
+    where: {
+      projectId_code: { projectId: cordillera.id, code: 'QR-N4-BANO' },
+    },
+    update: {},
+    create: {
+      tenantId: andes.id,
+      projectId: cordillera.id,
+      code: 'QR-N4-BANO',
+      label: 'Edificio Norte · Piso 4 · Baños',
+      floor: 'Piso 4',
+      sector: 'Edificio Norte',
+      tokenHash: 'seed_qr_cordillera_n4_bano_hash',
+    },
+  });
+
+  const existingSupplier = await prisma.externalContact.findFirst({
+    where: {
+      tenantId: andes.id,
+      projectId: cordillera.id,
+      company: 'Sanitarios del Pacífico S.A.',
+    },
+  });
+  if (!existingSupplier) {
+    await prisma.externalContact.create({
+      data: {
+        tenantId: andes.id,
+        projectId: cordillera.id,
+        name: 'Despacho Sanitarios del Pacífico',
+        company: 'Sanitarios del Pacífico S.A.',
+        roleLabel: 'Proveedor OC-412',
+        phone: '+56933330001',
+        email: 'despacho@sanitariospacifico.cl',
+      },
+    });
+  }
+
   console.log('Seed completado con éxito.');
 }
 

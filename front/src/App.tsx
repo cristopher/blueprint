@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   ChartGantt,
+  TriangleAlert,
   Users,
   Search,
   LogOut,
@@ -23,11 +24,12 @@ import { DevTestPage } from './components/DevTestPage';
 import { LocalClient } from './planning/client';
 import { Planning } from './planning/Planning';
 
-type NavTab = 'projects' | 'planning' | 'users' | 'assistant';
+type NavTab = 'projects' | 'planning' | 'decisions' | 'users' | 'assistant';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Building2 }> = [
   { id: 'projects', label: 'Obras y Edificios', icon: Building2 },
   { id: 'planning', label: 'Planificación', icon: ChartGantt },
+  { id: 'decisions', label: 'Trabas y Decisiones', icon: TriangleAlert },
   { id: 'users', label: 'Equipo y permisos', icon: Users },
   { id: 'assistant', label: 'Consultas rápidas', icon: Search },
 ];
@@ -41,7 +43,12 @@ export function App() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [path, setPath] = useState(window.location.pathname);
   const [tab, setTab] = useState<NavTab>('projects');
-  const activeTab = /^\/(portafolio|obras)(\/|$)/.test(path) ? 'planning' : tab;
+  const activeTab: NavTab =
+    /^\/trabas(\/|$)/.test(path) || /^\/obras\/[^/]+\/decisiones(\/|$)/.test(path)
+      ? 'decisions'
+      : /^\/(portafolio|obras)(\/|$)/.test(path)
+        ? 'planning'
+        : tab;
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -158,7 +165,16 @@ export function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => navigate(item.id === 'planning' ? '/portafolio' : '/', item.id)}
+                onClick={() =>
+                  navigate(
+                    item.id === 'planning'
+                      ? '/portafolio'
+                      : item.id === 'decisions'
+                        ? '/trabas'
+                        : '/',
+                    item.id,
+                  )
+                }
                 aria-current={active ? 'page' : undefined}
                 className={`w-full min-h-10 px-1.5 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[13px] lg:text-[14px] font-medium transition-colors ${
                   active
@@ -205,8 +221,10 @@ export function App() {
               <button className="underline" onClick={() => loadWorkspaceData().catch(() => {})}>Reintentar</button>
             </div>
           )}
-          {activeTab === 'planning' && workspace === 'loading' && <p role="status">Cargando planificación…</p>}
-          {activeTab === 'planning' && workspace === 'ready' && planning && (
+          {(activeTab === 'planning' || activeTab === 'decisions') && workspace === 'loading' && (
+            <p role="status">Cargando planificación…</p>
+          )}
+          {(activeTab === 'planning' || activeTab === 'decisions') && workspace === 'ready' && planning && (
             <Planning client={planning} path={path} navigate={navigate} />
           )}
           {activeTab === 'projects' && (

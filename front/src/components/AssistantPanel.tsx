@@ -13,6 +13,25 @@ interface AssistantPanelProps {
   defaultProjectName?: string;
 }
 
+function renderFormattedAnswer(text: string) {
+  return text.split('\n').map((line, lineIdx) => {
+    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    return (
+      <div key={lineIdx} className={line.trim() === '' ? 'h-2' : undefined}>
+        {parts.map((part, i) =>
+          part.startsWith('**') && part.endsWith('**') ? (
+            <strong key={i} className="font-semibold text-[#17191C]">
+              {part.slice(2, -2)}
+            </strong>
+          ) : (
+            <span key={i}>{part}</span>
+          ),
+        )}
+      </div>
+    );
+  });
+}
+
 export function AssistantPanel({ defaultProjectName }: AssistantPanelProps) {
   const [status, setStatus] = useState<{ configured: boolean; model: string } | null>(null);
   const [question, setQuestion] = useState(
@@ -96,8 +115,8 @@ export function AssistantPanel({ defaultProjectName }: AssistantPanelProps) {
               <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.75} />
             )}
             {status.configured
-              ? `Conexión activa (${status.model})`
-              : 'Falta pegar OPENAI_API_KEY en .env'}
+              ? 'Asistente activo'
+              : 'Asistente sin configurar'}
           </span>
         )}
       </div>
@@ -130,8 +149,8 @@ export function AssistantPanel({ defaultProjectName }: AssistantPanelProps) {
           )}
 
           {answer && (
-            <div className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] text-[14px] text-[#17191C] whitespace-pre-wrap">
-              {answer}
+            <div className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] text-[14px] text-[#17191C] leading-relaxed space-y-1">
+              {renderFormattedAnswer(answer)}
             </div>
           )}
         </div>
