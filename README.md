@@ -78,7 +78,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 3. Accesos locales:
    * **Frontend:** http://localhost:5173
    * **API Healthcheck:** http://localhost:4000/api/v1/health
-   * **PostgreSQL:** `localhost:5432` · **Redis:** `localhost:6379`
+   * **PostgreSQL:** `localhost:5432` (ajustable con `POSTGRES_PORT`) · **Redis:** `localhost:6379`
 
 ---
 
@@ -86,7 +86,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 
 Cada despliegue vincula **una cuenta de WhatsApp de trabajo a una constructora**. El worker recibe los mensajes directos y de grupo con texto o pie de foto de esa cuenta. Usa un teléfono dedicado. Evita vincular una cuenta personal o una cuenta real con los accesos de demostración habilitados.
 
-1. Configura `WA_DEFAULT_TENANT_SLUG` con el identificador de una constructora activa. La semilla usa `andes`. El teléfono del remitente solo identifica a una persona dentro de esa constructora.
+1. Configura `WA_DEFAULT_TENANT_SLUG` con el identificador de una constructora activa. La semilla usa `andes`. El identificador configurado queda reservado y no puede solicitarse desde el registro público. El teléfono del remitente solo identifica a una persona dentro de esa constructora.
 2. Si el teléfono corresponde a una obra, configura `WA_PROJECT_CODE` con su código exacto, por ejemplo `CORD-01`. Los integrantes ven solo los mensajes de sus obras asignadas. Si el código queda vacío, los mensajes nuevos quedan en la bandeja de administración y operaciones. Si el código es incorrecto, el trabajo falla y se reintenta sin reasignarlo a otra obra.
 3. Inicia sesión como administrador de la constructora, abre **WhatsApp de obra** y escanea el QR desde **Dispositivos vinculados** en el teléfono. Solo administración puede ver el QR. La sesión se conserva en el volumen `wwebjs_auth`.
 4. Con la cuenta conectada, administración y operaciones pueden enviar texto a números con código de país. La interfaz consulta el resultado de la cola. `SENT` indica que WhatsApp aceptó el envío. La entrega y la lectura del destinatario quedan fuera de este estado.
@@ -131,7 +131,7 @@ Contraseña para todas: `Destraba2026!`
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL` | Conexión a PostgreSQL 16 |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_URL` | Conexión a Redis 7 (BullMQ + estado/QR WhatsApp) |
 | `API_PORT`, `WEB_PORT`, `CORS_ORIGIN` | Puertos expuestos (`4000` API, `5173` Web) |
-| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Firma de tokens JWT y renovación |
+| `JWT_ACCESS_SECRET` | Firma de tokens de acceso. Si falta, se genera una clave aleatoria al iniciar la API. |
 | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` | Configuración de Vercel AI SDK + OpenAI |
 | `WA_DEFAULT_TENANT_SLUG`, `WA_CLIENT_ID` | Constructora propietaria e identificador de la cuenta de WhatsApp |
 | `WA_PROJECT_CODE` | Obra opcional para los mensajes entrantes de la cuenta |

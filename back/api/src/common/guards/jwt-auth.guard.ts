@@ -34,9 +34,7 @@ export class JwtAuthGuard implements CanActivate {
     const token = authHeader.slice(7).trim();
     let payload: JwtPayload;
     try {
-      payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
-        secret: process.env.JWT_ACCESS_SECRET || 'destraba_dev_access_secret',
-      });
+      payload = await this.jwtService.verifyAsync<JwtPayload>(token);
     } catch {
       throw new UnauthorizedException('Tu sesión expiró o no es válida.');
     }

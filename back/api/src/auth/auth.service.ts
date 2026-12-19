@@ -8,7 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { DEFAULT_WORKING_HOURS } from '@destraba/shared';
+import { DEFAULT_WORKING_HOURS, getWaConfig } from '@destraba/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -57,7 +57,6 @@ export class AuthService {
         tenantRole: user.tenantRole,
       },
       {
-        secret: process.env.JWT_ACCESS_SECRET || 'destraba_dev_access_secret',
         expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN || '15m') as '15m',
       },
     );
@@ -145,7 +144,7 @@ export class AuthService {
       this.prisma.user.findUnique({ where: { email } }),
     ]);
 
-    if (existingSlug) {
+    if (existingSlug || data.companySlug === getWaConfig().tenantSlug) {
       throw new ConflictException('Ya existe una constructora con ese identificador.');
     }
     if (existingEmail) {
