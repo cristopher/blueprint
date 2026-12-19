@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -75,6 +76,10 @@ export class UsersService {
     const parsed = CreateUserSchema.safeParse(input);
     if (!parsed.success) {
       throw new BadRequestException(parsed.error.flatten().fieldErrors);
+    }
+
+    if (parsed.data.tenantRole === 'TENANT_ADMIN' && ctx.tenantRole !== 'TENANT_ADMIN') {
+      throw new ForbiddenException('Solo un administrador puede crear otro administrador.');
     }
 
     const email = parsed.data.email.trim().toLowerCase();

@@ -164,7 +164,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
             >
               <option value="MEMBER">Integrante de Obra</option>
               <option value="OPERATIONS_MANAGER">Gerente de Operaciones</option>
-              <option value="TENANT_ADMIN">Administrador de Constructora</option>
+              {canEditRoles && <option value="TENANT_ADMIN">Administrador de Constructora</option>}
             </select>
           </div>
           <div>

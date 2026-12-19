@@ -102,18 +102,41 @@ export function getAccessToken(): string | null {
   return localStorage.getItem(ACCESS_KEY);
 }
 
+let renewal: { token: string; result: Promise<string | null> } | undefined;
+
 export function setTokens(accessToken: string, refreshToken: string) {
+  renewal = undefined;
   localStorage.setItem(ACCESS_KEY, accessToken);
   localStorage.setItem(REFRESH_KEY, refreshToken);
 }
 
 export function clearTokens() {
+  renewal = undefined;
   localStorage.removeItem(ACCESS_KEY);
   localStorage.removeItem(REFRESH_KEY);
 }
 
+// Status and inbox requests can receive a 401 for the same access token.
+async function renewAccess(refreshToken: string) {
+  const res = await fetch(`${API_BASE}/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken }),
+  });
+  if (!res.ok) {
+    if (res.status === 401 && localStorage.getItem(REFRESH_KEY) === refreshToken) clearTokens();
+    return null;
+  }
+  const renewed = (await res.json()) as { accessToken: string; refreshToken: string };
+  if (localStorage.getItem(REFRESH_KEY) !== refreshToken) return null;
+  localStorage.setItem(ACCESS_KEY, renewed.accessToken);
+  localStorage.setItem(REFRESH_KEY, renewed.refreshToken);
+  return renewed.accessToken;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getAccessToken();
+  const refresh = localStorage.getItem(REFRESH_KEY);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined),
@@ -122,29 +145,23 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  let res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
   });
 
-  if (res.status === 401 && localStorage.getItem(REFRESH_KEY) && path !== '/auth/refresh') {
-    const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: localStorage.getItem(REFRESH_KEY) }),
-    });
-    if (refreshRes.ok) {
-      const renewed = (await refreshRes.json()) as { accessToken: string; refreshToken: string };
-      setTokens(renewed.accessToken, renewed.refreshToken);
-      headers['Authorization'] = `Bearer ${renewed.accessToken}`;
-      const retry = await fetch(`${API_BASE}${path}`, { ...options, headers });
-      if (!retry.ok) {
-        const errBody = await retry.json().catch(() => ({}));
-        throw new Error(errBody.message || 'No se pudo completar la solicitud.');
-      }
-      return retry.json() as Promise<T>;
+  if (res.status === 401 && token && refresh && (!path.startsWith('/auth/') || path === '/auth/me')) {
+    if (renewal?.token !== refresh && localStorage.getItem(REFRESH_KEY) === refresh) {
+      const result = renewAccess(refresh).finally(() => {
+        if (renewal?.token === refresh && localStorage.getItem(REFRESH_KEY) === refresh) renewal = undefined;
+      });
+      renewal = { token: refresh, result };
     }
-    clearTokens();
+    const access = renewal?.token === refresh ? await renewal.result : null;
+    if (access && access === getAccessToken()) {
+      headers.Authorization = `Bearer ${access}`;
+      res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    }
   }
 
   if (!res.ok) {

@@ -226,7 +226,7 @@ export class AuthService {
   }
 
   async refresh(refreshToken: string) {
-    if (!refreshToken) {
+    if (typeof refreshToken !== 'string' || !refreshToken) {
       throw new UnauthorizedException('Token de renovación ausente.');
     }
 
@@ -240,21 +240,25 @@ export class AuthService {
       !stored ||
       stored.revokedAt ||
       stored.expiresAt < new Date() ||
-      !stored.user.isActive
+      !stored.user.isActive ||
+      stored.user.tenant.status !== 'ACTIVE'
     ) {
       throw new UnauthorizedException('Token de renovación inválido o vencido.');
     }
 
-    await this.prisma.refreshToken.update({
-      where: { id: stored.id },
+    const consumed = await this.prisma.refreshToken.updateMany({
+      where: { id: stored.id, revokedAt: null, expiresAt: { gt: new Date() } },
       data: { revokedAt: new Date() },
     });
 
+    if (consumed.count !== 1) {
+      throw new UnauthorizedException('Token de renovación inválido o vencido.');
+    }
     return this.issueTokens(stored.user);
   }
 
   async logout(refreshToken?: string) {
-    if (!refreshToken) return { ok: true };
+    if (typeof refreshToken !== 'string' || !refreshToken) return { ok: true };
     const tokenHash = this.hashToken(refreshToken);
     await this.prisma.refreshToken.updateMany({
       where: { tokenHash, revokedAt: null },

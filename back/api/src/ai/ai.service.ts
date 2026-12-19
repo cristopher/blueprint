@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
@@ -8,7 +8,7 @@ import type { AuthUserContext } from '../common/tenant-context';
 
 const AskSchema = z.object({
   question: z.string().min(2).max(1500),
-  projectId: z.string().optional(),
+  projectId: z.string().min(1).optional(),
 });
 
 const ClassifySchema = z.object({
@@ -67,11 +67,15 @@ export class AiService {
       ctx.tenantRole === 'TENANT_ADMIN' || ctx.tenantRole === 'OPERATIONS_MANAGER';
     const allowedProjectIds = ctx.projectRoles.map((r) => r.projectId);
 
+    const { projectId } = parsed.data;
+    if (projectId && !isPortfolioRole && !allowedProjectIds.includes(projectId)) {
+      throw new ForbiddenException('No tienes acceso a esta obra.');
+    }
+    const projectFilter = projectId ?? (isPortfolioRole ? undefined : { in: allowedProjectIds });
     const projects = await this.prisma.project.findMany({
       where: {
         tenantId: ctx.tenantId,
-        ...(parsed.data.projectId ? { id: parsed.data.projectId } : {}),
-        ...(!isPortfolioRole ? { id: { in: allowedProjectIds } } : {}),
+        id: projectFilter,
       },
       include: {
         buildings: true,
@@ -80,8 +84,12 @@ export class AiService {
       },
     });
 
+    if (projectId && projects.length === 0) {
+      throw new BadRequestException('Obra no encontrada en tu constructora.');
+    }
+
     const recentEvents = await this.prisma.siteEvent.findMany({
-      where: { tenantId: ctx.tenantId },
+      where: { tenantId: ctx.tenantId, projectId: projectFilter },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });
