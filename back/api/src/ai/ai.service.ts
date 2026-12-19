@@ -3,7 +3,7 @@ import { normalized } from '../common/normalized';
 import { describeSupply, type SupplyFact } from '../planning/supply-facts';
 import { GovernanceService } from '../governance/governance.service';
 import { BadRequestException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import { createOpenAI } from '@ai-sdk/openai';
+import { createAppModel, getOpenAIModelName } from './openai-model';
 import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
 import {
@@ -69,15 +69,7 @@ export class AiService {
       );
     }
 
-    const baseURL = process.env.OPENAI_BASE_URL?.trim() || undefined;
-    const modelName = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
-
-    const openai = createOpenAI({
-      apiKey,
-      ...(baseURL ? { baseURL } : {}),
-    });
-
-    return { model: openai(modelName, structuredOutputs ? { structuredOutputs: true } : {}), modelName };
+    return createAppModel(apiKey, structuredOutputs);
   }
 
   getStatus() {
@@ -85,7 +77,7 @@ export class AiService {
     return {
       configured,
       provider: 'vercel-ai-sdk (@ai-sdk/openai)',
-      model: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+      model: getOpenAIModelName(),
     };
   }
 
