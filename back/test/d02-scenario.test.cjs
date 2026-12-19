@@ -225,3 +225,12 @@ test('one version cannot refer to two different plans, even if the finish happen
   input.current.tasks[1].durationDays++;
   assert.throws(() => simulate(input), RangeError);
 });
+
+test('a constraint cannot refer to a task that did not exist in the cited baseline', () => {
+  const { input, steel } = norteFixture();
+  input.current.tasks.push({ wbs: 'B2', durationDays: 1, predecessors: ['A'] });
+  input.constraints.push({ ...steel, wbs: 'B2', planVersion: 1, earliestStart: '2027-01-01' });
+  assert.throws(() => simulate(input), RangeError);
+  input.constraints[0].planVersion = 2;
+  assert.equal(simulate(input).totalClp, '14400000');
+});

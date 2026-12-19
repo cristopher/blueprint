@@ -18,9 +18,8 @@ function uniqueById<T>(records: T[], key: (row: T) => string): T[] {
   return [...byId.keys()].sort().map(id => byId.get(id)!);
 }
 
-function startBounds(
-  current: PlanInput, constraints: PlanningConstraint[], adjustment?: StartBound,
-) {
+function startBounds(baseline: PlanInput, current: PlanInput, constraints: PlanningConstraint[]) {
+  const originalTasks = new Set(baseline.tasks.map(task => task.wbs));
   const tasks = new Set(current.tasks.map(task => task.wbs));
   const bounds = new Map<string, StartBound[]>();
   const blockedBy: string[] = [];
@@ -32,13 +31,16 @@ function startBounds(
     }
     if (state === 'VERIFIED') continue;
     if (wbs !== null && !tasks.has(wbs)) throw new RangeError('WBS inexistente en ' + id);
+    if (wbs !== null && planVersion === baseline.version && !originalTasks.has(wbs)) {
+      throw new RangeError('La partida no existe en la versión citada por ' + id);
+    }
     if (wbs === null || earliestStart === null) {
       if (isHardGate) blockedBy.push(id);
       else unmodeledConstraintIds.push(id);
       continue;
     }
     const list = bounds.get(wbs) ?? [];
-    list.push(adjustment?.id === id ? adjustment : { id, earliestStart });
+    list.push({ id, earliestStart });
     bounds.set(wbs, list);
   }
   return { bounds, blockedBy, unmodeledConstraintIds };
@@ -47,7 +49,7 @@ function startBounds(
 function recover(
   option: NonNullable<ScenarioInput['intervention']>, constraints: PlanningConstraint[],
   plan: PlanInput, baseline: Schedule, current: Schedule,
-): StartBound {
+) {
   const target = constraints.find(c => c.id === option.constraintId);
   if (!target || target.state === 'VERIFIED' || target.isHardGate || !target.wbs || !target.earliestStart) {
     throw new RangeError('La restricción no admite recuperación');
@@ -63,7 +65,7 @@ function recover(
   if (adjusted < day(original.earlyStart)) {
     throw new RangeError('La recuperación excede el atraso declarado');
   }
-  return { id: target.id, earliestStart: dateOf(adjusted) };
+  return { wbs: target.wbs, id: target.id, earliestStart: dateOf(adjusted) };
 }
 
 function exposure(baseline: Schedule, forecast: Schedule, daily: bigint, intervention: bigint) {
@@ -89,7 +91,7 @@ export function simulate(input: ScenarioInput) {
   const approvedCosts = uniqueById(data.approvedCosts, row => row.decisionId);
   const baseline = schedulePlan(data.baseline, new Map());
   const current = schedulePlan(plan, new Map());
-  const { bounds, blockedBy, unmodeledConstraintIds } = startBounds(plan, constraints);
+  const { bounds, blockedBy, unmodeledConstraintIds } = startBounds(data.baseline, plan, constraints);
   const adjustment = intervention && recover(intervention, constraints, plan, baseline, current);
   const ufRate = data.ufRate?.date === valuationDate ? data.ufRate : null;
   const common = {
@@ -116,9 +118,12 @@ export function simulate(input: ScenarioInput) {
     sum + BigInt(cost.actualCostClp ?? cost.costClp), 0n);
   const waiting = schedulePlan(plan, bounds);
   const withoutAction = exposure(baseline, waiting, daily, approved);
-  const forecast = adjustment
-    ? schedulePlan(plan, startBounds(plan, constraints, adjustment).bounds)
-    : waiting;
+  let forecast = waiting;
+  if (adjustment) {
+    const affected = bounds.get(adjustment.wbs)!;
+    bounds.set(adjustment.wbs, affected.map(bound => bound.id === adjustment.id ? adjustment : bound));
+    forecast = schedulePlan(plan, bounds);
+  }
   const amounts = exposure(baseline, forecast, daily, approved + BigInt(intervention?.costClp ?? '0'));
   const projectedBenefitClp = (BigInt(withoutAction.totalClp) - BigInt(amounts.totalClp)).toString();
   const toUf = (clp: string) => ufRate ? clpToUf(clp, ufRate.clpPerUf) : null;

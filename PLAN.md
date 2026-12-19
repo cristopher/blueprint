@@ -198,7 +198,7 @@ Las dependencias de cada ficha son condiciones de inicio. Sus casillas se suman 
 
 **Depende de** D01 · **Responsable** planificación y finanzas · **Archivos** `shared/planning/cpm.ts`, `shared/finance/money.ts`, `shared/finance/scenario.ts`.
 
-- [ ] Escribir pruebas independientes de la tabla de la sección 2. Ejemplos de aserciones para `schedule(input: PlanInput): Schedule` y `simulate(input: ScenarioInput): Scenario`.
+- [x] Escribir pruebas independientes de la tabla de la sección 2. Ejemplos de aserciones para `schedule(input: PlanInput): Schedule` y `simulate(input: ScenarioInput): Scenario`.
 
 ```ts
 expect(schedule(base).criticalWbs).toEqual(['A', 'B', 'D'])
@@ -209,10 +209,12 @@ expect(simulate(expreso).projectedBenefitClp).toBe('2000000')
 expect(simulate(expreso).totalUf).toBe('40.00')
 ```
 
-- [ ] Implementar las dos pasadas CPM y los cálculos de sección 3 como funciones puras. No modificar las entradas. Devolver por partida las razones del cambio y las dependencias bloqueantes.
-- [ ] Probar dos rutas críticas empatadas, ciclo, partida ya terminada, recuperación mayor al atraso, tasa ausente, opción más cara que esperar y cruce de mes. Rechazar recuperaciones imposibles.
+- [x] Implementar las dos pasadas CPM y los cálculos de sección 3 como funciones puras. No modificar las entradas. Devolver por partida las razones del cambio y las dependencias bloqueantes.
+- [x] Probar dos rutas críticas empatadas, ciclo, partida ya terminada, recuperación mayor al atraso, tasa ausente, opción más cara que esperar y cruce de mes. Rechazar recuperaciones imposibles.
 
 **Aceptación** · Se reproduce cada fin y monto del ejemplo sin HTTP, base de datos ni IA. Variar la duración de C en un día adicional a su holgura desplaza el fin exactamente un día.
+
+**Verificación** · [Ejemplo ejecutable y contratos](README.md#probar-el-motor-de-planificación-y-costos) en el espacio npm existente. Desde `back/`, ejecutar `npm run build --workspace=@destraba/shared && node --test test/d02-*.test.cjs`.
 
 ### D03 · Persistencia y alcance por empresa y obra
 
