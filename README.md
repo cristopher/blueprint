@@ -73,6 +73,28 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 
 ---
 
+## Probar el ERP de construcción
+
+La [consola de pruebas](http://127.0.0.1:55285/dev-test/erp) permite crear un WC planificado por edificio y comparar el plan semanal de Cordillera con existencias y órdenes de compra simuladas. Para levantarla desde la raíz con una base temporal y proveedores ficticios, ejecuta
+
+```sh
+QA_UI_PORT=55285 docker compose --env-file /dev/null -p blueprint-erp-qa \
+  -f qa/compose.yaml -f qa/browser.yaml up --build -d --wait web worker model
+```
+
+1. Entra con el acceso de demo de administración de Andes (`admin@andes.cl`) o gerencia (`gerencia@andes.cl`). En **ERP simulado**, selecciona **Conjunto Cordillera**.
+2. En **WC planificados**, selecciona **Edificio Norte**, piso **4**, código **WC-401** y pulsa **Crear WC**. El WC usa el artículo `SAN-WC-01`. Si repites la solicitud, verás una sola fila. Para registrar otro WC en el mismo edificio, cambia el código. El simulador conserva los registros en memoria hasta reiniciarse. Crear un WC planificado no descuenta stock ni añade demanda al archivo semanal.
+3. En **Abastecimiento**, pulsa **Consultar ERP** para ver la bodega y la OC-412. Adjunta el [CSV de Cordillera](datasets/planificacion-semanal-cordillera.csv) o su [versión Excel](datasets/planificacion-semanal-cordillera.xlsx) y pulsa **Comparar con plan**. El archivo se procesa en Destraba y solo se usa para esta consulta.
+4. Prueba **Recepción parcial** (5 WC disponibles de 20, faltan 15), **Recepción completa** (20 disponibles, faltan 0) y **ERP caído** (error sin resultados parciales). Cambia el escenario y vuelve a consultar para reintentar.
+
+La prueba nunca publica un plan ni solicita despachos. El [conector de lectura](back/api/src/integrations/erp/provider.ts) consume un [simulador HTTP](qa/erp-mock.cjs) en una red interna. Simula cuatro consultas de la [API de Defontana Chile](https://defontana.atlassian.net/wiki/spaces/CDAV2/pages/1168244737/API%2BREST%2BINTEGRACI%2BN%2B-%2BDOCUMENTACI%2BN%2BCHILE) con datos ficticios. La creación de WC es una extensión exclusiva de esta demo. Consulta los [detalles del contrato y las pruebas](qa/README.md#construction-erp).
+
+Para cerrar esta demo y descartar sus datos temporales, ejecuta
+
+```sh
+docker compose --env-file /dev/null -p blueprint-erp-qa -f qa/compose.yaml -f qa/browser.yaml down
+```
+
 ## Solicitar despacho por WhatsApp
 
 1. En **Contactos**, vincula un proveedor activo con teléfono internacional. El nombre del proveedor en el ERP (o la empresa si no hay nombre ERP) debe coincidir con el de la orden. Se da prioridad a los contactos de la obra. Ante coincidencias ambiguas, corrige el directorio antes de enviar.

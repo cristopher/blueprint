@@ -12,6 +12,7 @@ import { WeeklyPlanningModule } from './planning/weekly-planning.module';
 import { ContactsModule } from './contacts/contacts.module';
 import { AutomationsModule } from './automations/automations.module';
 import { HealthController } from './health.controller';
+import { ErpModule } from './integrations/erp/erp.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { HealthController } from './health.controller';
     AuthModule,
     UsersModule,
     ProjectsModule,
+    ErpModule,
     ContactsModule,
     AutomationsModule,
     AiModule,

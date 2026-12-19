@@ -1,7 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
-import { Prisma, type PurchaseOrder, type ResourceItem } from '@destraba/database';
+import { Prisma, type ResourceItem } from '@destraba/database';
 import { LocalDateSchema } from '@destraba/shared/dist/planning/calendar';
 import * as XLSX from 'xlsx';
+import { normalized } from '../common/normalized';
 
 export interface WeeklyPlanRow {
   wbsCode: string;
@@ -18,10 +19,6 @@ export interface WeeklyPlanRow {
   status?: string;
   restrictionText?: string;
   critical?: boolean;
-}
-
-function normalized(value: string) {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 }
 
 function header(value: string) {
@@ -137,9 +134,9 @@ export function parseWeeklyPlan(buffer: Buffer, filename: string): WeeklyPlanRow
   return rows;
 }
 
-type Resource = Pick<ResourceItem, 'id' | 'sku' | 'name' | 'unit'> & {
+type Resource<Order> = Pick<ResourceItem, 'id' | 'sku' | 'name' | 'unit'> & {
   stocks: { availableQty: number }[];
-  purchaseOrders: PurchaseOrder[];
+  purchaseOrders: Order[];
 };
 
 function canonicalUnit(unit: string) {
@@ -163,7 +160,9 @@ function demand(row: WeeklyPlanRow, targetUnit: string) {
 
 // Each upload models one week, without mutating ERP stock. Consume the same resource once
 // across SKU/name references, earliest scheduled date first, then original file order.
-export function weeklyShortages(rows: WeeklyPlanRow[], resources: Resource[]) {
+export function weeklyShortages<Order>(
+  rows: WeeklyPlanRow[], resources: Resource<Order>[], match: 'partial' | 'exact' = 'partial',
+) {
   const remaining = new Map<string, Prisma.Decimal>();
   const shortages = [];
   const ordered = [...rows].sort((a, b) => a.plannedStart.localeCompare(b.plannedStart));
@@ -173,7 +172,7 @@ export function weeklyShortages(rows: WeeklyPlanRow[], resources: Resource[]) {
     const needle = normalized(row.materialName);
     const sku = resources.find(r => normalized(r.sku) === needle);
     const exact = resources.filter(r => normalized(r.name) === needle);
-    const matches = sku ? [sku] : exact.length ? exact : resources.filter(r =>
+    const matches = sku ? [sku] : exact.length || match === 'exact' ? exact : resources.filter(r =>
       normalized(r.name).includes(needle) || needle.includes(normalized(r.name)));
     if (matches.length > 1) {
       throw new BadRequestException(`WBS ${row.wbsCode}. Hay varios materiales posibles. Usa el SKU de bodega.`);
@@ -189,7 +188,7 @@ export function weeklyShortages(rows: WeeklyPlanRow[], resources: Resource[]) {
     if (resource) remaining.set(resource.id, Prisma.Decimal.max(0, balance));
     if (balance.isNegative() && !balance.isZero()) {
       shortages.push({
-        row, unit, materialName: resource?.name ?? row.materialName,
+        row, unit, materialName: resource?.name ?? row.materialName, matchedSku: resource?.sku,
         requiredQty: required.toNumber(), availableQty: available.toNumber(), shortageQty: balance.negated().toNumber(),
         openPo: resource?.purchaseOrders[0],
       });

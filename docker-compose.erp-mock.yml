@@ -1,0 +1,14 @@
+services:
+  api:
+    environment:
+      ERP_MOCK_URL: http://erp-mock:3910
+    depends_on:
+      erp-mock: { condition: service_started }
+    networks: [default, erp]
+  erp-mock:
+    image: node:22-bookworm-slim
+    entrypoint: ['node', '/qa/erp-mock.cjs']
+    volumes: ['./qa/erp-mock.cjs:/qa/erp-mock.cjs:ro']
+    networks: [erp]
+networks:
+  erp: { internal: true }

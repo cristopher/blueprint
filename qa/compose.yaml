@@ -14,6 +14,7 @@ services:
     tmpfs: [/data]
   api:
     build: { context: ../back, dockerfile: api/Dockerfile }
+    networks: [default, erp]
     healthcheck:
       test: ['CMD', 'curl', '-sf', 'http://localhost:3000/api/v1/health']
       interval: 2s
@@ -30,6 +31,7 @@ services:
       JWT_ACCESS_SECRET: isolated-qa-only
       OPENAI_API_KEY: fixture-not-valid
       OPENAI_BASE_URL: http://model:3900/v1
+      ERP_MOCK_URL: http://erp-mock:3910
       TWILIO_AUTH_TOKEN: qa-fixture-only
       PUBLIC_BASE_URL: https://qa.example.test
       VOICE_DEFAULT_TENANT_SLUG: andes
@@ -37,6 +39,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }
+      erp-mock: { condition: service_started }
   web:
     build:
       context: ../front
@@ -57,6 +60,11 @@ services:
     image: node:22-bookworm-slim
     entrypoint: ['node', '/qa/model.cjs']
     volumes: ['./model.cjs:/qa/model.cjs:ro']
+  erp-mock:
+    image: node:22-bookworm-slim
+    entrypoint: ['node', '/qa/erp-mock.cjs']
+    volumes: ['./erp-mock.cjs:/qa/erp-mock.cjs:ro']
+    networks: [erp]
   checks:
     image: node:22-bookworm-slim
     command: ['node', '/qa/checks.mjs']
@@ -64,3 +72,4 @@ services:
     depends_on: [web, worker, model]
 networks:
   default: { internal: true }
+  erp: { internal: true }

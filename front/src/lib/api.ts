@@ -54,8 +54,42 @@ export type MaterialReceipt = {
 
 type BuildingInput = { code: string; name: string; floors: number };
 
+export type ErpScenario = 'partial' | 'complete' | 'outage';
+
+export interface ErpPreview {
+  simulated: true;
+  projectId: string;
+  items: Array<{ sku: string; name: string; unit: string; availableQty: number }>;
+  orders: Array<{
+    poNumber: string;
+    supplierName: string;
+    sku: string;
+    orderedQty: number;
+    receivedQty: number;
+    remainingQty: number;
+  }>;
+  shortages: Array<{
+    wbsCode: string;
+    materialName: string;
+    unit: string;
+    requiredQty: number;
+    availableQty: number;
+    shortageQty: number;
+    poNumber: string | null;
+  }> | null;
+  unmatched: Array<{ wbsCode: string; materialName: string }> | null;
+}
+
+export interface ErpWc {
+  buildingId: string;
+  floor: number;
+  code: string;
+  sku: 'SAN-WC-01';
+}
+
 export interface ProjectItem {
   id: string;
+  erpPreviewEnabled?: boolean;
   updatedAt: string;
   code: string;
   name: string;
@@ -323,7 +357,9 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const { res, signal } = await fetchAuthorized(path, options, { 'Content-Type': 'application/json' });
+  // The browser sets the multipart boundary when sending FormData.
+  const headers = options.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' };
+  const { res, signal } = await fetchAuthorized(path, options, headers);
   const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
   signal.throwIfAborted();
   currentSession();
@@ -379,6 +415,21 @@ export const api = {
     }),
   me: () => request<AuthUser>('/auth/me'),
   listProjects: () => request<ProjectItem[]>('/projects'),
+  erpPreview: (projectId: string, scenario: ErpScenario, file: File | null, signal: AbortSignal) => {
+    const body = new FormData();
+    body.append('scenario', scenario);
+    if (file) body.append('file', file);
+    return request<ErpPreview>(`/projects/${encodeURIComponent(projectId)}/erp/preview`, {
+      method: 'POST', body, signal,
+    });
+  },
+  erpWcs: (projectId: string, signal: AbortSignal) =>
+    request<{ wcs: ErpWc[] }>(`/projects/${encodeURIComponent(projectId)}/erp/wcs`, { signal }),
+  putErpWc: (projectId: string, { buildingId, code, floor }: Omit<ErpWc, 'sku'>) =>
+    request<ErpWc>(
+      `/projects/${encodeURIComponent(projectId)}/erp/buildings/${encodeURIComponent(buildingId)}/wcs/${encodeURIComponent(code)}`,
+      { method: 'PUT', body: JSON.stringify({ floor }) },
+    ),
   createProject: (payload: { code: string; name: string; location?: string; siteFixedDailyClp: number }) =>
     request<ProjectItem>('/projects', { method: 'POST', body: JSON.stringify(payload) }),
   updateProject: (projectId: string, payload: Pick<ProjectItem, 'name' | 'siteFixedDailyClp'>, expectedUpdatedAt?: string) =>

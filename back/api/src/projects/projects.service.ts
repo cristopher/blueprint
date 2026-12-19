@@ -10,6 +10,7 @@ import { initializeBudget, Prisma } from '@destraba/database';
 import { GovernanceService } from '../governance/governance.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
+import { mockErpUrl } from '../integrations/erp/config';
 
 const CreateProjectSchema = z.object({
   code: z.string().trim().toUpperCase().min(2).max(20),
@@ -116,7 +117,7 @@ export class ProjectsService {
       },
     });
 
-    return projects;
+    return projects.map(project => mockErpUrl(ctx, project) ? { ...project, erpPreviewEnabled: true } : project);
   }
 
   async create(ctx: AuthUserContext, input: unknown) {

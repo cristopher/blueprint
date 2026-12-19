@@ -11,7 +11,7 @@ try {
   const directory = await mkdtemp(join(tmpdir(), 'destraba-qa-'));
   process.env.QA_SCREENSHOT = join(directory, 'publication.png');
   for (const suite of [
-    'browser', 'workspace-browser', 'd03-browser', 'd04', 'weekly-browser', 'automation-editor',
+    'browser', 'workspace-browser', 'd03-browser', 'd04', 'weekly-browser', 'erp-browser', 'automation-editor',
     'communications-browser', 'dispatch-browser',
   ]) {
     console.log('Running ' + suite);

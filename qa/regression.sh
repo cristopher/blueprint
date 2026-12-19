@@ -14,7 +14,7 @@ compose down
 compose up -d --wait web model worker
 compose exec -T api npm run db:seed
 compose exec -T api node < qa/d03-scope.cjs
-for suite in d03 projects decisions weekly automations dispatch-browser-fixture; do
+for suite in d03 projects decisions weekly erp automations dispatch-browser-fixture; do
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done
 node qa/regression-browser.mjs "http://$(compose port web 80)"

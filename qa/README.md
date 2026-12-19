@@ -22,10 +22,27 @@ The [regression script](regression.sh) builds the current checkout and runs the 
 | Dispatch | [Supplier matching, stale confirmations, retries and concurrent requests](dispatch.mjs), [internal, simulated and provider flows](dispatch-browser.mjs), [upgrade from 0007](dispatch-upgrade.sh) |
 | Decisions and audit | [Two concurrent reviewers, stale proposals, retry keys, AI costs and signed entries](decisions.mjs), [server-backed approval and rejection](d04.mjs) |
 | Weekly imports | [Inventory, dates, permissions and notification policy](weekly.mjs), [CSV, XLSX and project switching](weekly-browser.mjs) |
+| Construction ERP | [Read-only order and stock preview, building-scoped WC creation](erp.mjs), [scenarios and reload](erp-browser.mjs) |
 | Automation and contacts | [Scope, recipients, simulated delivery, de-duplication, deadlines and reopening](automations.mjs), [editor and directory](automation-editor.mjs) |
 | Voice, WhatsApp and safety | [Signed upgrade, transport separation, attachment controls, drafts and errors](communications-browser.mjs), [BullMQ reports, media authorization and five recipients](communications-signals.mjs) |
 
 The automation tests move database deadlines into the past and wait for the actual polling worker. The browser and HTTP checks exercise authenticated provider fixtures. Real delivery, live call audio, carrier behavior and model quality require separate provider testing.
+
+## Construction ERP
+
+Follow the [isolated demo walkthrough](../README.md#probar-el-erp-de-construcción) for a manual test. The [QA Compose file](compose.yaml) connects only the API to the internal `erp-mock` network. For an existing **demo** stack the optional [Compose override](../docker-compose.erp-mock.yml) adds the same service when passed after `-f docker-compose.yml`. Omit the override and remove `ERP_MOCK_URL` to disable the integration. The API checks the demo seed, environment (`demo` or `test`), current user role, tenant and active project before contacting the mock. Only the two portfolio roles of Andes on the seeded CORD-01 project can use it.
+
+Use the normal Destraba bearer token under `/api/v1/projects/:id/erp`. The server supplies the simulated company's credentials independently. The web client never receives the provider's token.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /preview` | Form fields `scenario` (`partial`, `complete` or `outage`) and optional `file` (CSV or XLSX up to 5 MiB). Returns items, orders, shortages and unmatched rows. The latter two are null without a plan. |
+| `PUT /buildings/:buildingId/wcs/:code` | JSON body `{"floor":4}`. Use `WC-` and 1–6 digits. Repeat the same location to replay a creation. A conflicting floor returns 409. |
+| `GET /wcs` | Lists simulated units on valid floors of active buildings. Restarting the mock clears the list. |
+
+The [mock adapter](../back/api/src/integrations/erp/defontana-mock.ts) reads one page of three products and a single one-line purchase order. It uses the `BOD-CORD` warehouse and `CORD-01` business center. Only the simulated provider uses `X-Mock-Scenario` and `/mock/projects/…/wcs`. The token and fixed data do not model real session expiry, pagination or production compatibility. The simulated outage interrupts the last request. Invalid data returns 502, and unavailability or timeout returns 503. Neither error falls back to local inventory.
+
+Run `sh qa/regression.sh` to exercise both ERP suites in disposable containers. The API test checks stock, orders, plans, restrictions and outbound deliveries before and after the requests and uses WC-411. The browser test registers WC-401 in Edificio Norte, reloads and checks the result.
 
 ## Upgrade and behavior notes
 

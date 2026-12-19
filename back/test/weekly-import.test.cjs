@@ -13,6 +13,42 @@ const resources = [{
   stocks: [{ availableQty: 100 }], purchaseOrders: [],
 }];
 
+test('ERP preview distinguishes unknown items from missing stock and keeps purchase orders out of stock', () => {
+  const { compareWeeklyPlan } = require('../api/dist/integrations/erp/preview');
+  const rows = parse('A,Losa,2026-12-21,A630,0.12,ton', 'B,Losa,2026-12-22,Fierro estriado extra,1,kg');
+  const stock = { sku: 'A630', name: 'Fierro estriado', unit: 'kg', availableQty: 100 };
+  const batch = { items: [stock], orders: [
+    { sku: 'A630', poNumber: 'OC-001', remainingQty: 0 },
+    { sku: 'A630', poNumber: 'OC-002', remainingQty: 30 },
+  ] };
+  const result = compareWeeklyPlan(rows, batch);
+  assert.deepEqual(result.unmatched, [{ wbsCode: 'B', materialName: 'Fierro estriado extra' }]);
+  assert.deepEqual(result.shortages, [{ wbsCode: 'A', materialName: 'Fierro estriado', requiredQty: 120,
+    availableQty: 100, shortageQty: 20, unit: 'kg', poNumber: 'OC-002' }]);
+  assert.equal(stock.availableQty, 100);
+  assert.throws(() => compareWeeklyPlan(parse('A,Losa,2026-12-21,A630,1,unidad'), batch), { status: 400 });
+  assert.deepEqual(compareWeeklyPlan(null, batch), { shortages: null, unmatched: null });
+});
+
+test('the ERP simulation requires a configured demo, authorized portfolio role and exact seeded site', () => {
+  const { mockErpUrl } = require('../api/dist/integrations/erp/config');
+  const env = { NODE_ENV: 'test', AUTO_SEED_DEMO: 'true', ERP_MOCK_URL: 'http://erp-mock:3910' };
+  const actor = { tenantSlug: 'andes', tenantRole: 'TENANT_ADMIN' };
+  const site = { code: 'CORD-01', status: 'ACTIVE', demoKey: 'norte' };
+  assert.equal(mockErpUrl(actor, site, env), env.ERP_MOCK_URL);
+  assert.equal(mockErpUrl({ ...actor, tenantRole: 'OPERATIONS_MANAGER' }, site, env), env.ERP_MOCK_URL);
+  for (const change of [{ tenantSlug: 'litoral' }, { tenantRole: 'MEMBER' }]) {
+    assert.equal(mockErpUrl({ ...actor, ...change }, site, env), undefined);
+  }
+  for (const change of [{ code: 'PON-02' }, { demoKey: null }, { status: 'ARCHIVED' }]) {
+    assert.equal(mockErpUrl(actor, { ...site, ...change }, env), undefined);
+  }
+  for (const change of [{ ERP_MOCK_URL: '' }, { AUTO_SEED_DEMO: 'false' },
+    { NODE_ENV: 'production', AUTO_SEED_DEMO: 'false' }, { ERP_MOCK_URL: 'https://api.defontana.com' }]) {
+    assert.equal(mockErpUrl(actor, site, { ...env, ...change }), undefined);
+  }
+});
+
 test('bundled CSV and Excel imports preserve identifiers, dates and UTF-8 with and without BOM', () => {
   const load = name => parseWeeklyPlan(readFileSync(join(__dirname, '../../datasets', name)), name);
   const csv = load('planificacion-semanal-cordillera.csv');
