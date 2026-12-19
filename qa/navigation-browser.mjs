@@ -28,16 +28,32 @@ export default async function navigationQA(page, origin) {
   const entry = /\/assets\/index-[^/]+\.js$/;
   await page.route(entry, missing);
   await page.goto(origin);
+  const startup = page.getByRole('status', { name: 'Cargando dextraba…' });
+  await startup.getByRole('img', { name: 'Destrabito' }).waitFor();
+  assert.ok(await startup.getByText('dextraba', { exact: true }).isVisible());
   await reload.waitFor();
   await page.unroute(entry, missing);
   const assistant = /\/assets\/Assistant-[^/]+\.js$/;
   await page.route(assistant, missing);
   await reload.click();
   await page.getByText('Cuentas de prueba').waitFor();
+  assert.ok(await startup.isHidden());
   await page.locator('form input[type=email]').fill('admin@andes.cl');
   await page.locator('form input[type=password]').fill('Destraba2026!');
-  await button('Entrar a mi constructora').click();
+  const workspace = Promise.withResolvers();
+  await page.route(origin + '/api/v1/projects', async route => {
+    await workspace.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await button('Entrar a mi constructora').click();
+    await main.locator('[data-skeleton="projects"]').waitFor();
+    assert.ok(await main.getByText('No tienes obras asignadas todavía.').isHidden());
+  } finally {
+    workspace.resolve();
+  }
   await home.waitFor();
+  assert.ok(await main.locator('[data-skeleton="projects"]').isHidden());
 
   await reload.waitFor();
   await link('Consultas rápidas').click();
@@ -82,13 +98,18 @@ export default async function navigationQA(page, origin) {
   const gate = Promise.withResolvers();
   const delay = route => gate.promise.then(() => route.continue());
   await page.route(automations, delay);
+  await page.route(origin + '/api/v1/contacts', delay, { times: 1 });
   try {
     const pending = page.waitForRequest(automations);
     await link('Automatizaciones').click();
     await pending;
     await page.waitForURL(origin + '/automatizaciones');
+    await main.locator('[data-skeleton="automations"]').waitFor();
+    assert.ok(await button('Agregar persona').isHidden());
     await link('Contactos').click();
     await button('Crear contacto').waitFor();
+    await main.locator('[data-skeleton="contact-list"]').waitFor();
+    assert.ok(await main.getByText('No hay contactos en esta vista').isHidden());
     const response = page.waitForResponse(automations);
     gate.resolve();
     await response;
@@ -96,6 +117,7 @@ export default async function navigationQA(page, origin) {
     gate.resolve();
   }
   await page.unroute(automations, delay);
+  await main.locator('[data-skeleton]').first().waitFor({ state: 'hidden' });
   assert.equal(page.url(), origin + '/contactos');
 
   // Commands verify access asynchronously. A response arriving after another
