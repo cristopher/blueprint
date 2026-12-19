@@ -9,6 +9,7 @@ Use Docker Compose, Node.js 22, the installed backend and frontend workspaces, a
 (cd front && npm test && npm run typecheck && npm run build)
 sh qa/d03-upgrade.sh
 FROM_MAIN=1 sh qa/d03-upgrade.sh
+sh qa/dispatch-upgrade.sh
 sh qa/regression.sh
 ```
 
@@ -17,6 +18,8 @@ The [regression script](regression.sh) builds the current checkout and runs the 
 | Workflow | Regression coverage |
 | --- | --- |
 | Projects, team and sessions | [Browser](browser.mjs), [publication](d03-browser.mjs), [roles and revisions](d03.mjs), [database scope](d03-scope.cjs) |
+| Project editor and inventory | [Concurrent edits, receipt retries, reservations and archived projects](projects.mjs), [delayed responses](workspace-browser.mjs), [repeated demo seed](projects-seed.mjs) |
+| Dispatch | [Supplier matching, stale confirmations, retries and concurrent requests](dispatch.mjs), [internal, simulated and provider flows](dispatch-browser.mjs), [upgrade from 0007](dispatch-upgrade.sh) |
 | Decisions and audit | [Two concurrent reviewers, stale proposals, retry keys, AI costs and signed entries](decisions.mjs), [server-backed approval and rejection](d04.mjs) |
 | Weekly imports | [Inventory, dates, permissions and notification policy](weekly.mjs), [CSV, XLSX and project switching](weekly-browser.mjs) |
 | Automation and contacts | [Scope, recipients, simulated delivery, de-duplication, deadlines and reopening](automations.mjs), [editor and directory](automation-editor.mjs) |

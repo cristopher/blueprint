@@ -1,0 +1,42 @@
+#!/bin/sh
+# The last published main applied 0007 before the dispatch branch landed.
+set -eu
+cd "$(dirname "$0")/.."
+project="destraba-dispatch-upgrade-$$"
+compose() { docker compose --env-file /dev/null -p "$project" -f qa/compose.yaml "$@"; }
+sql() { compose exec -T db psql -qAt -v ON_ERROR_STOP=1 -U qa -d qa; }
+trap 'compose down' EXIT
+compose up -d --wait db
+compose build api
+compose run --rm --no-deps --entrypoint sh api -ec '
+  prev=$(mktemp -d)
+  mkdir "$prev/migrations"
+  cp packages/database/prisma/schema.prisma "$prev/"
+  cp -R packages/database/prisma/migrations/000[1-57]_* "$prev/migrations/"
+  ./node_modules/.bin/prisma migrate deploy --schema "$prev/schema.prisma"
+'
+sql <<'SQL'
+INSERT INTO "Tenant" (id,slug,name,"updatedAt") VALUES ('t','legacy','Constructora',now());
+INSERT INTO "Project" (id,"tenantId",code,name,"workingHoursJson","updatedAt")
+  VALUES ('p','t','CORD-01','Obra','{}',now());
+INSERT INTO "ResourceItem" (id,"tenantId","projectId",sku,name,"resourceType",unit)
+  VALUES ('r','t','p','SKU','Material','MATERIAL','kg');
+INSERT INTO "PurchaseOrder" (id,"tenantId","projectId","resourceId","poNumber","supplierName",
+  "orderedQty","dispatchedQty","remainingQty","dispatchRequested")
+  SELECT 'po' || n,'t','p','r','OC' || n,'Proveedor',10,2,8,n=2 FROM generate_series(1,2) n;
+SQL
+for run in 1 2; do
+  compose run --rm --no-deps -e AUTO_SEED_DEMO=false --entrypoint npm api run db:migrate
+done
+test "$(echo 'SELECT count(*) FROM _prisma_migrations WHERE migration_name IN ($$0006_dispatch_whatsapp$$,$$0007_mission_delivery$$) AND finished_at IS NOT NULL' | sql)" = 2
+test "$(echo 'SELECT id,"dispatchRequested","remainingQty" FROM "PurchaseOrder" WHERE "dispatchWaJobId" IS NULL AND "dispatchWaStatus" IS NULL ORDER BY id' | sql)" = 'po1|f|8
+po2|t|8'
+sql <<'SQL'
+UPDATE "PurchaseOrder" SET "dispatchWaJobId"='job' WHERE id='po1';
+DO $$ BEGIN
+  UPDATE "PurchaseOrder" SET "dispatchWaJobId"='job' WHERE id='po2';
+  RAISE EXCEPTION 'Duplicate dispatch job accepted';
+EXCEPTION WHEN unique_violation THEN NULL;
+END $$;
+SQL
+echo "Dispatch upgrade from 0007, repeat deploy and order preservation passed"

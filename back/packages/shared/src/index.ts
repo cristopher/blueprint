@@ -31,7 +31,7 @@ export type Category4M = (typeof Categories4M)[number];
 
 const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'usa una hora válida en formato HH:MM');
 
-export const WorkingHoursSchema = z.object({
+const WorkingHoursFields = z.object({
   timezone: z.string().trim().refine(timeZone => {
     try {
       new Intl.DateTimeFormat('es-CL', { timeZone });
@@ -48,7 +48,10 @@ export const WorkingHoursSchema = z.object({
   start: clockTime.default('08:00'),
   end: clockTime.default('18:00'),
   holidays: z.array(z.string().date('usa fechas válidas en formato AAAA-MM-DD')).default([]),
-}).refine(hours => hours.start !== hours.end, {
+}).strict();
+// Partial changes are validated against the site's saved policy before applying defaults.
+export const WorkingHoursPatchSchema = WorkingHoursFields.partial();
+export const WorkingHoursSchema = WorkingHoursFields.refine(hours => hours.start !== hours.end, {
   path: ['end'], message: 'debe ser distinta de la hora de inicio',
 });
 export type WorkingHoursPolicy = z.infer<typeof WorkingHoursSchema>;

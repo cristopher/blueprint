@@ -146,3 +146,45 @@ test('event stream rotates bearer credentials, decodes split frames and stops on
   tab.clearTokens();
   assert.equal(signal.aborted, true);
 });
+
+test('project writes carry the version the operator viewed and preserve conflict status', async t => {
+  const tab = await openTab('editor');
+  tab.setTokens('operator', 'refresh');
+  const version = '2026-12-19T10:02:12.345Z';
+  const writes = [];
+  t.mock.method(globalThis, 'fetch', async (url, { method, body }) => {
+    writes.push({ url, method, body: body && JSON.parse(body) });
+    return Response.json({ message: 'Actualiza los datos.' }, { status: 409 });
+  });
+  const conflict = { status: 409, message: 'Actualiza los datos.' };
+  await assert.rejects(tab.api.updateProject('p', { name: 'Obra', siteFixedDailyClp: 0 }, version), conflict);
+  await assert.rejects(tab.api.updateWorkingHours('p', { days: ['TUE'] }, version), conflict);
+  await assert.rejects(tab.api.updateBuilding('p', 'b', { floors: 2 }, version), conflict);
+  await assert.rejects(tab.api.deleteBuilding('p', 'b', version), conflict);
+  assert.deepEqual(writes.map(w => w.method), ['PATCH', 'PATCH', 'PATCH', 'DELETE']);
+  for (const w of writes.slice(0, 3)) assert.equal(w.body.expectedUpdatedAt, version);
+  assert.equal(writes[3].url, '/api/v1/projects/p/buildings/b?expectedUpdatedAt=' + encodeURIComponent(version));
+  tab.clearTokens();
+});
+
+test('receipt retries keep their key and only an explicit dispatch carries the reviewed WhatsApp preview', async t => {
+  const tab = await openTab('dispatch');
+  tab.setTokens('operator', 'refresh');
+  const writes = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    writes.push(JSON.parse(body));
+    return Response.json({ ok: true });
+  });
+  const key = crypto.randomUUID();
+  const receipt = { material: { kind: 'existing', resourceId: 'r' }, quantity: 2.5 };
+  await tab.api.receiveMaterial('p', receipt, key);
+  await tab.api.receiveMaterial('p', receipt, key);
+  assert.deepEqual(writes[0], { ...receipt, idempotencyKey: key });
+  assert.deepEqual(writes[0], writes[1]);
+  const whatsapp = { phone: '56900000000', contactId: 'c', message: 'Compra', transportMode: 'sim', previewVersion: 'version' };
+  await tab.api.requestDispatch('p', 'o', 7);
+  await tab.api.requestDispatch('p', 'o', 7, { ...whatsapp, name: 'Proveedor' });
+  assert.deepEqual(writes[2], { expectedRemainingQty: 7 });
+  assert.deepEqual(writes[3], { expectedRemainingQty: 7, whatsapp });
+  tab.clearTokens();
+});

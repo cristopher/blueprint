@@ -218,7 +218,7 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
   // D03: Tasa UF diaria, PlanVersion base + GanttTask (A, B, C, D), ExternalContact y QrPoint
   await prisma.ufDailyRate.upsert({
     where: { rateDate: '2026-12-16' },
-    update: { valueClp: 40000, source: 'SEED' },
+    update: {},
     create: { rateDate: '2026-12-16', valueClp: 40000, source: 'SEED' },
   });
 
@@ -321,7 +321,7 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
     where: {
       tenantId: andes.id,
       projectId: cordillera.id,
-      company: 'Sanitarios del Pacífico S.A.',
+      OR: [{ company: 'Sanitarios del Pacífico S.A.' }, { email: 'despacho@sanitariospacifico.cl' }],
     },
   });
   if (!existingSupplier) {
@@ -340,17 +340,6 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
         slaMinutes: 30,
         erpSupplierMatch: 'Sanitarios del Pacífico',
         agentNotes: 'Despacha de lunes a viernes hasta las 16:30. Solicitar número de guía y chofer.',
-      },
-    });
-  } else {
-    await prisma.externalContact.update({
-      where: { id: existingSupplier.id },
-      data: {
-        contactType: 'SUPPLIER',
-        specialty: 'Artefactos sanitarios y grifería',
-        erpSupplierMatch: 'Sanitarios del Pacífico',
-        preferredChannel: 'CALL',
-        slaMinutes: 30,
       },
     });
   }
@@ -445,7 +434,7 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
     const ufVal = rawDataset.financial_parameters_clp?.uf_reference_clp || 39640;
     await prisma.ufDailyRate.upsert({
       where: { rateDate: '2026-12-17' },
-      update: { valueClp: ufVal, source: 'DATASET_MVP' },
+      update: {},
       create: { rateDate: '2026-12-17', valueClp: ufVal, source: 'DATASET_MVP' },
     });
 
@@ -508,10 +497,7 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
       const accountType = codeToAccountType[acc.code] || BudgetAccountType.MATERIALES;
       await prisma.budgetAccount.upsert({
         where: { projectId_code: { projectId: mvpProject.id, code: acc.code } },
-        update: {
-          budgetClp: acc.budget_clp,
-          committedClp: acc.committed_clp,
-        },
+        update: {},
         create: {
           tenantId: andes.id,
           projectId: mvpProject.id,
@@ -664,7 +650,7 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
       where: {
         tenantId: andes.id,
         projectId: mvpProject.id,
-        company: 'Proveedor Acero A630-420H',
+        OR: [{ company: 'Proveedor Acero A630-420H' }, { email: 'despacho@aceroschile.cl' }],
       },
     });
     if (!existingSteelVendor) {
@@ -685,24 +671,13 @@ async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
           agentNotes: 'Puede liberar entregas parciales de 2.000 kg si se confirma recepción antes de las 14:00.',
         },
       });
-    } else {
-      await prisma.externalContact.update({
-        where: { id: existingSteelVendor.id },
-        data: {
-          contactType: 'SUPPLIER',
-          specialty: 'Acero A630-420H dimensionado y barras',
-          erpSupplierMatch: 'Proveedor Acero A630-420H',
-          preferredChannel: 'CALL',
-          slaMinutes: 25,
-        },
-      });
     }
 
     const existingMachineryVendor = await prisma.externalContact.findFirst({
       where: {
         tenantId: andes.id,
         projectId: mvpProject.id,
-        company: 'Arriendos Maquinaria Central',
+        OR: [{ company: 'Arriendos Maquinaria Central' }, { email: 'soporte@maquinariacentral.cl' }],
       },
     });
     if (!existingMachineryVendor) {

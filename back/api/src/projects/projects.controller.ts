@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ProjectsService } from './projects.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -39,6 +39,17 @@ export class ProjectsController {
     @Body() body: unknown,
   ) {
     return this.projectsService.receiveMaterial(user, id, body);
+  }
+
+  @Get(':id/purchase-orders/:orderId/dispatch-preview')
+  @Header('Cache-Control', 'no-store')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  dispatchPreview(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Param('orderId') orderId: string,
+  ) {
+    return this.projectsService.dispatchPreview(user, id, orderId);
   }
 
   @Patch(':id/purchase-orders/:orderId/dispatch-request')
@@ -89,7 +100,8 @@ export class ProjectsController {
     @CurrentUser() user: AuthUserContext,
     @Param('id') id: string,
     @Param('buildingId') buildingId: string,
+    @Query() query: unknown,
   ) {
-    return this.projectsService.deleteBuilding(user, id, buildingId);
+    return this.projectsService.deleteBuilding(user, id, buildingId, query);
   }
 }

@@ -35,6 +35,17 @@ export interface WorkingHours {
   holidays: string[];
 }
 
+export interface DispatchRecipient {
+  previewVersion: string;
+  contactId: string;
+  name: string;
+  phone: string;
+  message: string;
+  transportMode: 'real' | 'sim';
+}
+
+export type DispatchPreview = { recipient: DispatchRecipient; reason?: never } | { recipient?: never; reason: string };
+
 export type MaterialReceipt = {
   quantity: number;
   material: { kind: 'new'; sku: string; name: string; unit: string }
@@ -45,11 +56,12 @@ type BuildingInput = { code: string; name: string; floors: number };
 
 export interface ProjectItem {
   id: string;
+  updatedAt: string;
   code: string;
   name: string;
   location?: string | null;
   siteFixedDailyClp: number;
-  workingHoursJson: WorkingHours;
+  workingHoursJson: Partial<WorkingHours>;
   buildings: Array<BuildingInput & { id: string; status: string; createdAt: string; updatedAt: string }>;
   resources?: Array<{ id: string; sku: string; name: string; unit: string }>;
   budgetAccounts: Array<{
@@ -75,6 +87,7 @@ export interface ProjectItem {
     dispatchedQty: number;
     remainingQty: number;
     dispatchRequested: boolean;
+    dispatchWaStatus: 'PENDING' | 'FAILED' | 'UNKNOWN' | 'SENT' | null;
     status: string;
     resource: { id: string; name: string; unit: string };
   }>;
@@ -303,6 +316,12 @@ export function subscribeToEvents(onMessage: (data: string) => void) {
   return () => { controller.abort(); clearTimeout(retry); };
 }
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const { res, signal } = await fetchAuthorized(path, options, { 'Content-Type': 'application/json' });
   const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
@@ -310,7 +329,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   currentSession();
   if (!res.ok) {
     const message = Array.isArray(data.message) ? data.message.join(', ') : data.message;
-    throw new Error(message || 'No se pudo completar la solicitud.');
+    throw new ApiError(message || 'No se pudo completar la solicitud.', res.status);
   }
   return data as T;
 }
@@ -362,22 +381,38 @@ export const api = {
   listProjects: () => request<ProjectItem[]>('/projects'),
   createProject: (payload: { code: string; name: string; location?: string; siteFixedDailyClp: number }) =>
     request<ProjectItem>('/projects', { method: 'POST', body: JSON.stringify(payload) }),
-  updateProject: (projectId: string, payload: Pick<ProjectItem, 'name' | 'siteFixedDailyClp'>) =>
-    request('/projects/' + projectId, { method: 'PATCH', body: JSON.stringify(payload) }),
-  updateBuilding: (projectId: string, buildingId: string, payload: BuildingInput) =>
-    request(`/projects/${projectId}/buildings/${buildingId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  deleteBuilding: (projectId: string, buildingId: string) =>
-    request(`/projects/${projectId}/buildings/${buildingId}`, { method: 'DELETE' }),
+  updateProject: (projectId: string, payload: Pick<ProjectItem, 'name' | 'siteFixedDailyClp'>, expectedUpdatedAt?: string) =>
+    request('/projects/' + projectId, { method: 'PATCH', body: JSON.stringify({ ...payload, expectedUpdatedAt }) }),
+  updateBuilding: (projectId: string, buildingId: string, payload: BuildingInput, expectedUpdatedAt?: string) =>
+    request(`/projects/${projectId}/buildings/${buildingId}`, {
+      method: 'PATCH', body: JSON.stringify({ ...payload, expectedUpdatedAt }),
+    }),
+  deleteBuilding: (projectId: string, buildingId: string, expectedUpdatedAt?: string) => {
+    const query = expectedUpdatedAt ? '?expectedUpdatedAt=' + encodeURIComponent(expectedUpdatedAt) : '';
+    return request(`/projects/${projectId}/buildings/${buildingId}${query}`, { method: 'DELETE' });
+  },
   addBuilding: (projectId: string, payload: BuildingInput) =>
     request('/projects/' + projectId + '/buildings', { method: 'POST', body: JSON.stringify(payload) }),
-  receiveMaterial: (projectId: string, payload: MaterialReceipt) =>
-    request(`/projects/${projectId}/material-receipts`, { method: 'POST', body: JSON.stringify(payload) }),
-  requestDispatch: (projectId: string, orderId: string, expectedRemainingQty: number) =>
-    request(`/projects/${projectId}/purchase-orders/${orderId}/dispatch-request`, {
-      method: 'PATCH', body: JSON.stringify({ expectedRemainingQty }),
+  receiveMaterial: (projectId: string, payload: MaterialReceipt, idempotencyKey?: string) =>
+    request(`/projects/${projectId}/material-receipts`, {
+      method: 'POST', body: JSON.stringify({ ...payload, idempotencyKey }),
     }),
-  updateWorkingHours: (projectId: string, payload: WorkingHours) =>
-    request('/projects/' + projectId + '/working-hours', { method: 'PATCH', body: JSON.stringify(payload) }),
+  dispatchPreview: (projectId: string, orderId: string) =>
+    request<DispatchPreview>(`/projects/${projectId}/purchase-orders/${orderId}/dispatch-preview`),
+  requestDispatch: (projectId: string, orderId: string, expectedRemainingQty: number, recipient?: DispatchRecipient) =>
+    request<{ status: 'INTERNAL' | 'SIMULATED' | 'PENDING' | 'UNKNOWN' }>(
+      `/projects/${projectId}/purchase-orders/${orderId}/dispatch-request`, {
+        method: 'PATCH',
+        body: JSON.stringify({ expectedRemainingQty, whatsapp: recipient && {
+          contactId: recipient.contactId, phone: recipient.phone,
+          previewVersion: recipient.previewVersion,
+          message: recipient.message, transportMode: recipient.transportMode,
+        } }),
+      }),
+  updateWorkingHours: (projectId: string, payload: Partial<WorkingHours>, expectedUpdatedAt?: string) =>
+    request('/projects/' + projectId + '/working-hours', {
+      method: 'PATCH', body: JSON.stringify({ ...payload, expectedUpdatedAt }),
+    }),
   listUsers: () => request<TenantUserItem[]>('/users'),
   createUser: (payload: {
     fullName: string;

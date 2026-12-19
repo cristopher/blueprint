@@ -14,11 +14,13 @@ compose down
 compose up -d --wait web model worker
 compose exec -T api npm run db:seed
 compose exec -T api node < qa/d03-scope.cjs
-for suite in d03 decisions weekly automations; do
+for suite in d03 projects decisions weekly automations dispatch-browser-fixture; do
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done
 node qa/regression-browser.mjs "http://$(compose port web 80)"
-compose exec -T api node --input-type=module < qa/communications-signals.mjs
+for suite in dispatch communications-signals projects-seed; do
+  compose exec -T api node --input-type=module < "qa/$suite.mjs"
+done
 # Fail without printing a credential. The marker was supplied by the decisions test.
 if compose logs web api | grep -Eq 'QA_QUERY_MARKER|events/stream[?]token='; then
   echo 'An event subscription query was logged' >&2

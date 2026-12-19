@@ -63,8 +63,8 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
       assert.equal(await button('Guardar').count(), 0);
       assert.doesNotMatch(await page.locator('body').innerText(), /Litoral|Stale draft|Obra Puerto/);
       await see('Constructora Andes SpA');
-      await see('5 unidad en bodega');
-      await see('Saldo 15 sin despacho pedido');
+      await see('5 unidades en bodega');
+      await see('Saldo de 15 unidades sin despacho pedido');
     } finally {
       await second.close();
     }
@@ -149,7 +149,7 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await click('Crear constructora y entrar');
     await see('QA Inicial');
-    await see('Edificio 1 (5 pisos)');
+    await page.locator('summary').filter({ hasText: 'Edificio 1' }).getByText('5 pisos').waitFor();
     await noForeignMessages();
     await signOut();
     await click('Crear constructora');
@@ -162,22 +162,73 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   }
 
   async function projects() {
+    const operator = await page.request.post(api + 'auth/login', {
+      data: { email: 'qa-ejemplo-' + tag + '@example.test', password: 'QA-Demo-2026!' },
+    });
+    assert.equal(operator.status(), 201);
+    const headers = { Authorization: 'Bearer ' + (await operator.json()).accessToken };
+    const allProjects = async () => (await page.request.get(api + 'projects', { headers })).json();
+    async function fits(label) {
+      for (const width of [320, 390, 768, 1024, 1366]) {
+        await page.setViewportSize({ width, height: 844 });
+        const layout = await page.locator('main').evaluate(main => ({
+          width: document.documentElement.scrollWidth, overflow: main.scrollWidth - main.clientWidth,
+          clipped: Array.from(main.querySelectorAll('form button, form label, details[open] dd'))
+            .filter(el => el.getClientRects().length && (el.getBoundingClientRect().right > window.innerWidth ||
+              el.getBoundingClientRect().left < 0 || el.scrollWidth > el.clientWidth + 1)).map(el => el.textContent),
+        }));
+        assert.deepEqual(layout, { width, overflow: 0, clipped: [] }, label + ' at width ' + width);
+        if (width <= 390) {
+          const data = page.locator('details[open] dd');
+          if (await data.count()) assert.ok((await data.first().boundingBox()).width >= 145);
+        }
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
+    async function conflict(path, action, submit, dismissDraft = true) {
+      const remote = await page.request.patch(path, { headers, data: action });
+      assert.equal(remote.status(), 200);
+      const rejected = page.waitForResponse(r => r.url().split('?')[0] === path &&
+        ['DELETE', 'PATCH'].includes(r.request().method()));
+      await click(submit);
+      assert.equal((await rejected).status(), 409);
+      await see('Los datos cambiaron');
+      assert.ok(await button(submit).isDisabled());
+      if (dismissDraft) page.once('dialog', d => d.accept());
+      await click('Cargar versión actual');
+      await button('Cargar versión actual').waitFor({ state: 'hidden' });
+    }
     await click('Nueva obra');
-    await fill('obra-01', 'QA Valle', '1473000');
+    await fits('New project');
+    await fill('obra-01', 'QA Valle inicial');
     await click('Guardar');
     await see('Ya existe una obra');
-    assert.equal(await fields.nth(1).inputValue(), 'QA Valle');
-    assert.equal(await fields.nth(2).inputValue(), '1473000');
+    assert.equal(await fields.nth(1).inputValue(), 'QA Valle inicial');
     await fields.nth(0).fill('ui-qa');
     await click('Guardar');
-    await see('$1.473.000');
-    const action = name => page.locator('div')
-      .filter({ has: page.getByRole('heading', { name: 'QA Valle', exact: true }) })
+    const action = (name, site = 'QA Valle') => page.locator('div')
+      .filter({ has: page.getByRole('heading', { name: site, exact: true }) })
       .filter({ has: button(name) }).last().getByRole('button', { name, exact: true }).click();
+    await action('Editar obra', 'QA Valle inicial');
+    const site = async () => (await allProjects()).find(p => p.code === 'UI-QA');
+    const siteUrl = api + 'projects/' + (await site()).id;
+    await page.getByLabel('Nombre de la obra').fill('Outdated name');
+    page.once('dialog', d => d.dismiss());
+    await action('Cambiar horario', 'QA Valle inicial');
+    assert.equal(await page.getByLabel('Nombre de la obra').inputValue(), 'Outdated name');
+    await conflict(siteUrl, { siteFixedDailyClp: 1222999 }, 'Guardar cambios');
+    assert.equal(await page.getByLabel('Gasto fijo diario (CLP)').inputValue(), '1222999');
+    assert.equal(await page.getByLabel('Nombre de la obra').inputValue(), 'QA Valle inicial');
+    await page.getByLabel('Nombre de la obra').fill('QA Valle');
+    await page.getByLabel('Gasto fijo diario (CLP)').fill('1473000');
+    await click('Guardar cambios');
+    await see('$1.473.000');
+    const building = page.locator('summary').filter({hasText: 'Torre QA'});
     await action('+ Agregar edificio');
+    await fits('New building');
     await fill('torre', 'Torre QA', '11');
     await click('Guardar');
-    await see('Torre QA (11 pisos)');
+    await building.getByText('11 pisos').waitFor();
     await action('+ Agregar edificio');
     await fill('torre', 'Duplicado', '11');
     await click('Guardar');
@@ -185,20 +236,116 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     assert.equal(await fields.nth(1).inputValue(), 'Duplicado');
     await page.reload();
     await action('Cambiar horario');
-    await fill('07:20', '07:20');
+    await fits('Working hours');
+    await page.getByLabel('Inicio jornada').fill('10:10');
+    const policy = (await site()).workingHoursJson;
+    await conflict(siteUrl + '/working-hours', { ...policy, start: '06:00', holidays: ['2026-01-01'] }, 'Guardar horario');
+    assert.equal(await page.getByLabel('Inicio jornada').inputValue(), '06:00');
+    const day = value => page.locator('input[name=days][value=' + value + ']');
+    for (const checkbox of await page.locator('input[name=days]').all()) await checkbox.uncheck();
+    await click('Guardar horario');
+    await see('Selecciona al menos un día laboral');
+    await day('MON').check();
+    await day('SAT').check();
+    await page.getByLabel('Inicio jornada').fill('07:20');
+    await page.getByLabel('Fin jornada').fill('07:20');
     await click('Guardar horario');
     await see('debe ser distinta');
-    await fields.nth(1).fill('16:40');
+    await page.getByLabel('Fin jornada').fill('16:40');
     await click('Guardar horario');
-    await see('Lun, Mar, Mié, Jue, Vie · 07:20–16:40');
+    await see('Lun, Sáb · 07:20–16:40');
+    assert.deepEqual((await site()).workingHoursJson.holidays, ['2026-01-01']);
     await page.reload();
-    await see('Lun, Mar, Mié, Jue, Vie · 07:20–16:40');
-    await see('Torre QA (11 pisos)');
-    await see('$1.473.000');
+    await building.click();
+    await page.locator('details[open]').getByText('Lun, Sáb · 07:20–16:40').waitFor();
+    await building.getByText('11 pisos').waitFor();
+    await fits('Building details');
     await action('Cambiar horario');
-    assert.equal(await fields.nth(0).inputValue(), '07:20');
-    assert.equal(await fields.nth(1).inputValue(), '16:40');
+    assert.deepEqual(await page.locator('input[name=days]:checked').evaluateAll(days => days.map(d => d.value)), ['MON', 'SAT']);
     await click('Cancelar');
+
+    await action('Registrar material');
+    await fits('New material');
+    await fill('QA-CEM', 'Cemento', 'kg', '14.5');
+    await click('Registrar entrada');
+    await see('14,5 kg en bodega');
+    await action('Registrar material');
+    await fill('QA-OTHER', 'Other draft', 'lt', '0.125');
+    const resource = page.locator('select[name=resourceId]');
+    await resource.selectOption({ label: 'QA-CEM · Cemento (kg)' });
+    assert.equal(await page.getByLabel('Cantidad recibida (kg)').inputValue(), '');
+    await page.getByLabel('Cantidad recibida (kg)').fill('10.5');
+    await resource.selectOption('');
+    assert.deepEqual(await fields.evaluateAll(inputs => inputs.map(i => i.value)), ['QA-OTHER','Other draft','lt','0.125']);
+    await resource.selectOption({ label: 'QA-CEM · Cemento (kg)' });
+    assert.equal(await page.getByLabel('Cantidad recibida (kg)').inputValue(), '10.5');
+    const stock = siteUrl + '/material-receipts';
+    const attempts = [];
+    const loseResponse = async route => {
+      const payload = route.request().postDataJSON();
+      attempts.push(payload);
+      if (attempts.length === 1) {
+        const accepted = await route.fetch();
+        assert.equal(accepted.status(), 201);
+        await route.fulfill({ status: 503, json: { message: 'QA response lost' } });
+      } else await route.continue();
+    };
+    await page.route(stock, loseResponse);
+    await click('Registrar entrada');
+    await see('Reintenta con los mismos datos');
+    await click('Registrar entrada');
+    await see('25 kg en bodega');
+    await page.unroute(stock, loseResponse);
+    assert.equal(attempts.length, 2);
+    assert.match(attempts[0].idempotencyKey, /^[a-f\d-]{36}$/);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.equal((await site()).stocks[0].availableQty, 25);
+
+    await action('Registrar material');
+    await resource.selectOption({ label: 'QA-CEM · Cemento (kg)' });
+    await page.getByLabel('Cantidad recibida (kg)').fill('0.001');
+    const rejectOnce = async route => {
+      attempts.push(route.request().postDataJSON());
+      await route.fulfill({ status: 400, json: { message: 'QA input rejected' } });
+    };
+    await page.route(stock, rejectOnce);
+    await click('Registrar entrada');
+    await see('QA input rejected');
+    await page.getByLabel('Cantidad recibida (kg)').fill('0.002');
+    await click('Registrar entrada');
+    await button('Registrar entrada').waitFor();
+    await page.unroute(stock, rejectOnce);
+    assert.equal(attempts.length, 4);
+    assert.notEqual(attempts[1].idempotencyKey, attempts[2].idempotencyKey);
+    assert.notEqual(attempts[2].idempotencyKey, attempts[3].idempotencyKey);
+    await click('Cancelar');
+
+    await click('Editar Torre QA');
+    const tower = siteUrl + '/buildings/' + (await site()).buildings[0].id;
+    await page.getByLabel('Pisos').fill('12');
+    await conflict(tower, { floors: 13 }, 'Guardar cambios');
+    assert.equal(await page.getByLabel('Pisos').inputValue(), '13');
+    await page.getByLabel('Nombre edificio').fill('Torre renovada');
+    await page.getByLabel('Pisos').fill('12');
+    await click('Guardar cambios');
+    await page.locator('summary').filter({ hasText: 'Torre renovada' }).getByText('12 pisos').waitFor();
+    await click('Eliminar Torre renovada');
+    await conflict(tower, { floors: 14 }, 'Eliminar edificio', false);
+    await click('Cancelar');
+    await click('Eliminar Torre renovada');
+    const failRefresh = route => route.fulfill({ status: 503, json: { message: 'QA refresh failure' } });
+    await page.route(api + 'projects', failRefresh, { times: 1 });
+    await click('Eliminar edificio');
+    await see('Edificio eliminado.');
+    await see('Se guardó el cambio');
+    assert.ok(await button('Nueva obra').isDisabled());
+    await click('Reintentar');
+    await button('Editar Torre renovada').waitFor({ state: 'hidden' });
+    assert.ok(await button('Nueva obra').isEnabled());
+    await page.reload();
+    await see('25 kg en bodega');
+    await see('$1.473.000');
+    assert.equal(await page.getByText('Torre renovada').count(), 0);
   }
 
   async function team() {
@@ -233,5 +380,5 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   await register();
   await projects();
   await team();
-  return 'Browser checks passed · cross-tab login, inbox recovery, 20 responsive views, member scope, registration, projects, buildings, working hours, team and assistant';
+  return 'Browser checks passed · cross-tab login, inbox recovery, 20 responsive views, member scope, registration, projects, buildings, receipts, workdays, team and assistant';
 }

@@ -32,6 +32,8 @@ class Fake extends EventEmitter {
     this.emit('message', group);
   }
   async getNumberId(to) {
+    // The dispatch walkthrough uses the seeded supplier on the isolated fake worker.
+    if (to === '56933330001') return { _serialized: 'qa-supplier@c.us' };
     return to === '56900000000' ? { _serialized: 'qa@c.us' } : null;
   }
   async sendMessage(id, text, opts) {

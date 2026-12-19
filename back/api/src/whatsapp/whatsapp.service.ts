@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -87,6 +88,8 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private redis: Redis;
   private outboundQueue: Queue<WaOutboundJob>;
   private outboundEvents: QueueEvents;
+  private dispatchTimer?: NodeJS.Timeout;
+  private recoveringDispatch = false;
   private inboundWorker: Worker<WaInboundJob>;
   private readonly modes = new TransportModes(process.env.WA_TRANSPORT);
 
@@ -281,8 +284,22 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     });
     this.outboundEvents = new QueueEvents(WA_QUEUES.OUTBOUND, { prefix, connection: { url: redisUrl } });
     this.outboundEvents.on('completed', ({ jobId }) => {
-      void this.recordSentMessage(jobId).catch(() => this.logger.warn('No se pudo guardar el mensaje enviado.'));
+      if (!jobId.startsWith('dispatch-')) {
+        void this.recordSentMessage(jobId).catch(() => this.logger.warn('No se pudo guardar el mensaje enviado.'));
+      }
     });
+    const onDispatch = ({ jobId }: { jobId: string }) => {
+      if (jobId.startsWith('dispatch-')) {
+        void this.syncDispatch(jobId).catch(() => this.logger.warn('No se pudo actualizar el despacho de WhatsApp.'));
+      }
+    };
+    this.outboundEvents.on('completed', onDispatch);
+    this.outboundEvents.on('failed', onDispatch);
+    // Queue events can be missed during startup, network loss or a failed transaction.
+    // Reconcile from provider evidence only. Never enqueue a second send.
+    void this.recoverDispatches();
+    this.dispatchTimer = setInterval(() => void this.recoverDispatches(), 30_000);
+    this.dispatchTimer.unref();
     this.inboundWorker = new Worker<WaInboundJob>(
       WA_QUEUES.INBOUND,
       job => this.handleInbound(job.data),
@@ -300,23 +317,90 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    clearInterval(this.dispatchTimer);
     await this.inboundWorker?.close();
     await this.outboundEvents?.close();
     await this.outboundQueue?.close();
     this.redis?.disconnect();
   }
 
+  private async recoverDispatches() {
+    if (this.recoveringDispatch) return;
+    this.recoveringDispatch = true;
+    try {
+      await this.outboundEvents.waitUntilReady();
+      const rows = await this.prisma.purchaseOrder.findMany({
+        where: {
+          tenant: { slug: this.config.tenantSlug },
+          dispatchWaStatus: { in: ['PENDING', 'UNKNOWN'] }, dispatchWaJobId: { not: null },
+        },
+        select: { dispatchWaJobId: true, dispatchWaStatus: true },
+      });
+      for (const row of rows) {
+        if (row.dispatchWaJobId) await this.syncDispatch(row.dispatchWaJobId, row.dispatchWaStatus === 'UNKNOWN')
+          .catch(() => this.logger.warn('No se pudo actualizar el despacho de WhatsApp.'));
+      }
+    } catch {
+      this.logger.warn('No se pudieron consultar los despachos pendientes.');
+    } finally {
+      this.recoveringDispatch = false;
+    }
+  }
+
+  private async syncDispatch(jobId: string, alreadyUnknown = false) {
+    const job = await this.outboundQueue.getJob(jobId);
+    if (job && (!job.data.projectId || job.name !== 'send-wa')) return;
+    const state = job ? await job.getState() : 'unknown';
+    if (job && state !== 'completed' && state !== 'failed' && state !== 'unknown' &&
+        Date.now() - job.timestamp < 15 * 60_000) return;
+    // Only the worker's exact pre-send errors permit another attempt. An expired
+    // job, stalled send or ambiguous provider error keeps the order claimed.
+    const beforeSend = job && state === 'failed' && [
+      'El número no está registrado en WhatsApp.',
+      'La sesión de WhatsApp ya no está conectada.',
+      'La sesión de WhatsApp cambió.',
+    ].includes(job.failedReason);
+    const status = state === 'completed' ? 'SENT' : beforeSend ? 'FAILED' : 'UNKNOWN';
+    if (alreadyUnknown && status === 'UNKNOWN') return;
+    await this.prisma.$transaction(async tx => {
+      const order = await tx.purchaseOrder.findUnique({
+        where: { dispatchWaJobId: jobId, tenant: { slug: this.config.tenantSlug } },
+        select: { id: true, tenantId: true, projectId: true },
+      });
+      if (!order || (job && (job.data.tenantId !== order.tenantId || job.data.projectId !== order.projectId))) return;
+      const { tenantId, projectId } = order;
+      const { count } = await tx.purchaseOrder.updateMany({
+        where: { id: order.id, tenantId, projectId, dispatchWaJobId: jobId,
+          dispatchWaStatus: status === 'UNKNOWN' ? 'PENDING' : { in: ['PENDING', 'UNKNOWN'] } },
+        data: { dispatchWaStatus: status, dispatchRequested: status !== 'FAILED' },
+      });
+      if (!count) return;
+      if (job && status === 'SENT') {
+        await this.saveSentMessage(tx, jobId, job.data, job.finishedOn);
+      }
+      await this.governance?.appendAuditEntry(tx, {
+        tenantId, projectId, actorUserId: job?.data.requestedByUserId,
+        action: 'DISPATCH_WHATSAPP_' + status, payload: { orderId: order.id, jobId },
+      });
+    });
+  }
+
   private async recordSentMessage(jobId: string) {
     const job = await this.outboundQueue.getJob(jobId);
     if (!job || job.name !== 'send-wa') return;
-    const { tenantId, projectId, sessionId, message, to } = job.data;
+    await this.saveSentMessage(this.prisma, jobId, job.data, job.finishedOn);
+  }
+
+  private async saveSentMessage(tx: Prisma.TransactionClient, jobId: string, data: WaOutboundJob, finishedOn?: number) {
+    const { tenantId, projectId, sessionId, message, to } = data;
     const channel = EventChannel.WHATSAPP_DM;
     const externalId = `out_${sessionId}_${jobId}`;
-    await this.prisma.siteEvent.upsert({
+    await tx.siteEvent.upsert({
       where: { tenantId_channel_externalId: { tenantId, channel, externalId } },
       update: {},
       create: {
         tenantId, projectId, channel, externalId,
+        capturedAt: finishedOn ? new Date(finishedOn) : undefined,
         senderRef: 'Destraba (Saliente)',
         senderName: `Destraba → +${to}`,
         rawText: message,
@@ -558,10 +642,19 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async getDispatchTransport(ctx: AuthUserContext) {
+    if (!this.canSend(ctx)) return null;
+    const transportMode = this.getTransportMode(ctx.tenantId);
+    if (transportMode === 'sim') return { transportMode, sessionId: undefined };
+    const state = await this.readStatus();
+    if (state?.status !== 'CONNECTED' || !state.sessionId) return null;
+    return { transportMode, sessionId: state.sessionId };
+  }
+
   async sendMessage(
     ctx: AuthUserContext,
     input: unknown,
-    opts?: { skipOperationalSignals?: boolean; forceSim?: boolean },
+    opts?: { skipOperationalSignals?: boolean; forceSim?: boolean; dispatchJobId?: string; dispatchSessionId?: string },
   ) {
     if (!this.canSend(ctx)) throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
     const transportMode = this.modes.forRequest(ctx.tenantId, input, opts?.forceSim);
@@ -637,12 +730,16 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     if (state?.status !== 'CONNECTED' || !state.sessionId) {
       throw new ServiceUnavailableException('WhatsApp no está conectado. Verifica el vínculo antes de enviar.');
     }
+    if (opts?.dispatchJobId && (opts.dispatchSessionId !== state.sessionId ||
+        this.getTransportMode(ctx.tenantId) !== transportMode)) {
+      throw new ConflictException('Cambió la conexión de WhatsApp. Vuelve a abrir la solicitud.');
+    }
     const job = await this.outboundQueue.add('send-wa', {
       ...parsed.data,
       tenantId: ctx.tenantId,
       sessionId: state.sessionId,
       requestedByUserId: ctx.userId,
-    }).catch(() => {
+    }, opts?.dispatchJobId ? { jobId: opts.dispatchJobId } : undefined).catch(() => {
       throw new QueueAcceptanceUnknown('No se pudo confirmar el envío a la cola de WhatsApp.');
     });
 

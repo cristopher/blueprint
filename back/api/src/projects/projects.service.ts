@@ -1,27 +1,33 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { DispatchRequestSchema, openOrder, previewVersion, supplierMessage } from './dispatch';
+import { QueueAcceptanceUnknown, WhatsappService } from '../whatsapp/whatsapp.service';
 import { z } from 'zod';
 import { validationError, onDuplicate } from '../common/validation';
-import { DEFAULT_WORKING_HOURS, WorkingHoursSchema } from '@destraba/shared';
+import { DEFAULT_WORKING_HOURS, WorkingHoursPatchSchema, WorkingHoursSchema } from '@destraba/shared';
 import { initializeBudget, Prisma } from '@destraba/database';
+import { GovernanceService } from '../governance/governance.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
 const CreateProjectSchema = z.object({
-  code: z.string().trim().min(2).max(20),
+  code: z.string().trim().toUpperCase().min(2).max(20),
   name: z.string().trim().min(2).max(120),
   location: z.string().optional(),
   siteFixedDailyClp: z.number().int().min(0).max(2147483647).default(1200000),
   workingHours: WorkingHoursSchema.optional(),
-});
+}).strict();
 
 const CreateBuildingSchema = z.object({
-  code: z.string().trim().min(2).max(20),
+  code: z.string().trim().toUpperCase().min(2).max(20),
   name: z.string().trim().min(2).max(80),
   floors: z.number().int().min(1).max(120).default(5),
-});
+}).strict();
 
 const MaterialReceiptSchema = z.object({
-  quantity: z.number().finite().positive().max(1_000_000_000)
+  idempotencyKey: z.string().uuid('usa un identificador válido').optional(),
+  quantity: z.number().finite().min(0.001).max(1_000_000_000)
     .multipleOf(0.001, 'usa hasta tres decimales'),
   material: z.discriminatedUnion('kind', [
     z.object({
@@ -34,34 +40,50 @@ const MaterialReceiptSchema = z.object({
   ]),
 }).strict();
 
-const DispatchRequestSchema = z.object({
-  expectedRemainingQty: z.number().finite().positive(),
+const RevisionSchema = z.object({
+  expectedUpdatedAt: z.string().datetime('usa la fecha de la última actualización').optional(),
 }).strict();
-
+const hasChanges = (changes: object) => Object.keys(changes).some(key => key !== 'expectedUpdatedAt');
 const UpdateProjectSchema = CreateProjectSchema.pick({ name: true, siteFixedDailyClp: true })
-  .partial().strict().refine(data => Object.keys(data).length > 0, 'Indica qué modificar.');
-const UpdateBuildingSchema = CreateBuildingSchema.partial().strict()
-  .refine(data => Object.keys(data).length > 0, 'Indica qué modificar.');
+  .partial().extend(RevisionSchema.shape).refine(hasChanges, 'Indica qué modificar.');
+const UpdateBuildingSchema = CreateBuildingSchema.partial().extend(RevisionSchema.shape)
+  .refine(hasChanges, 'Indica qué modificar.');
+const UpdateHoursSchema = WorkingHoursPatchSchema.extend(RevisionSchema.shape)
+  .refine(hasChanges, 'Indica qué modificar.');
 
-function onMissing(message: string) {
-  return (error: unknown): never => {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
-      throw new NotFoundException(message);
-    }
-    throw error;
-  };
+function checkRevision(current: Date, expected?: string) {
+  if (expected && current.getTime() !== Date.parse(expected)) {
+    throw new ConflictException('Los datos cambiaron. Actualiza la vista antes de guardar.');
+  }
 }
 
-function audit(ctx: AuthUserContext, projectId: string, action: string, payloadJson: Prisma.InputJsonObject) {
-  return {
-    tenantId: ctx.tenantId, projectId, actorUserId: ctx.userId, actorEmail: ctx.email,
-    action, payloadJson,
-  };
+function nextRevision(current: Date) {
+  return new Date(Math.max(Date.now(), current.getTime() + 1));
 }
 
 @Injectable()
 export class ProjectsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly whatsapp: WhatsappService,
+    private readonly governance: GovernanceService,
+  ) {}
+
+  private audit(tx: Prisma.TransactionClient, ctx: AuthUserContext, projectId: string, action: string, payload: Prisma.InputJsonObject) {
+    return this.governance.appendAuditEntry(tx, {
+      tenantId: ctx.tenantId, projectId, actorUserId: ctx.userId, actorEmail: ctx.email, action, payload,
+    });
+  }
+
+  // Serialize the read/modify/write and receipt replay checks per active site, across API replicas.
+  private async lockProject(tx: Prisma.TransactionClient, ctx: AuthUserContext, projectId: string) {
+    const [project] = await tx.$queryRaw<Array<{ updatedAt: Date; workingHoursJson: Prisma.JsonObject }>>`
+      SELECT "updatedAt", "workingHoursJson" FROM "Project"
+      WHERE "id" = ${projectId} AND "tenantId" = ${ctx.tenantId} AND status = 'ACTIVE'
+      FOR NO KEY UPDATE`;
+    if (!project) throw new NotFoundException('Obra no encontrada en tu constructora.');
+    return project;
+  }
 
   async list(ctx: AuthUserContext) {
     const isPortfolioRole =
@@ -107,7 +129,7 @@ export class ProjectsService {
       const p = await tx.project.create({
         data: {
           tenantId: ctx.tenantId,
-          code: parsed.data.code.toUpperCase(),
+          code: parsed.data.code,
           name: parsed.data.name,
           location: parsed.data.location,
           siteFixedDailyClp: parsed.data.siteFixedDailyClp,
@@ -117,16 +139,7 @@ export class ProjectsService {
 
       await initializeBudget(tx, p);
 
-      await tx.auditLog.create({
-        data: {
-          tenantId: ctx.tenantId,
-          projectId: p.id,
-          actorUserId: ctx.userId,
-          actorEmail: ctx.email,
-          action: 'PROJECT_CREATED',
-          payloadJson: { code: p.code, name: p.name },
-        },
-      });
+      await this.audit(tx, ctx, p.id, 'PROJECT_CREATED', { code: p.code, name: p.name, siteFixedDailyClp: p.siteFixedDailyClp });
 
       return p;
     });
@@ -137,13 +150,16 @@ export class ProjectsService {
   async updateProject(ctx: AuthUserContext, projectId: string, input: unknown) {
     const parsed = UpdateProjectSchema.safeParse(input);
     if (!parsed.success) throw validationError(parsed.error);
+    const { expectedUpdatedAt, ...changes } = parsed.data;
 
     return this.prisma.$transaction(async tx => {
+      const current = await this.lockProject(tx, ctx, projectId);
+      checkRevision(current.updatedAt, expectedUpdatedAt);
       const project = await tx.project.update({
         where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
-        data: parsed.data,
-      }).catch(onMissing('Obra no encontrada en tu constructora.'));
-      await tx.auditLog.create({ data: audit(ctx, projectId, 'PROJECT_UPDATED', parsed.data) });
+        data: { ...changes, updatedAt: nextRevision(current.updatedAt) },
+      });
+      await this.audit(tx, ctx, projectId, 'PROJECT_UPDATED', changes);
       return project;
     });
   }
@@ -154,53 +170,48 @@ export class ProjectsService {
       throw validationError(parsed.error);
     }
 
-    const project = await this.prisma.project.findFirst({
-      where: { id: projectId, tenantId: ctx.tenantId },
+    return this.prisma.$transaction(async tx => {
+      await this.lockProject(tx, ctx, projectId);
+      const building = await tx.projectBuilding.create({
+        data: { tenantId: ctx.tenantId, projectId, ...parsed.data },
+      }).catch(onDuplicate('Ya existe un edificio con ese código en esta obra.'));
+      await this.audit(tx, ctx, projectId, 'BUILDING_CREATED', { buildingId: building.id, ...parsed.data });
+      return building;
     });
-    if (!project) {
-      throw new NotFoundException('Obra no encontrada en tu constructora.');
-    }
-
-    return this.prisma.projectBuilding.create({
-      data: {
-        tenantId: ctx.tenantId,
-        projectId: project.id,
-        code: parsed.data.code.toUpperCase(),
-        name: parsed.data.name,
-        floors: parsed.data.floors,
-      },
-    }).catch(onDuplicate('Ya existe un edificio con ese código en esta obra.'));
   }
 
-  private buildingWhere(ctx: AuthUserContext, projectId: string, buildingId: string) {
-    return { id: buildingId, tenantId: ctx.tenantId, projectId, project: { status: 'ACTIVE' } };
+  private async findBuilding(tx: Prisma.TransactionClient, ctx: AuthUserContext, projectId: string,
+    buildingId: string, expectedUpdatedAt?: string) {
+    await this.lockProject(tx, ctx, projectId);
+    const where = { id: buildingId, tenantId: ctx.tenantId, projectId };
+    const current = await tx.projectBuilding.findFirst({ where, select: { updatedAt: true } });
+    if (!current) throw new NotFoundException('Edificio no encontrado en esta obra.');
+    checkRevision(current.updatedAt, expectedUpdatedAt);
+    return { where, updatedAt: current.updatedAt };
   }
 
   async updateBuilding(ctx: AuthUserContext, projectId: string, buildingId: string, input: unknown) {
     const parsed = UpdateBuildingSchema.safeParse(input);
     if (!parsed.success) throw validationError(parsed.error);
-    const data = parsed.data;
-    if (data.code) data.code = data.code.toUpperCase();
+    const { expectedUpdatedAt, ...changes } = parsed.data;
 
     return this.prisma.$transaction(async tx => {
+      const { where, updatedAt } = await this.findBuilding(tx, ctx, projectId, buildingId, expectedUpdatedAt);
       const building = await tx.projectBuilding.update({
-        where: this.buildingWhere(ctx, projectId, buildingId),
-        data,
-      }).catch(onMissing('Edificio no encontrado en esta obra.'))
-        .catch(onDuplicate('Ya existe un edificio con ese código en esta obra.'));
-      await tx.auditLog.create({ data: audit(ctx, projectId, 'BUILDING_UPDATED', { buildingId, ...data }) });
+        where, data: { ...changes, updatedAt: nextRevision(updatedAt) },
+      }).catch(onDuplicate('Ya existe un edificio con ese código en esta obra.'));
+      await this.audit(tx, ctx, projectId, 'BUILDING_UPDATED', { buildingId, ...changes });
       return building;
     });
   }
 
-  async deleteBuilding(ctx: AuthUserContext, projectId: string, buildingId: string) {
+  async deleteBuilding(ctx: AuthUserContext, projectId: string, buildingId: string, query: unknown = {}) {
+    const parsed = RevisionSchema.safeParse(query);
+    if (!parsed.success) throw validationError(parsed.error);
     return this.prisma.$transaction(async tx => {
-      const { code, name, floors } = await tx.projectBuilding.delete({
-        where: this.buildingWhere(ctx, projectId, buildingId),
-      }).catch(onMissing('Edificio no encontrado en esta obra.'));
-      await tx.auditLog.create({
-        data: audit(ctx, projectId, 'BUILDING_DELETED', { buildingId, code, name, floors }),
-      });
+      const { where } = await this.findBuilding(tx, ctx, projectId, buildingId, parsed.data.expectedUpdatedAt);
+      const { code, name, floors } = await tx.projectBuilding.delete({ where });
+      await this.audit(tx, ctx, projectId, 'BUILDING_DELETED', { buildingId, code, name, floors });
       return { ok: true };
     });
   }
@@ -208,15 +219,24 @@ export class ProjectsService {
   async receiveMaterial(ctx: AuthUserContext, projectId: string, input: unknown) {
     const parsed = MaterialReceiptSchema.safeParse(input);
     if (!parsed.success) throw validationError(parsed.error);
-    const { quantity, material } = parsed.data;
+    const { quantity, material, idempotencyKey } = parsed.data;
     const scope = { tenantId: ctx.tenantId, projectId };
 
     return this.prisma.$transaction(async tx => {
-      const project = await tx.project.findFirst({
-        where: { tenantId: ctx.tenantId, id: projectId, status: 'ACTIVE' },
-        select: { id: true },
-      });
-      if (!project) throw new NotFoundException('Obra no encontrada en tu constructora.');
+      await this.lockProject(tx, ctx, projectId);
+      if (idempotencyKey) {
+        const prior = await tx.auditLog.findFirst({
+          where: { ...scope, action: 'MATERIAL_RECEIVED', payloadJson: { path: ['idempotencyKey'], equals: idempotencyKey } },
+          select: { payloadJson: true },
+        });
+        if (prior) {
+          const saved = prior.payloadJson as Prisma.JsonObject;
+          if (saved.quantity !== quantity || !isDeepStrictEqual(saved.material, material)) {
+            throw new ConflictException('El identificador ya se usó para otra entrada de material.');
+          }
+          return saved.receipt;
+        }
+      }
 
       const resource = material.kind === 'new'
         ? await tx.resourceItem.create({
@@ -233,53 +253,109 @@ export class ProjectsService {
         create: { ...scope, resourceId, onHandQty: quantity, availableQty: quantity },
         update: { onHandQty: { increment: quantity }, availableQty: { increment: quantity }, syncedAt: new Date() },
       });
-      await tx.auditLog.create({
-        data: audit(ctx, projectId, 'MATERIAL_RECEIVED', { resourceId, sku: resource.sku, quantity, unit: resource.unit }),
+      const receipt = { ...stock, syncedAt: stock.syncedAt.toISOString() };
+      await this.audit(tx, ctx, projectId, 'MATERIAL_RECEIVED', {
+        resourceId, sku: resource.sku, quantity, unit: resource.unit,
+        ...(idempotencyKey && { idempotencyKey, material, receipt }),
       });
-      return stock;
+      return receipt;
     });
+  }
+
+  async dispatchPreview(ctx: AuthUserContext, projectId: string, orderId: string) {
+    const order = await openOrder(this.prisma, ctx.tenantId, projectId, orderId);
+    const { recipient, reason } = await supplierMessage(this.prisma, order);
+    if (!recipient) return { reason };
+    const state = await this.whatsapp.getDispatchTransport(ctx).catch(() => null);
+    if (!state) {
+      return { reason: 'WhatsApp no está conectado para esta constructora. Revisa el vínculo en WhatsApp.' };
+    }
+    return { recipient: {
+      ...recipient, transportMode: state.transportMode, previewVersion: previewVersion(order, recipient, state),
+    } };
   }
 
   async requestDispatch(ctx: AuthUserContext, projectId: string, orderId: string, input: unknown) {
     const parsed = DispatchRequestSchema.safeParse(input);
     if (!parsed.success) throw validationError(parsed.error);
+    const { expectedRemainingQty, whatsapp } = parsed.data;
     const scope = { id: orderId, tenantId: ctx.tenantId, projectId, project: { status: 'ACTIVE' } };
+    const simulated = whatsapp?.transportMode === 'sim';
+    const jobId = whatsapp && !simulated ? 'dispatch-' + randomUUID() : null;
+    const state = whatsapp ? await this.whatsapp.getDispatchTransport(ctx) : null;
 
-    return this.prisma.$transaction(async tx => {
-      const order = await tx.purchaseOrder.findFirst({ where: scope });
-      if (!order) throw new NotFoundException('Orden de compra no encontrada en esta obra.');
-
-      // Only one request may claim the exact open balance confirmed in the UI.
+    // Validate the snapshot and claim the order before contacting the provider.
+    const target = await this.prisma.$transaction(async tx => {
+      await this.lockProject(tx, ctx, projectId);
+      const order = await openOrder(tx, ctx.tenantId, projectId, orderId);
+      if (order.remainingQty !== expectedRemainingQty) throw new ConflictException('El saldo cambió. Actualiza la vista.');
+      if (whatsapp) {
+        // A concurrent directory edit must settle before we re-read the confirmed destination.
+        await tx.$queryRaw`SELECT id FROM "ExternalContact"
+          WHERE id = ${whatsapp.contactId} AND "tenantId" = ${ctx.tenantId}
+            AND ("projectId" = ${projectId} OR "projectId" IS NULL) FOR SHARE`;
+      }
+      const recipient = whatsapp ? (await supplierMessage(tx, order)).recipient : null;
+      if (whatsapp && (!recipient || !state || state.transportMode !== whatsapp.transportMode ||
+          this.whatsapp.getTransportMode(ctx.tenantId) !== whatsapp.transportMode ||
+          recipient.contactId !== whatsapp.contactId || recipient.phone !== whatsapp.phone ||
+          recipient.message !== whatsapp.message || previewVersion(order, recipient, state) !== whatsapp.previewVersion)) {
+        throw new ConflictException('Cambió el proveedor, la orden o la conexión de WhatsApp. Vuelve a abrir la solicitud.');
+      }
+      if (simulated) return recipient;
       const { count } = await tx.purchaseOrder.updateMany({
-        where: { ...scope, status: 'OPEN', dispatchRequested: false, remainingQty: parsed.data.expectedRemainingQty },
-        data: { dispatchRequested: true },
+        where: {
+          ...scope, status: 'OPEN', dispatchRequested: false, remainingQty: expectedRemainingQty,
+          dispatchWaJobId: order.dispatchWaJobId, supplierName: order.supplierName,
+          resourceId: order.resourceId, poNumber: order.poNumber,
+        },
+        data: { dispatchRequested: true, dispatchWaJobId: jobId, dispatchWaStatus: jobId ? 'PENDING' : null },
       });
       if (!count) throw new ConflictException('La orden cambió o el despacho ya se solicitó. Actualiza la vista.');
-      await tx.auditLog.create({
-        data: audit(ctx, projectId, 'DISPATCH_REQUESTED', {
-          orderId, poNumber: order.poNumber, quantity: parsed.data.expectedRemainingQty,
-        }),
+      await this.audit(tx, ctx, projectId, 'DISPATCH_REQUESTED', {
+        orderId, poNumber: order.poNumber, quantity: expectedRemainingQty,
+        ...(recipient ? { jobId, contactId: recipient.contactId } : {}),
       });
-      return { ok: true };
+      return recipient;
     });
+    if (!target || !whatsapp) return { ok: true, status: 'INTERNAL' };
+    try {
+      await this.whatsapp.sendMessage(ctx, {
+        projectId, to: target.phone, message: target.message, transportMode: whatsapp.transportMode,
+      }, { dispatchJobId: jobId ?? undefined, dispatchSessionId: state?.sessionId });
+      return { ok: true, status: simulated ? 'SIMULATED' : 'PENDING' };
+    } catch (err) {
+      if (!jobId) throw err;
+      const uncertain = err instanceof QueueAcceptanceUnknown;
+      const status = uncertain ? 'UNKNOWN' : 'FAILED';
+      await this.prisma.$transaction(async tx => {
+        const { count } = await tx.purchaseOrder.updateMany({
+          where: { id: orderId, tenantId: ctx.tenantId, projectId, dispatchWaJobId: jobId, dispatchWaStatus: 'PENDING' },
+          data: { dispatchRequested: uncertain, dispatchWaStatus: status },
+        });
+        if (count) await this.audit(tx, ctx, projectId, 'DISPATCH_WHATSAPP_' + status, { orderId, jobId });
+      });
+      if (uncertain) return { ok: false, status: 'UNKNOWN' };
+      throw err;
+    }
   }
 
   async updateWorkingHours(ctx: AuthUserContext, projectId: string, input: unknown) {
-    const parsed = WorkingHoursSchema.safeParse(input);
-    if (!parsed.success) {
-      throw validationError(parsed.error);
-    }
+    const parsed = UpdateHoursSchema.safeParse(input);
+    if (!parsed.success) throw validationError(parsed.error);
+    const { expectedUpdatedAt, ...changes } = parsed.data;
 
-    const project = await this.prisma.project.findFirst({
-      where: { id: projectId, tenantId: ctx.tenantId },
-    });
-    if (!project) {
-      throw new NotFoundException('Obra no encontrada en tu constructora.');
-    }
-
-    return this.prisma.project.update({
-      where: { id: project.id },
-      data: { workingHoursJson: parsed.data },
+    return this.prisma.$transaction(async tx => {
+      const current = await this.lockProject(tx, ctx, projectId);
+      checkRevision(current.updatedAt, expectedUpdatedAt);
+      const hours = WorkingHoursSchema.safeParse({ ...current.workingHoursJson, ...changes });
+      if (!hours.success) throw validationError(hours.error);
+      const project = await tx.project.update({
+        where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
+        data: { workingHoursJson: hours.data, updatedAt: nextRevision(current.updatedAt) },
+      });
+      await this.audit(tx, ctx, projectId, 'WORKING_HOURS_UPDATED', hours.data);
+      return project;
     });
   }
 }

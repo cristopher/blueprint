@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+export default async function workspaceQA(page, origin) {
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const api = origin + '/api/v1/';
+  assert.equal((await (await page.request.get(api + 'health')).json()).demo, true);
+  const slug = 'refresh-' + randomUUID().slice(0, 8);
+  const email = slug + '@example.test';
+  const password = 'QA-Demo-2026!';
+  const signup = await page.request.post(api + 'auth/register-tenant', {
+    data: { companyName: 'Prueba Carga', companySlug: slug, fullName: 'QA Editor',
+      initialProjectName: 'Obra Inicial', email, password },
+  });
+  assert.equal(signup.status(), 201);
+  page.setDefaultTimeout(8000);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const navigate = name => page.getByRole('link', { name, exact: true }).click();
+  const heading = page.locator('main h3');
+  const afterRender = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.goto(origin);
+  await page.getByText('Cuentas de prueba').waitFor();
+  await page.locator('form input[type=email]').fill(email);
+  await page.locator('form input[type=password]').fill(password);
+  await click('Entrar a mi constructora');
+  await page.getByRole('heading', { name: 'Obra Inicial' }).waitFor();
+
+  for (const status of [200, 503]) {
+    await navigate('Consultas rápidas');
+    const endpoint = api + 'projects';
+    const release = Promise.withResolvers();
+    const captured = Promise.withResolvers();
+    // Delay the navigation read until the edit and its own refresh have both completed.
+    await page.route(endpoint, async route => {
+      const response = await route.fetch();
+      captured.resolve(response.status());
+      await release.promise;
+      await route.fulfill(status === 200 ? { response } : { status, json: { message: 'QA outage' } });
+    }, { times: 1 });
+    try {
+      const requested = page.waitForRequest(endpoint);
+      await navigate('Obras y Edificios');
+      await requested;
+      assert.equal(await captured.promise, 200);
+      const name = 'Obra guardada ' + status;
+      await click('Editar obra');
+      await page.locator('form input[name=name]').fill(name);
+      await click('Guardar cambios');
+      await page.getByRole('heading', { name, exact: true }).waitFor();
+      const delayed = page.waitForResponse(endpoint);
+      release.resolve();
+      await (await delayed).finished();
+      await afterRender();
+      assert.equal(await heading.innerText(), name);
+      assert.equal(await page.getByText('No pudimos cargar las obras.').count(), 0);
+    } finally {
+      release.resolve();
+    }
+  }
+  // Legacy installations can have a partial schedule until the first edit.
+  await page.route(api + 'projects', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json[0].workingHoursJson = { start: '07:45' };
+    await route.fulfill({ response, json });
+  }, { times: 1 });
+  await page.reload();
+  await page.getByRole('heading', { name: 'Obra guardada 503' }).waitFor();
+  await page.locator('summary').first().click();
+  await page.locator('details[open] dd').filter({ hasText: '07:45–18:00' }).waitFor();
+  await click('Cambiar horario');
+  assert.deepEqual(await page.locator('input[name=days]:checked').evaluateAll(nodes => nodes.map(n => n.value)),
+    ['MON', 'TUE', 'WED', 'THU', 'FRI']);
+  assert.equal(await page.locator('input[name=start]').inputValue(), '07:45');
+  assert.equal(await page.locator('input[name=end]').inputValue(), '18:00');
+  const patch = page.waitForRequest(r => r.url().endsWith('/working-hours') && r.method() === 'PATCH');
+  await click('Guardar horario');
+  const payload = (await patch).postDataJSON();
+  assert.deepEqual(Object.keys(payload).sort(), ['days', 'end', 'expectedUpdatedAt', 'start']);
+  await page.getByText('Horario laboral de la obra actualizado.').waitFor();
+
+  // A failed identity check must discard even a successful parallel project read.
+  const identity = Promise.withResolvers();
+  await page.route(api + 'auth/me', async route => {
+    await identity.promise;
+    await route.fulfill({ status: 403, json: { message: 'QA expired identity' } });
+  }, { times: 1 });
+  try {
+    const [projects, users] = await Promise.all([
+      page.waitForResponse(api + 'projects'), page.waitForResponse(api + 'users'), page.reload(),
+    ]);
+    assert.equal((await projects.json())[0].name, 'Obra guardada 503');
+    await users.finished();
+    await afterRender();
+  } finally {
+    identity.resolve();
+  }
+  await page.getByText('Cuentas de prueba').waitFor();
+  await page.route(api + 'projects', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await page.getByRole('button', { name: /admin@litoral.cl/ }).click();
+  await click('Entrar a mi constructora');
+  await page.getByText('No pudimos cargar las obras.').waitFor();
+  assert.equal(await heading.count(), 0);
+  await click('Reintentar');
+  await page.getByRole('heading', { name: 'Obra Puerto' }).waitFor();
+  return 'Workspace checks passed · delayed responses, partial legacy schedules and account isolation after failed refresh';
+}

@@ -11,6 +11,7 @@ const labels: Record<string, string> = {
   holidays: 'Feriados', days: 'Días laborales',
   sku: 'Código de material', unit: 'Unidad', quantity: 'Cantidad', resourceId: 'Material',
   expectedRemainingQty: 'Saldo de la orden',
+  expectedUpdatedAt: 'Fecha de actualización', idempotencyKey: 'Identificador de entrada',
 };
 
 export function validationError(error: ZodError) {
@@ -29,6 +30,8 @@ export function validationMessages(error: ZodError) {
       message = 'valor inválido';
     } else if (issue.code === 'invalid_string' && issue.validation === 'email') {
       message = 'ingresa una dirección válida';
+    } else if (issue.code === 'unrecognized_keys') {
+      message = 'hay campos no permitidos';
     }
     return label + ' — ' + message;
   });

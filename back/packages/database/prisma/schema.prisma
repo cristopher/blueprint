@@ -269,6 +269,8 @@ model PurchaseOrder {
   dispatchedQty     Float     @default(0)
   remainingQty      Float
   dispatchRequested Boolean   @default(false)
+  dispatchWaJobId   String?   @unique
+  dispatchWaStatus  String?
   promisedDate      DateTime?
   status            String    @default("OPEN")
   createdAt         DateTime  @default(now())

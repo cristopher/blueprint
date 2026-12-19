@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   NavLink,
   Navigate,
@@ -149,6 +149,8 @@ export function App() {
   const path = location.pathname;
   const activeTab = resolveActiveTab(path);
   const userId = user?.id ?? null;
+  const previousTab = useRef(activeTab);
+  const workspaceVersion = useRef(0);
 
   // Scroll to top on pathname change
   useEffect(() => {
@@ -208,32 +210,44 @@ export function App() {
     [routerNavigate],
   );
 
-  const loadWorkspaceData = useCallback(async () => {
+  // Navigation, order polling and post-save refreshes may complete out of order.
+  const loadWorkspaceData = useCallback(async (refreshIdentity = true) => {
+    const version = ++workspaceVersion.current;
     setWorkspace('loading');
     try {
-      const [p, u] = await Promise.all([api.listProjects(), api.listUsers()]);
+      const [p, u, me] = await Promise.all([
+        api.listProjects(), api.listUsers(), refreshIdentity ? api.me() : undefined,
+      ]);
+      if (version !== workspaceVersion.current) return;
+      if (me) setUser(me);
       setProjects(p);
       setUsers(u);
       setWorkspace('ready');
     } catch (error) {
+      if (version !== workspaceVersion.current) return;
       setWorkspace('error');
       throw error;
     }
   }, []);
 
   useEffect(() => {
-    if (!userId || !['users','projects'].includes(activeTab)) return;
-    let active = true;
-    Promise.all([api.me(), api.listProjects(), api.listUsers()]).then(([me, p, u]) => {
-      if (!active) return;
-      setUser(me);
-      setProjects(p);
-      setUsers(u);
-    }).catch(() => { if (active) setWorkspace('error'); });
-    return () => { active = false; };
-  }, [userId, activeTab]);
+    const changed = previousTab.current !== activeTab;
+    previousTab.current = activeTab;
+    if (userId && changed && ['users', 'projects'].includes(activeTab)) {
+      void loadWorkspaceData().catch(() => undefined);
+    }
+  }, [userId, activeTab, loadWorkspaceData]);
 
-  // async-parallel: start me, projects, and users in parallel when token is present
+  const clearWorkspace = useCallback(() => {
+    ++workspaceVersion.current;
+    clearTokens();
+    setUser(null);
+    setProjects([]);
+    setUsers([]);
+    setWorkspace('loading');
+  }, []);
+
+  // Start identity and workspace reads in parallel when a token is present.
   useEffect(() => {
     if (!getAccessToken()) {
       setCheckingAuth(false);
@@ -241,28 +255,14 @@ export function App() {
     }
 
     let cancelled = false;
-    const mePromise = api.me();
-    const workspacePromise = Promise.all([api.listProjects(), api.listUsers()]);
-
-    mePromise
-      .then(async (me) => {
+    Promise.all([api.me(), loadWorkspaceData(false).catch(() => undefined)])
+      .then(([me]) => {
         if (cancelled) return;
         setUser(me);
-        try {
-          const [p, u] = await workspacePromise;
-          if (cancelled) return;
-          setProjects(p);
-          setUsers(u);
-          setWorkspace('ready');
-        } catch {
-          if (!cancelled) setWorkspace('error');
-        }
       })
       .catch(() => {
-        workspacePromise.catch(() => undefined);
-        if (cancelled) return;
-        clearTokens();
-        setUser(null);
+        // Project data may have arrived before the session check failed.
+        if (!cancelled) clearWorkspace();
       })
       .finally(() => {
         if (!cancelled) setCheckingAuth(false);
@@ -270,25 +270,23 @@ export function App() {
 
     return () => {
       cancelled = true;
+      ++workspaceVersion.current;
     };
-  }, []);
+  }, [clearWorkspace, loadWorkspaceData]);
 
   const handleLoginSuccess = useCallback(
     async (loggedUser: AuthUser) => {
       setUser(loggedUser);
-      await loadWorkspaceData().catch(() => undefined);
+      await loadWorkspaceData(false).catch(() => undefined);
     },
     [loadWorkspaceData],
   );
 
   const handleLogout = useCallback(async () => {
     await api.logout().catch(() => undefined);
-    clearTokens();
-    setUser(null);
-    setProjects([]);
-    setUsers([]);
+    clearWorkspace();
     routerNavigate('/', { replace: true });
-  }, [routerNavigate]);
+  }, [clearWorkspace, routerNavigate]);
 
   if (checkingAuth) {
     return AUTH_LOADING_FALLBACK;

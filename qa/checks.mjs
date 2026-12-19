@@ -206,6 +206,9 @@ check('Project edits persist without changing accounts', edited.name === 'QA Ren
   edited.siteFixedDailyClp === 853000 && edited.budgetAccounts.length === 7);
 const zeroCost = await patch('Reset daily cost only', path, a, { siteFixedDailyClp: 0 });
 check('Zero is valid and name is preserved', zeroCost.siteFixedDailyClp === 0 && zeroCost.name === edited.name);
+await patch('Stale project edit preserves newer daily cost', path, ops,
+  { ...projectEdit, expectedUpdatedAt: edited.updatedAt }, 409);
+await patch('Project revision alone is not an edit', path, ops, { expectedUpdatedAt: zeroCost.updatedAt }, 400);
 
 const towerPath = path + '/buildings/' + tower.id;
 const towerEdit = { code: ' dos ', name: 'Torre Dos', floors: 9 };
@@ -218,6 +221,8 @@ for (const [desc, url, user, status] of [
 }
 await patch('Reject invalid floor count', towerPath, a, { floors: 0 }, 400);
 await patch('Edit building', towerPath, a, towerEdit);
+await post('Cannot delete an edited building using an old confirmation',
+  towerPath + '?expectedUpdatedAt=' + encodeURIComponent(tower.updatedAt), ops, null, 409, 'DELETE');
 const sibling = await post('Reuse former code', path + '/buildings', ops, building, 201);
 await patch('Duplicate code on edit', towerPath, ops, { code: ' uno ' }, 409);
 const readBuildings = async () => (await get('projects', a)).find(p => p.id === project.id).buildings;
@@ -258,12 +263,20 @@ check(
 await patch('Select weekend workdays', path + '/working-hours', ops, { ...schedule, days: ['SAT', 'SUN'] });
 const weekend = (await get('projects', a)).find(p => p.id === project.id).workingHoursJson;
 check('Persist workdays and holidays', weekend.days.join() === 'SAT,SUN' && weekend.holidays[0] === '2026-12-25');
+await patch('An empty patch cannot reset a schedule', path + '/working-hours', ops, {}, 400);
+await patch('A misspelled schedule field cannot reset a schedule', path + '/working-hours', ops, { starts: '06:00' }, 400);
+await patch('Check a partial edit against the saved end', path + '/working-hours', ops, { start: weekend.end }, 400);
+const changed = await patch('Change start only', path + '/working-hours', ops, { start: '06:00' });
+check('A start edit leaves days, holidays, timezone and end unchanged',
+  changed.workingHoursJson.start === '06:00' && changed.workingHoursJson.end === weekend.end &&
+  changed.workingHoursJson.days.join() === 'SAT,SUN' && changed.workingHoursJson.timezone === weekend.timezone &&
+  changed.workingHoursJson.holidays[0] === '2026-12-25');
 
 const receipts = path + '/material-receipts';
 const receipt = { quantity: 2.75, material: { kind: 'new', sku: ' cem ', name: 'Cemento', unit: 'kg' } };
 await post('Member cannot record material', receipts, m, receipt, 403);
 await post('Foreign tenant cannot record material', receipts, b, receipt, 404);
-for (const quantity of [0, -2, 0.0001]) {
+for (const quantity of [0, -2, 0.0001, 1e-8, 1e-10]) {
   await post('Reject invalid material quantity ' + quantity, receipts, ops, { ...receipt, quantity }, 400);
 }
 const stock = await post('Receive new material', receipts, ops, receipt, 201);

@@ -45,9 +45,11 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
   * `POST /api/v1/projects/:id/buildings` (`1 Obra → N Edificios` compartiendo presupuesto, bodega y órdenes de compra).
   * `PATCH /api/v1/projects/:id` cambia el nombre y el gasto fijo diario en CLP. Las versiones publicadas de planificación mantienen su gasto histórico.
   * `PATCH /api/v1/projects/:id/buildings/:buildingId` cambia código, nombre o pisos (1 a 120). `DELETE` en la misma ruta elimina el edificio y conserva presupuesto, bodega y órdenes de la obra.
-  * `PATCH /api/v1/projects/:id/working-hours` permite seleccionar de uno a siete días distintos y el inicio y fin de la jornada.
-  * `POST /api/v1/projects/:id/material-receipts` registra una entrada positiva de hasta tres decimales. Permite crear un material con código, nombre y unidad o elegir uno existente de la obra. Suma la cantidad al stock físico y disponible y conserva las reservas.
-  * `PATCH /api/v1/projects/:id/purchase-orders/:orderId/dispatch-request` registra la solicitud interna por el saldo confirmado (`expectedRemainingQty`) de una orden abierta. No envía mensajes al proveedor ni cambia las cantidades despachadas o en bodega. Ambas operaciones de bodega se auditan.
+  * `PATCH /api/v1/projects/:id/working-hours` permite seleccionar de uno a siete días distintos y el inicio y fin de la jornada. Conserva los campos omitidos, incluidos los feriados y la zona horaria.
+  * El editor envía `expectedUpdatedAt` con el último `updatedAt` de la obra o del edificio en los cambios de datos y horario. Al eliminar un edificio se envía en la URL. Si otra persona guardó cambios, la API devuelve 409 para que revises la versión actual.
+  * `POST /api/v1/projects/:id/material-receipts` registra una entrada positiva de hasta tres decimales. Permite crear un material con código, nombre y unidad o elegir uno existente de la obra. Suma la cantidad al stock físico y disponible y conserva las reservas. Si se pierde la respuesta, repite la misma solicitud con el mismo `idempotencyKey` (UUID) para recuperar el comprobante sin sumar dos veces.
+  * `GET /api/v1/projects/:id/purchase-orders/:orderId/dispatch-preview` devuelve el contacto, número, texto, modo y versión de la vista previa de WhatsApp o el motivo por el que no está disponible.
+  * `PATCH /api/v1/projects/:id/purchase-orders/:orderId/dispatch-request` registra la solicitud por el saldo confirmado (`expectedRemainingQty`). Con `whatsapp` se validan `contactId`, `phone`, `message`, `transportMode` y `previewVersion` contra la vista previa. Sin ese objeto se conserva el registro interno. Ninguna opción modifica el stock ni el saldo de la orden.
 * **Conexión IA con Vercel AI SDK + OpenAI (`back/api/src/ai/`):**
   * Usa `ai` + `@ai-sdk/openai` (`OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` opcional).
   * `GET /api/v1/ai/status` — estado de configuración de OpenAI.
@@ -63,13 +65,22 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 
 ### Frontend (`front/`)
 * **Login y creación de constructora:** acceso con correo/contraseña, registro de nueva constructora y accesos rápidos a cuentas de prueba.
-* **Obras y Edificios:** visualización de obras del tenant, edificios compartidos, bodega, órdenes de compra, alta y edición de obras y edificios, eliminación de edificios con confirmación, edición de días y horas, ingreso de materiales y solicitudes internas de despacho. Al desplegar un edificio se ven sus datos y la jornada de su obra. Solo administración de constructora y gerencia de operaciones pueden realizar estos cambios.
+* **Obras y Edificios:** visualización de obras del tenant, edificios compartidos, bodega, órdenes de compra, alta y edición de obras y edificios, eliminación de edificios con confirmación, edición de días y horas, ingreso de materiales y solicitudes de despacho por WhatsApp o con registro interno. Al desplegar un edificio se ven sus datos y la jornada de su obra. Solo administración de constructora y gerencia de operaciones pueden realizar estos cambios.
 * **Equipo y permisos:** listado de usuarios de la constructora, alta de usuarios y cambio de roles según permisos.
 * **WhatsApp de obra:** estado en vivo, render del código QR escaneable, envío de mensajes de prueba y bandeja de mensajes recibidos.
 * **Consultas rápidas:** consulta a las obras del tenant y probador de clasificación de avisos de terreno conectados al backend IA.
 * **Planificación (D04)** con portafolio, carta Gantt, versiones publicadas y simulación de decisiones.
 
 ---
+
+## Solicitar despacho por WhatsApp
+
+1. En **Contactos**, vincula un proveedor activo con teléfono internacional. El nombre del proveedor en el ERP (o la empresa si no hay nombre ERP) debe coincidir con el de la orden. Se da prioridad a los contactos de la obra. Ante coincidencias ambiguas, corrige el directorio antes de enviar.
+2. En **Obras y Edificios → Solicitar despacho**, revisa el saldo. Elige **Solo registro interno** para dejar constancia y contactar al proveedor por separado. Para enviar un mensaje, elige **Enviar por WhatsApp al proveedor** y revisa el contacto, el número y el texto. **Confirmar y enviar WhatsApp** inicia el envío inmediato, incluso fuera del horario laboral.
+3. **WhatsApp enviado** indica que el canal aceptó el mensaje. La fecha y la cantidad siguen pendientes de confirmación del proveedor. Consulta las respuestas en **WhatsApp**. Si falla el envío, revisa el contacto y la conexión antes de reintentar. Si el resultado es incierto, verifica el chat para evitar duplicados.
+4. **Simular WhatsApp** conserva la orden pendiente y no contacta al proveedor. La plantilla de **Automatizaciones** para órdenes sin despacho o atrasadas gestiona el seguimiento por separado. El envío directo no ejecuta la plantilla ni inicia llamadas.
+
+La migración `0006_dispatch_whatsapp` guarda el estado y el identificador del envío en la orden. Si ya se aplicó `0007_mission_delivery`, ejecuta igualmente `npm run db:migrate` en `back/`. Al reiniciar, la API consulta el resultado de los envíos pendientes sin volver a enviarlos. Para comprobar el flujo con un proveedor ficticio, consulta las [pruebas de regresión](qa/README.md).
 
 ## Planificación con datos de obra (D03)
 

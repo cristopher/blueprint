@@ -10,7 +10,10 @@ const browser = await chromium.launch();
 try {
   const directory = await mkdtemp(join(tmpdir(), 'destraba-qa-'));
   process.env.QA_SCREENSHOT = join(directory, 'publication.png');
-  for (const suite of ['browser', 'd03-browser', 'd04', 'weekly-browser', 'automation-editor', 'communications-browser']) {
+  for (const suite of [
+    'browser', 'workspace-browser', 'd03-browser', 'd04', 'weekly-browser', 'automation-editor',
+    'communications-browser', 'dispatch-browser',
+  ]) {
     console.log('Running ' + suite);
     const context = await browser.newContext();
     try {
