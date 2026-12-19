@@ -6,6 +6,7 @@ COPY package.json package-lock.json tsconfig.json vite.config.ts index.html ./
 RUN npm ci
 
 COPY src ./src
+COPY --from=shared / /back/packages/shared/src/
 
 ARG VITE_API_URL=/api/v1
 ENV VITE_API_URL=$VITE_API_URL

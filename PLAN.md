@@ -198,7 +198,7 @@ Las dependencias de cada ficha son condiciones de inicio. Sus casillas se suman 
 
 **Depende de** D01 · **Responsable** planificación y finanzas · **Archivos** `shared/planning/cpm.ts`, `shared/finance/money.ts`, `shared/finance/scenario.ts`.
 
-- [ ] Escribir pruebas independientes de la tabla de la sección 2. Ejemplos de aserciones para `schedule(input: PlanInput): Schedule` y `simulate(input: ScenarioInput): Scenario`.
+- [x] Escribir pruebas independientes de la tabla de la sección 2. Ejemplos de aserciones para `schedule(input: PlanInput): Schedule` y `simulate(input: ScenarioInput): Scenario`.
 
 ```ts
 expect(schedule(base).criticalWbs).toEqual(['A', 'B', 'D'])
@@ -209,10 +209,12 @@ expect(simulate(expreso).projectedBenefitClp).toBe('2000000')
 expect(simulate(expreso).totalUf).toBe('40.00')
 ```
 
-- [ ] Implementar las dos pasadas CPM y los cálculos de sección 3 como funciones puras. No modificar las entradas. Devolver por partida las razones del cambio y las dependencias bloqueantes.
-- [ ] Probar dos rutas críticas empatadas, ciclo, partida ya terminada, recuperación mayor al atraso, tasa ausente, opción más cara que esperar y cruce de mes. Rechazar recuperaciones imposibles.
+- [x] Implementar las dos pasadas CPM y los cálculos de sección 3 como funciones puras. No modificar las entradas. Devolver por partida las razones del cambio y las dependencias bloqueantes.
+- [x] Probar dos rutas críticas empatadas, ciclo, partida ya terminada, recuperación mayor al atraso, tasa ausente, opción más cara que esperar y cruce de mes. Rechazar recuperaciones imposibles.
 
 **Aceptación** · Se reproduce cada fin y monto del ejemplo sin HTTP, base de datos ni IA. Variar la duración de C en un día adicional a su holgura desplaza el fin exactamente un día.
+
+**Verificación** · [Ejemplo ejecutable y contratos](README.md#probar-el-motor-de-planificación-y-costos) en el espacio npm existente. Desde `back/`, ejecutar `npm run build --workspace=@destraba/shared && node --test test/d02-*.test.cjs`.
 
 ### D03 · Persistencia y alcance por empresa y obra
 
@@ -228,11 +230,13 @@ expect(simulate(expreso).totalUf).toBe('40.00')
 
 **Depende de** D02 · **Responsable** interfaz de cliente · **Archivos** `web/portfolio/Portfolio.tsx`, `web/project/Project.tsx`, `web/decisions/Simulator.tsx`, `web/assistant/Thread.tsx`, `web/data/client.ts`, `packages/ui/src/`.
 
-- [ ] Definir `Client` con operaciones de lectura, revisión, simulación, resolución y consulta de D08–D10. En esta ficha usar las firmas acordadas en D01. Montar una implementación local sobre D01 y D02 con distintivo «Datos simulados».
-- [ ] Crear `/portafolio` ordenado por exposición y `/obras/:id` con último día base, vigente y previsto, días extra, CLP/UF, siete cuentas, barras Gantt comparables, restricciones, fuente, dueño y corte. Mostrar «Sin datos» donde corresponda.
-- [ ] Crear `/obras/:id/decisiones/:decisionId` con comparación antes/después, costos editables, supuestos y botones de aprobar o rechazar por permiso. Agregar consulta con citas navegables y seguimiento de tareas.
+- [x] Definir `Client` con operaciones de lectura, revisión, simulación, resolución y consulta de D08–D10. En esta ficha usar las firmas acordadas en D01. Montar una implementación local sobre D01 y D02 con distintivo «Datos simulados».
+- [x] Crear `/portafolio` ordenado por exposición y `/obras/:id` con último día base, vigente y previsto, días extra, CLP/UF, siete cuentas, barras Gantt comparables, restricciones, fuente, dueño y corte. Mostrar «Sin datos» donde corresponda.
+- [x] Crear `/obras/:id/decisiones/:decisionId` con comparación antes/después, costos editables, supuestos y botones de aprobar o rechazar por permiso. Agregar consulta con citas navegables y seguimiento de tareas.
 
 **Aceptación** · En móvil y escritorio cambiar B por C actualiza fechas y montos con el motor real. Se puede llegar por teclado desde la alerta al cálculo, identificar la fuente y volver. La criticidad se entiende sin depender del color.
+
+**Verificación** · [Recorrido D04](README.md#recorrido-de-planificación), [pruebas del cliente](front/test/d04.test.mjs) y [pruebas de navegador](qa/d04.mjs). Se probó el sitio compilado con datos simulados y permisos de las cuentas de demostración.
 
 ### D05 · Transacción, bitácora y entrega confiable
 

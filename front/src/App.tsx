@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  ChartGantt,
   Users,
   Search,
   LogOut,
@@ -19,11 +20,14 @@ import { ProjectsPanel } from './components/ProjectsPanel';
 import { UsersPanel } from './components/UsersPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { DevTestPage } from './components/DevTestPage';
+import { LocalClient } from './planning/client';
+import { Planning } from './planning/Planning';
 
-type NavTab = 'projects' | 'users' | 'assistant';
+type NavTab = 'projects' | 'planning' | 'users' | 'assistant';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Building2 }> = [
   { id: 'projects', label: 'Obras y Edificios', icon: Building2 },
+  { id: 'planning', label: 'Planificación', icon: ChartGantt },
   { id: 'users', label: 'Equipo y permisos', icon: Users },
   { id: 'assistant', label: 'Consultas rápidas', icon: Search },
 ];
@@ -33,30 +37,44 @@ function isDevTestPath(pathname: string): boolean {
 }
 
 export function App() {
-  const [pathname, setPathname] = useState(() => window.location.pathname);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState<NavTab>('projects');
+  const [path, setPath] = useState(window.location.pathname);
+  const [tab, setTab] = useState<NavTab>('projects');
+  const activeTab = /^\/(portafolio|obras)(\/|$)/.test(path) ? 'planning' : tab;
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [users, setUsers] = useState<TenantUserItem[]>([]);
+  const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
+  const planning = useMemo(() => user && new LocalClient(user, projects), [user, projects]);
+
+  function navigate(next: string, section: NavTab = 'projects') {
+    if (next !== window.location.pathname) history.pushState({ section }, '', next);
+    else history.replaceState({ section }, '', next);
+    setTab(section);
+    setPath(next);
+    window.scrollTo(0, 0);
+  }
 
   useEffect(() => {
-    const onPopState = () => setPathname(window.location.pathname);
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  const navigate = useCallback((to: string) => {
-    if (window.location.pathname !== to) {
-      window.history.pushState({}, '', to);
-    }
-    setPathname(to);
+    const back = () => {
+      setPath(window.location.pathname);
+      setTab(history.state?.section ?? 'projects');
+    };
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
   }, []);
 
   const loadWorkspaceData = useCallback(async () => {
-    const [p, u] = await Promise.all([api.listProjects(), api.listUsers()]);
-    setProjects(p);
-    setUsers(u);
+    setWorkspace('loading');
+    try {
+      const [p, u] = await Promise.all([api.listProjects(), api.listUsers()]);
+      setProjects(p);
+      setUsers(u);
+      setWorkspace('ready');
+    } catch (error) {
+      setWorkspace('error');
+      throw error;
+    }
   }, []);
 
   useEffect(() => {
@@ -69,7 +87,7 @@ export function App() {
       .me()
       .then(async (me) => {
         setUser(me);
-        await loadWorkspaceData();
+        await loadWorkspaceData().catch(() => {});
       })
       .catch(() => {
         clearTokens();
@@ -80,7 +98,7 @@ export function App() {
 
   async function handleLoginSuccess(loggedUser: AuthUser) {
     setUser(loggedUser);
-    await loadWorkspaceData();
+    await loadWorkspaceData().catch(() => {});
   }
 
   async function handleLogout() {
@@ -89,7 +107,7 @@ export function App() {
     setUser(null);
     setProjects([]);
     setUsers([]);
-    setActiveTab('projects');
+    navigate('/');
   }
 
   if (checkingAuth) {
@@ -104,7 +122,7 @@ export function App() {
     return <LoginPage onSuccess={handleLoginSuccess} />;
   }
 
-  if (isDevTestPath(pathname)) {
+  if (isDevTestPath(path)) {
     return (
       <DevTestPage
         user={user}
@@ -140,7 +158,8 @@ export function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigate(item.id === 'planning' ? '/portafolio' : '/', item.id)}
+                aria-current={active ? 'page' : undefined}
                 className={`w-full min-h-10 px-1.5 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[13px] lg:text-[14px] font-medium transition-colors ${
                   active
                     ? 'bg-[#24407D] text-white'
@@ -180,6 +199,16 @@ export function App() {
         </header>
 
         <main className="flex-1 px-3 py-4 sm:px-6 lg:px-8 lg:py-7 wrap-anywhere max-w-[1280px] w-full">
+          {workspace === 'error' && (
+            <div role="alert" className="mb-4">
+              No pudimos cargar las obras.{' '}
+              <button className="underline" onClick={() => loadWorkspaceData().catch(() => {})}>Reintentar</button>
+            </div>
+          )}
+          {activeTab === 'planning' && workspace === 'loading' && <p role="status">Cargando planificación…</p>}
+          {activeTab === 'planning' && workspace === 'ready' && planning && (
+            <Planning client={planning} path={path} navigate={navigate} />
+          )}
           {activeTab === 'projects' && (
             <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
           )}

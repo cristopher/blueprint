@@ -198,3 +198,12 @@ export const PROJECT_ROLE_LABELS: Record<ProjectRole, string> = {
   OPERATOR: 'Operador de Máquina',
   AUDITOR_ITO: 'Auditor / ITO (Solo lectura)',
 };
+
+export { schedule } from './planning/cpm';
+export { PlanInputSchema } from './planning/contracts';
+export type { PlanInput, PlanTask, Schedule, ScheduledTask, StartReason } from './planning/contracts';
+export { budgetBalanceClp, clpToUf, ufToClp } from './finance/money';
+export { ScenarioInputSchema } from './finance/contracts';
+export type { PlanningConstraint, ScenarioInput } from './finance/contracts';
+export { simulate } from './finance/scenario';
+export type { Scenario } from './finance/scenario';

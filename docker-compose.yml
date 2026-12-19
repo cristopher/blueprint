@@ -94,6 +94,8 @@ services:
     build:
       context: ./front
       dockerfile: Dockerfile
+      additional_contexts:
+        shared: ./back/packages/shared/src
       args:
         VITE_API_URL: /api/v1
     container_name: destraba-web

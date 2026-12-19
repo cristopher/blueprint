@@ -44,9 +44,12 @@ docker compose -p destraba-browserqa -f qa/compose.yaml -f qa/browser.yaml up -d
 node --input-type=module <<'JS'
 import { chromium } from 'playwright';
 import browserQA from './qa/browser.mjs';
+import planningQA from './qa/d04.mjs';
 const browser = await chromium.launch();
 try {
-  console.log(await browserQA(await browser.newPage()));
+  console.log(await planningQA(await browser.newPage()));
+  const context = await browser.newContext();
+  console.log(await browserQA(await context.newPage()));
 } finally {
   await browser.close();
 }
@@ -55,3 +58,5 @@ docker compose -p destraba-browserqa -f qa/compose.yaml -f qa/browser.yaml down
 ```
 
 The live login and status checks and the separate worker stop and restart are excluded from these commands.
+
+The [D04 walkthrough](d04.mjs) checks the portfolio, task details, slack, transport costs, keyboard access to reports, simulated decisions and project permissions. It checks widths from 320 to 1366 pixels. See the [desktop simulator](evidence/d04-simulator.png) and [mobile project view](evidence/d04-project-mobile.png). The isolated QA site uses simulated providers and synthetic project data.
