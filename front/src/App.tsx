@@ -2,12 +2,13 @@ import { Brand, Navigation, type NavItemConfig } from './industrial/Navigation';
 import './industrial/industrial.css';
 import { QuickFind } from './industrial/QuickFind';
 import { ViewBoundary } from './industrial/ViewBoundary';
-import { reveal } from './industrial/motion';
+import { prefersReducedMotion, reveal } from './industrial/motion';
 import { canReportHse } from './lib/hse';
 import { identity as assistantIdentity } from './assistant/identity';
 import { HsePanel } from './components/HsePanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import {
+  matchPath,
   NavLink,
   Navigate,
   Route,
@@ -102,10 +103,8 @@ const NAV_ITEMS: NavItemConfig[] = [
 const NAV_LABEL_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id, item.label]));
 const NAV_PATH_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id, item.to]));
 
-// js-hoist-regexp: module-level regexes for route classification
-const DECISIONS_ROUTE_RE = /^\/(trabas|obras\/[^/]+\/decisiones)(\/|$)/;
-const PLANNING_ROUTE_RE = /^\/(portafolio|obras)(\/|$)/;
-const DEV_TEST_ROUTE_RE = /^\/dev-test(\/|$)/;
+const PROJECT_ROUTE = '/obras/:projectId';
+const DECISION_ROUTE = '/obras/:projectId/decisiones/:constraintId';
 
 // rendering-hoist-jsx: static loading fallbacks hoisted out of render
 const AUTH_LOADING_FALLBACK = (
@@ -121,16 +120,9 @@ const PANEL_LOADING_FALLBACK = (
 );
 
 function resolveActiveTab(pathname: string): NavTab {
-  if (pathname === '/erp') return 'erp';
-  if (DECISIONS_ROUTE_RE.test(pathname)) return 'decisions';
-  if (PLANNING_ROUTE_RE.test(pathname)) return 'planning';
-  if (pathname.startsWith('/automatizaciones')) return 'automations';
-  if (pathname.startsWith('/contactos')) return 'contacts';
-  if (pathname.startsWith('/whatsapp')) return 'whatsapp';
-  if (pathname.startsWith('/llamadas')) return 'calls';
-  if (pathname.startsWith('/equipo')) return 'users';
-  if (pathname.startsWith('/consultas')) return 'assistant';
-  return 'projects';
+  if (matchPath(DECISION_ROUTE, pathname)) return 'decisions';
+  if (matchPath(PROJECT_ROUTE, pathname)) return 'planning';
+  return NAV_ITEMS.find(item => matchPath(item.to, pathname))?.id ?? 'projects';
 }
 
 export function App() {
@@ -161,10 +153,16 @@ export function App() {
     if (liveToast) return reveal(notice.current);
   }, [liveToast]);
 
-  // Scroll to top on pathname change
+  // A section can be reopened from a project anchor, a chat link or search
+  // without changing the pathname. Let anchored destinations scroll themselves.
+  const previousPath = useRef(path);
   useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [path]);
+    const samePage = previousPath.current === path;
+    previousPath.current = path;
+    if (!location.hash) {
+      window.scrollTo({ top: 0, behavior: samePage && !prefersReducedMotion() ? 'smooth' : 'instant' });
+    }
+  }, [path, location.hash, location.key]);
 
   // rerender-dependencies: depend on primitive userId rather than user object reference
   useEffect(() => {
@@ -221,7 +219,9 @@ export function App() {
       setWorkspace('ready');
     } catch (error) {
       if (version !== workspaceVersion.current) return;
-      if (!background) setWorkspace('error');
+      // A background refresh may have superseded a navigation read. Keep
+      // usable data on screen, but never leave the superseded load pending.
+      setWorkspace(current => background && current === 'ready' ? current : 'error');
       throw error;
     }
   }, []);
@@ -310,9 +310,9 @@ export function App() {
     );
   }
 
-  if (path === '/dev-test/erp') return <Navigate to="/erp" replace />;
+  if (matchPath('/dev-test/erp', path)) return <Navigate to="/erp" replace />;
   const erpProjects = projects.filter(p => p.erpName);
-  if (DEV_TEST_ROUTE_RE.test(path)) {
+  if (matchPath('/dev-test/*', path)) {
     return (
       <Suspense fallback={AUTH_LOADING_FALLBACK}>
         <DevTestPage
@@ -327,16 +327,14 @@ export function App() {
   const visibleItems = NAV_ITEMS.filter(item => item.id !== 'erp' || erpProjects.length);
   const isFullBleed = activeTab === 'whatsapp' || activeTab === 'calls';
   const lookaheadRouteElement =
-    workspace === 'loading' ? (
-      <p role="status">Cargando planificación…</p>
-    ) : workspace === 'ready' ? (
+    workspace === 'ready' ? (
       <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
     ) : null;
   const planningRouteElement =
     workspace === 'loading' ? (
       <p role="status">Cargando planificación…</p>
     ) : workspace === 'ready' ? (
-      <RealPlanningView user={user} projects={projects} path={path} navigate={navigateTo} />
+      <RealPlanningView user={user} projects={projects} navigate={navigateTo} />
     ) : null;
 
   const initials = user.fullName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
@@ -384,7 +382,7 @@ export function App() {
             Ver bloqueos
           </NavLink>}
         <HsePanel actionSlot={reportSlot} key={user.id} user={user} projects={projects} users={users}
-          decisions={path === '/trabas' || path === '/trabas/'}
+          decisions={!!matchPath('/trabas', path)}
           quickAction={activeTab === 'projects' || activeTab === 'decisions' ||
             (!isFullBleed && activeTab !== 'assistant' && user.projectRoles.some(r => r.role === 'HSE_OFFICER'))}
           onDecisions={() => routerNavigate('/trabas')} />
@@ -470,11 +468,8 @@ export function App() {
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
               <Route path="/portafolio" element={<div className="space-y-6">{lookaheadRouteElement}{planningRouteElement}</div>} />
               <Route path="/trabas" element={planningRouteElement} />
-              <Route path="/obras/:projectId" element={planningRouteElement} />
-              <Route
-                path="/obras/:projectId/decisiones/:constraintId"
-                element={planningRouteElement}
-              />
+              <Route path={PROJECT_ROUTE} element={planningRouteElement} />
+              <Route path={DECISION_ROUTE} element={planningRouteElement} />
               <Route
                 path="/automatizaciones"
                 element={

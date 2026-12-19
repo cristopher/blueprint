@@ -2,6 +2,7 @@ import { FilterField, matchesQuery } from '../industrial/FilterField';
 import { canReportHse, openHseReport } from '../lib/hse';
 import type { AuthUser, LookaheadTask } from '../lib/api';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { reveal } from '../industrial/motion';
 import { Jump, jumpTo } from './PlanNavigation';
 import {
@@ -150,8 +151,11 @@ interface ConstraintDraft {
 const emptyDraft: ConstraintDraft = { open: false, category: 'ARQUITECTURA', title: '', detail: '', saveToTemplate: false };
 
 export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPanelProps) {
-  const params = new URLSearchParams(window.location.search);
-  const [projectId, setProjectId] = useState(projects.find(p => p.id === params.get('projectId'))?.id || projects[0]?.id || '');
+  const { search, hash, key } = useLocation();
+  const params = new URLSearchParams(search);
+  const requestedProject = projects.find(p => p.id === params.get('projectId'))?.id;
+  const requestedTask = params.get('task');
+  const [projectId, setProjectId] = useState(requestedProject || projects[0]?.id || '');
   const [buildingId, setBuildingId] = useState('');
   const [week, setWeek] = useState('');
   const [status, setStatus] = useState('');
@@ -160,7 +164,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   const generation = useRef(0);
   const [plan, setPlan] = useState<LookaheadPlanRecord | null>(null);
   const [templates, setTemplates] = useState<LookaheadChecklistTemplate[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<string>(params.get('task') || '');
+  const [selectedTaskId, setSelectedTaskId] = useState<string>(requestedTask || '');
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +181,28 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     setStatus('');
     setOwner('');
   }
+
+  function switchProject(id: string) {
+    setPlan(null);
+    setProjectId(id);
+    setBuildingId('');
+    setDrafts({});
+    clearFilters();
+    setBanner(null);
+  }
+
+  // Opening a previous chat result can revisit the same URL after filtering
+  // or changing projects. Apply it once per visit, preserving same-site drafts.
+  const lastVisit = useRef(key);
+  useLayoutEffect(() => {
+    if (lastVisit.current === key) return;
+    lastVisit.current = key;
+    if (requestedProject && requestedProject !== projectId) switchProject(requestedProject);
+    if (requestedTask) {
+      clearFilters();
+      setSelectedTaskId(requestedTask);
+    }
+  }, [key, requestedProject, requestedTask, projectId]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -264,8 +290,10 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     return reveal(checklist.current);
   }, [selectedTask?.id]);
   useEffect(() => {
-    if (!loading && window.location.hash === '#checklist') document.getElementById('checklist')?.scrollIntoView();
-  }, [loading]);
+    if (loading || hash !== '#checklist') return;
+    const frame = requestAnimationFrame(() => checklist.current?.scrollIntoView());
+    return () => cancelAnimationFrame(frame);
+  }, [loading, hash, key]);
 
   const stats = useMemo(() => {
     if (!plan) {
@@ -534,10 +562,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                 aria-label="Seleccionar obra"
                 value={projectId}
                 disabled={!!busyKey}
-                onChange={(e) => {
-                  setPlan(null); setProjectId(e.target.value); setBuildingId(''); setDrafts({});
-                  clearFilters(); setBanner(null);
-                }}
+                onChange={(e) => switchProject(e.target.value)}
                 className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
               >
                 {projects.map((p) => (

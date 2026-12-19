@@ -44,6 +44,7 @@ interface WeeklyPlanPanelProps {
   projects: ProjectItem[];
   decisionProjects: string[];
   onChanged?: () => void;
+  onReady?: () => void;
 }
 
 export function WeeklyPlanPanel(props: WeeklyPlanPanelProps) {
@@ -54,7 +55,7 @@ export function WeeklyPlanPanel(props: WeeklyPlanPanelProps) {
   return <WeeklyProject key={projectId} {...props} projectId={projectId} selectProject={selectProject} />;
 }
 
-function WeeklyProject({ projects, projectId, selectProject, decisionProjects, onChanged }: WeeklyPlanPanelProps & {
+function WeeklyProject({ projects, projectId, selectProject, decisionProjects, onChanged, onReady }: WeeklyPlanPanelProps & {
   projectId: string;
   selectProject: (id: string) => void;
 }) {
@@ -82,8 +83,12 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
   }, [projectId]);
 
   useEffect(() => {
-    void loadAlerts();
-  }, [loadAlerts]);
+    let active = true;
+    void loadAlerts().then(() => {
+      if (active) onReady?.();
+    });
+    return () => { active = false; };
+  }, [loadAlerts, onReady]);
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();

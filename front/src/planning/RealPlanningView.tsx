@@ -2,7 +2,8 @@ import { FilterField, matchesQuery } from '../industrial/FilterField';
 import { canReportHse, openHseReport } from '../lib/hse';
 import { PublishedPlan } from './PublishedPlan';
 import { Jump } from './PlanNavigation';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useMatch, useParams } from 'react-router';
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,7 +34,6 @@ import { WeeklyPlanPanel } from '../components/WeeklyPlanPanel';
 interface Props {
   user: AuthUser;
   projects: ProjectItem[];
-  path: string;
   navigate: (next: string, section?: 'projects' | 'planning' | 'decisions' | 'whatsapp' | 'calls' | 'users' | 'assistant') => void;
 }
 
@@ -48,15 +48,13 @@ function formatUf(val: string | null | undefined): string {
   return val ? `${val.replace('.', ',')} UF` : 'UF pendiente';
 }
 
-// js-cache-function-results + js-hoist-regexp: module-level formatters & route regexes
+// Reuse the same formatter across rows.
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('es-CL', {
   day: 'numeric',
   month: 'short', year: 'numeric',
   timeZone: 'UTC',
 });
 const COST_CLP_RE = /^(0|[1-9]\d{0,14})$/;
-const DECISION_PATH_RE = /^\/obras\/([^/]+)\/decisiones\/([^/]+)\/?$/;
-const PROJECT_PATH_RE = /^\/obras\/([^/]+)\/?$/;
 
 function humanizeAuditAction(action: string): string {
   const map: Record<string, string> = {
@@ -508,12 +506,22 @@ function DecisionEvaluator({
   );
 }
 
-export function RealPlanningView({ user, projects, path, navigate }: Props) {
+export function RealPlanningView({ user, projects, navigate }: Props) {
+  const { hash, key, pathname } = useLocation();
+  const { projectId, constraintId } = useParams();
+  const isTrabas = !!useMatch('/trabas');
+  const isPortfolio = !!useMatch('/portafolio');
   const [portfolio, setPortfolio] = useState<RealPlanningProject[]>([]);
   const [loading, setLoading] = useState(true);
+  const [weeklyReady, setWeeklyReady] = useState(false);
+  const markWeeklyReady = useCallback(() => setWeeklyReady(true), []);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  const [blockQuery, setBlockQuery] = useState('');
+  // A new visit from a citation must reveal the blocker even if the previous
+  // search hid it. Scope the filter to the current history entry.
+  const [blockFilter, setBlockFilter] = useState({ key, query: '' });
+  const blockQuery = blockFilter.key === key ? blockFilter.query : '';
+  const setBlockQuery = (query: string) => setBlockFilter({ key, query });
 
   const generation = useRef(0);
   const loadPortfolio = useCallback(async () => {
@@ -532,6 +540,7 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
 
   useEffect(() => {
     setLoading(true);
+    setWeeklyReady(false);
     void loadPortfolio();
     const onSse = (ev: Event) => {
       const detail = (ev as CustomEvent<{ type?: string }>).detail;
@@ -541,23 +550,21 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
     };
     window.addEventListener('destraba:sse-event', onSse);
     return () => window.removeEventListener('destraba:sse-event', onSse);
-  }, [loadPortfolio, path]);
+  }, [loadPortfolio, pathname]);
 
   const projectById = useMemo(
     () => new Map(portfolio.map((p) => [p.id, p])),
     [portfolio],
   );
 
-  const decisionMatch = path.match(DECISION_PATH_RE);
-  const projectMatch = !decisionMatch ? path.match(PROJECT_PATH_RE) : null;
-  const isTrabas = path === '/trabas' || path === '/trabas/';
-  const isPortfolio = path === '/portafolio' || path === '/portafolio/';
-
-  useEffect(() => {
-    if (!loading && isTrabas && /^#(bloqueos|traba-[a-z0-9_-]+)$/i.test(window.location.hash)) {
-      document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: 'start' });
+  // Weekly alerts expand above the linked blocker after the portfolio loads.
+  // Wait for that first layout, including on a direct visit from the assistant.
+  useLayoutEffect(() => {
+    if (loading || !isTrabas || (projects.length && !weeklyReady)) return;
+    if (/^#(bloqueos|traba-[a-z0-9_-]+)$/i.test(hash)) {
+      document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
     }
-  }, [isTrabas, loading]);
+  }, [hash, key, isTrabas, loading, projects.length, weeklyReady]);
 
   if (loading) {
     return <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1} role="status">Cargando planificación…</div>;
@@ -573,9 +580,8 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
   }
 
   // 1. Decision Simulator Page (/obras/:projectId/decisiones/:constraintId)
-  if (decisionMatch) {
-    const [, projId, constraintId] = decisionMatch;
-    const proj = projectById.get(projId);
+  if (projectId && constraintId) {
+    const proj = projectById.get(projectId);
     const constraint = proj?.constraints.find((c) => c.id === constraintId);
     if (!proj || !constraint || !proj.scenario || proj.scenario.unmodeledConstraintIds.includes(constraint.id)) {
       return (
@@ -640,7 +646,8 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
           <Jump id="bloqueos"><TriangleAlert size={17} /> Bloqueos ({openConstraints.length})</Jump>
         </div>
         <div id="plan-semanal" tabIndex={-1}>
-          <WeeklyPlanPanel projects={projects} decisionProjects={portfolio.filter(p => p.canDecide).map(p => p.id)} onChanged={() => void loadPortfolio()} />
+          <WeeklyPlanPanel projects={projects} decisionProjects={portfolio.filter(p => p.canDecide).map(p => p.id)}
+            onReady={markWeeklyReady} onChanged={() => void loadPortfolio()} />
         </div>
 
         <section id="bloqueos" tabIndex={-1} className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
@@ -679,7 +686,7 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
               {matches.map(({ project, constraint }) => (
                 <div
                   key={constraint.id} id={'traba-' + constraint.id}
-                  aria-current={window.location.hash === '#traba-' + constraint.id ? 'location' : undefined}
+                  aria-current={hash === '#traba-' + constraint.id ? 'location' : undefined}
                   className="aria-[current=location]:bg-amber-50 py-3 flex flex-wrap items-center justify-between gap-3"
                 >
                   <div className="space-y-1">
@@ -744,9 +751,8 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
   }
 
   // 3. Project Detail (/obras/:id)
-  if (projectMatch) {
-    const [, projId] = projectMatch;
-    const proj = projectById.get(projId);
+  if (projectId) {
+    const proj = projectById.get(projectId);
     if (!proj) {
       return (
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">

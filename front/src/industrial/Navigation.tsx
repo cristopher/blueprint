@@ -59,7 +59,16 @@ export function Navigation({
   }, []);
   useLayoutEffect(() => {
     menu.current?.close();
-  }, [location.key]);
+    // Chat, search and history can select a link outside a short sidebar.
+    // Scroll only the sidebar so the main view keeps its own target.
+    const rail = nav.current;
+    if (!desktop || !rail) return;
+    const target = rail.querySelector('[data-active=true]')?.getBoundingClientRect();
+    if (!target) return;
+    const bounds = rail.getBoundingClientRect();
+    if (target.top < bounds.top) rail.scrollTop += target.top - bounds.top;
+    else if (target.bottom > bounds.bottom) rail.scrollTop += target.bottom - bounds.bottom;
+  }, [location.key, desktop, items.length]);
 
   // Move just the orange index mark. The actual links stay still and tappable.
   useLayoutEffect(() => {
@@ -100,11 +109,7 @@ export function Navigation({
         data-section-link={id}
         onMouseEnter={preload}
         onFocus={preload}
-        onClick={() => {
-          menu.current?.close();
-          if (item.to === location.pathname)
-            window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
-        }}
+        onClick={() => menu.current?.close()}
       >
         <i aria-hidden="true" />
         <Icon size={18} strokeWidth={1.8} />
