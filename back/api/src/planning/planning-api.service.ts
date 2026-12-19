@@ -1,3 +1,5 @@
+import { PlanRepository } from './plan-repository';
+import { projectScenario, addDays } from './projection';
 import {
   BadRequestException,
   ForbiddenException,
@@ -7,9 +9,6 @@ import {
 } from '@nestjs/common';
 import {
   budgetBalanceClp,
-  schedule,
-  simulate,
-  type PlanInput,
   type Scenario,
 } from '@destraba/shared';
 import { z } from 'zod';
@@ -40,127 +39,32 @@ const DecideSchema = SimulateSchema.extend({
   status: z.enum(['APPROVED', 'REJECTED']),
 });
 
-function addDays(isoDate: string, delta: number): string {
-  const ms = Date.parse(`${isoDate}T00:00:00Z`) + delta * 86_400_000;
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
-function isValidIsoDate(val?: string | null): val is string {
-  return Boolean(val && /^\d{4}-\d{2}-\d{2}$/.test(val));
-}
-
 @Injectable()
 export class PlanningApiService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly plans: PlanRepository,
     private readonly governance: GovernanceService,
     @Optional() private readonly notificationDispatcher?: NotificationDispatcherService,
   ) {}
 
-  private async getLatestUfRate() {
-    const rate = await this.prisma.ufDailyRate.findFirst({
-      orderBy: { rateDate: 'desc' },
-    });
-    if (!rate) return null;
-    return {
-      date: rate.rateDate,
-      clpPerUf: String(Math.round(rate.valueClp)),
-      source: rate.source,
-    };
-  }
-
-  private buildPlanInput(
-    projectId: string,
-    versionNumber: number,
-    tasks: Array<{
-      wbsCode: string;
-      durationDays: number;
-      predecessorsJson: unknown;
-      plannedStart: string | null;
-    }>,
-  ): PlanInput | null {
-    if (!tasks.length) return null;
-    const validCodes = new Set(tasks.map((t) => t.wbsCode));
-    const starts = tasks
-      .map((t) => t.plannedStart)
-      .filter(isValidIsoDate)
-      .sort();
-    const startDate = starts[0] || '2026-12-14';
-
-    const planTasks = tasks.map((t) => {
-      const rawPreds = Array.isArray(t.predecessorsJson)
-        ? (t.predecessorsJson as unknown[]).map((p) => String(p))
-        : [];
-      const predecessors = [...new Set(rawPreds.filter((p) => validCodes.has(p) && p !== t.wbsCode))];
-      return {
-        wbs: t.wbsCode,
-        durationDays: Math.max(1, Math.round(t.durationDays || 1)),
-        predecessors,
-      };
-    });
-
-    return {
-      projectId,
-      version: Math.max(1, versionNumber),
-      calendar: 'CALENDAR_DAYS',
-      startDate,
-      tasks: planTasks,
-    };
-  }
-
   private async loadAndComputeProject(
-    tenantId: string,
+    ctx: AuthUserContext,
     projectId: string,
     intervention?: { constraintId: string; costClp: string; recoverDays: number },
   ) {
-    const project = await this.prisma.project.findFirst({
-      where: { id: projectId, tenantId },
-      include: {
-        buildings: { orderBy: { code: 'asc' } },
-        budgetAccounts: { orderBy: { code: 'asc' } },
-        planVersions: {
-          where: { kind: 'BASE' },
-          orderBy: { versionNumber: 'asc' },
-          include: { tasks: { orderBy: { wbsCode: 'asc' } } },
-        },
-        planningConstraints: {
-          orderBy: { createdAt: 'desc' },
-        },
-        planningDecisions: {
-          orderBy: { createdAt: 'desc' },
-          include: { actionItems: true },
-        },
-        actionItems: {
-          orderBy: { createdAt: 'desc' },
-        },
-        auditLogs: {
-          orderBy: { createdAt: 'desc' },
-          take: 15,
-        },
-      },
-    });
-
-    if (!project) {
-      throw new NotFoundException('Obra no encontrada en tu constructora.');
-    }
-
-    const ufRate = await this.getLatestUfRate();
-    const baseVersion = project.planVersions.find((v) => v.tasks.length > 0);
-    const taskNames: Record<string, string> = {};
-    if (baseVersion) {
-      for (const t of baseVersion.tasks) {
-        taskNames[t.wbsCode] = t.name;
-      }
-    }
-
+    const project = await this.plans.read(ctx, projectId);
+    const { baseline, current, canPublish } = project;
+    const ufRate = current?.ufRate ? { ...current.ufRate, date: current.valuationDate } : null;
+    const taskNames = Object.fromEntries((current?.tasks ?? []).map(task => [task.wbs, task.name]));
     const accounts = project.budgetAccounts.map((acc) => {
       const budgetStr = acc.budgetClp !== null ? String(acc.budgetClp) : null;
       const committedStr = acc.committedClp !== null ? String(acc.committedClp) : null;
       const spentStr = acc.spentClp !== null ? String(acc.spentClp) : null;
       const balance = budgetBalanceClp({
         budgetClp: budgetStr,
-        committedClp: committedStr ?? '0',
-        spentClp: spentStr ?? '0',
+        committedClp: committedStr,
+        spentClp: spentStr,
       });
       return {
         code: acc.code,
@@ -174,81 +78,24 @@ export class PlanningApiService {
 
     let scenario: Scenario | null = null;
 
-    if (baseVersion) {
-      const basePlan = this.buildPlanInput(
-        project.id,
-        baseVersion.versionNumber,
-        baseVersion.tasks,
-      );
-
-      if (basePlan) {
-        const baseSchedule = schedule(basePlan);
-        const startByWbs = new Map(baseSchedule.tasks.map((t) => [t.wbs, t.earlyStart]));
-
-        const activeConstraints = project.planningConstraints
-          .filter((c) => c.status === 'OPEN' || c.status === 'CONFIRMED')
-          .map((c) => {
-            const targetWbs = startByWbs.has(c.wbsCode)
-              ? c.wbsCode
-              : basePlan.tasks[0]?.wbs || c.wbsCode;
-            const baseStart = startByWbs.get(targetWbs) || basePlan.startDate;
-            const slip = Math.max(0, c.slipDays);
-            return {
-              id: c.id,
-              projectId: project.id,
-              version: 1,
-              planVersion: basePlan.version,
-              wbs: targetWbs,
-              earliestStart: slip > 0 ? addDays(baseStart, slip) : baseStart,
-              state: 'OPEN' as const,
-              isHardGate: false,
-            };
-          });
-
-        const approvedCosts = project.planningDecisions
-          .filter((d) => d.status === 'APPROVED')
-          .map((d) => ({
-            decisionId: d.id,
-            version: 1,
-            costClp: d.costClp,
-          }));
-
-        const valuationDate = ufRate?.date || basePlan.startDate;
-        const currentVersion = basePlan.version + project.planningDecisions.filter((d) => d.status === 'APPROVED').length;
-
-        try {
-          scenario = simulate({
-            baseline: basePlan,
-            current: { ...basePlan, version: currentVersion },
-            constraints: activeConstraints,
-            approvedCosts,
-            siteFixedDailyClp: String(project.siteFixedDailyClp),
-            costVersion: 1,
-            valuationDate,
-            ufRate: ufRate
-              ? {
-                  date: valuationDate,
-                  clpPerUf: ufRate.clpPerUf,
-                  source: ufRate.source,
-                }
-              : null,
-            ...(intervention ? { intervention } : {}),
-          });
-        } catch (err) {
-          throw new BadRequestException(
-            err instanceof Error ? err.message : 'No se pudo simular el escenario con el motor CPM.',
-          );
-        }
+    if (baseline && current) {
+      try {
+        scenario = projectScenario(project.id, baseline, current, project.planningConstraints, project.planningDecisions, intervention);
+      } catch (err) {
+        throw new BadRequestException(
+          err instanceof Error ? err.message : 'No se pudo simular el escenario con el motor CPM.',
+        );
       }
     }
 
     return {
+      baseline, current, canPublish, canDecide: canPublish,
       id: project.id,
       code: project.code,
       name: project.name,
       location: project.location,
-      siteFixedDailyClp: String(project.siteFixedDailyClp),
-      buildingsCount: project.buildings.length,
+      siteFixedDailyClp: current?.siteFixedDailyClp ?? String(project.siteFixedDailyClp),
+      buildingsCount: project.buildingsCount,
       ufRate,
       taskNames,
       scenario,
@@ -275,7 +122,7 @@ export class PlanningApiService {
 
     const projects = await this.prisma.project.findMany({
       where: {
-        tenantId: ctx.tenantId,
+        tenantId: ctx.tenantId, status: 'ACTIVE',
         ...(!isElevated
           ? { id: { in: ctx.projectRoles.map((r) => r.projectId) } }
           : {}),
@@ -285,7 +132,7 @@ export class PlanningApiService {
     });
 
     const computed = await Promise.all(
-      projects.map((p) => this.loadAndComputeProject(ctx.tenantId, p.id)),
+      projects.map((p) => this.loadAndComputeProject(ctx, p.id)),
     );
 
     return computed.sort((a, b) => {
@@ -303,23 +150,8 @@ export class PlanningApiService {
     });
   }
 
-  private canDecideOnProject(ctx: AuthUserContext, projectId: string): boolean {
-    return (
-      ctx.tenantRole === 'TENANT_ADMIN' ||
-      ctx.tenantRole === 'OPERATIONS_MANAGER' ||
-      ctx.projectRoles.some(
-        (r) =>
-          r.projectId === projectId &&
-          ['SITE_ADMIN', 'SITE_CHIEF'].includes(r.role),
-      )
-    );
-  }
-
   async getProjectDetail(ctx: AuthUserContext, projectId: string) {
-    authorizeProjectAccess(ctx, projectId, 'read');
-    const detail = await this.loadAndComputeProject(ctx.tenantId, projectId);
-    const canDecide = this.canDecideOnProject(ctx, projectId);
-    return { ...detail, canDecide };
+    return this.loadAndComputeProject(ctx, projectId);
   }
 
   async simulateDecision(ctx: AuthUserContext, projectId: string, body: unknown) {
@@ -331,7 +163,7 @@ export class PlanningApiService {
       );
     }
 
-    const detail = await this.loadAndComputeProject(ctx.tenantId, projectId, {
+    const detail = await this.loadAndComputeProject(ctx, projectId, {
       constraintId: parsed.data.constraintId,
       costClp: parsed.data.costClp,
       recoverDays: parsed.data.recoverDays,
@@ -345,9 +177,9 @@ export class PlanningApiService {
 
   async resolveDecision(ctx: AuthUserContext, projectId: string, body: unknown) {
     authorizeProjectAccess(ctx, projectId, 'write');
-    if (!this.canDecideOnProject(ctx, projectId)) {
+    if (!ctx.projectRoles.some(r => r.projectId === projectId && r.role === 'SITE_ADMIN')) {
       throw new ForbiddenException(
-        'Solo Administración de Obra, Jefatura de Obra o Gerencia puede aprobar o rechazar decisiones.',
+        'Solo el administrador de esta obra puede aprobar o rechazar decisiones.',
       );
     }
     const parsed = DecideSchema.safeParse(body);
@@ -368,11 +200,12 @@ export class PlanningApiService {
       throw new NotFoundException('Restricción no encontrada en esta obra.');
     }
 
-    const simulated = await this.loadAndComputeProject(ctx.tenantId, projectId, {
+    const simulated = await this.loadAndComputeProject(ctx, projectId, {
       constraintId: constraint.id,
       costClp: parsed.data.costClp,
       recoverDays: parsed.data.recoverDays,
     });
+    if (!simulated.canDecide) throw new ForbiddenException();
     if (!simulated.scenario) {
       throw new BadRequestException('La obra no tiene una planificación base publicada.');
     }

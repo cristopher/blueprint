@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  NotFoundException,
   Param,
   Post,
   Query,
@@ -9,7 +10,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Observable } from 'rxjs';
+import { sessionAllowed } from '../auth/demo-session';
+import { authorizeProjectAccess } from '../common/guards/project.guard';
+import { Observable, concatMap, filter, takeUntil, timer } from 'rxjs';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators';
 import type { AuthUserContext } from '../common/tenant-context';
@@ -29,38 +32,48 @@ export class EventsController {
     if (!token) {
       throw new UnauthorizedException('Token requerido para suscribirse a eventos.');
     }
-    let payload: { sub?: string; tenantId?: string };
+    let payload: { sub?: string; tenantId?: string; exp?: number };
     try {
-      payload = await this.jwt.verifyAsync<{ sub?: string; tenantId?: string }>(token);
+      payload = await this.jwt.verifyAsync<{ sub?: string; tenantId?: string; exp?: number }>(token);
     } catch {
       throw new UnauthorizedException('Sesión inválida o expirada para SSE.');
     }
     if (!payload?.sub || !payload?.tenantId) {
       throw new UnauthorizedException('Token inválido.');
     }
-    const user = await this.prisma.user.findFirst({
-      where: {
-        id: payload.sub,
-        tenantId: payload.tenantId,
-        isActive: true,
-      },
-      include: { tenant: { select: { status: true } } },
-    });
-    if (!user || user.tenant.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Usuario o constructora inactivos.');
-    }
-    return this.events.streamForTenant(user.tenantId);
+    const access = async () => {
+      const user = await this.prisma.user.findFirst({
+        where: { id: payload.sub, tenantId: payload.tenantId, isActive: true, tenant: { status: 'ACTIVE' } },
+        include: { membership: true, projectRoles: { where: { project: { status: 'ACTIVE' } } } },
+      });
+      if (!user?.membership || !sessionAllowed(user)) throw new UnauthorizedException();
+      return { tenantRole: user.membership.role, projectRoles: user.projectRoles };
+    };
+    await access();
+    if (!payload.exp) throw new UnauthorizedException();
+    return this.events.streamForTenant(payload.tenantId).pipe(
+      concatMap(async message => this.visible(await access(), message.data) ? message : null),
+      filter((message): message is { data: DomainStreamEvent } => message !== null),
+      takeUntil(timer(Math.max(0, payload.exp * 1000 - Date.now()))),
+    );
+  }
+
+  private visible(user: Pick<AuthUserContext, 'tenantRole' | 'projectRoles'>, event: DomainStreamEvent) {
+    return user.tenantRole !== 'MEMBER' || user.projectRoles.some(r => r.projectId === event.projectId);
   }
 
   @Get('hse')
   @UseGuards(JwtAuthGuard)
   recentHse(@CurrentUser() user: AuthUserContext) {
-    return this.events.getRecentHse(user.tenantId);
+    return this.events.getRecentHse(user.tenantId).filter(e => this.visible(user, e));
   }
 
   @Post('hse/:id/dismiss')
   @UseGuards(JwtAuthGuard)
   dismissHse(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    const event = this.recentHse(user).find(e => e.id === id);
+    if (!event) throw new NotFoundException();
+    if (event.projectId) authorizeProjectAccess(user, event.projectId, 'write');
     return this.events.dismissHse(user.tenantId, id);
   }
 }

@@ -1,3 +1,5 @@
+import type { SavedPlan, Publication } from '@shared/planning/publication';
+
 const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
 
 export interface TenantInfo {
@@ -76,6 +78,7 @@ export interface UserNotificationRule {
 }
 
 export interface TenantUserItem {
+  rolesVersion: number;
   id: string;
   email: string;
   fullName: string;
@@ -273,6 +276,11 @@ async function requestBlob(path: string, options: RequestInit = {}): Promise<Blo
 }
 
 export const api = {
+  health: () => request<{ demo: boolean }>('/health'),
+  publish: (projectId: string, plan: Publication & { expectedVersion: number }) =>
+    request<{ version: number }>('/planning/projects/' + projectId + '/plans', {
+      method: 'POST', body: JSON.stringify(plan),
+    }),
   login: (email: string, password: string) =>
     request<{ accessToken: string; refreshToken: string; user: AuthUser }>('/auth/login', {
       method: 'POST',
@@ -315,6 +323,7 @@ export const api = {
   updateUserRoles: (
     userId: string,
     payload: {
+      expectedRolesVersion?: number;
       tenantRole?: 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER';
       isActive?: boolean;
       phone?: string | null;
@@ -899,6 +908,9 @@ export interface RealPlanningConstraint {
 }
 
 export interface RealPlanningProject {
+  canPublish: boolean;
+  baseline: SavedPlan | null;
+  current: SavedPlan | null;
   id: string;
   code: string;
   name: string;

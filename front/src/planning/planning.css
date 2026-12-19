@@ -187,3 +187,33 @@
 @media (prefers-reduced-motion: no-preference) {
   .planning .bar { transition: left .22s ease, width .22s ease; }
 }
+
+.planning {
+  & .plan-fields { display: grid; gap: 12px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  & .plan-form fieldset { min-width: 0; }
+  & .plan-form label { display: grid; gap: 5px; min-width: 0; font-weight: 500; color: var(--dim); font-size: 13px; }
+  & .plan-form input {
+    min-width: 0; width: 100%; color: var(--ink); font-weight: 400; padding: 8px 9px; height: 38px;
+    background: white; border: 1px solid #bdc8dc; border-radius: 5px; font-size: 14px;
+  }
+  & .plan-form input:disabled { background: #edf1f7; }
+  & .plan-tasks { border-block: 1px solid var(--line); padding: 16px 0 10px; }
+  & .task-fields { grid-template-columns: 1fr 2.5fr .8fr 1.5fr minmax(143px,1.6fr) auto; padding: 10px 0; align-items: end; }
+  & .task-fields small { grid-column: 1 / -1; }
+  & .task-fields + .task-fields { border-top: 1px solid var(--line); }
+  & .task-label b { min-width: 22px; width: auto; max-width: 38%; padding-inline: 3px; line-height: 1.5; }
+  & .task-label, & .task-info, & .facts, & .risk-row { overflow-wrap: anywhere; }
+  & .bar { overflow: hidden; }
+  & .bar.milestone { top: 38%; height: 11px; min-width: 11px; border-radius: 2px; }
+  & .bar.milestone > *, & .bar.milestone::after { display: none; }
+  & .ticks > * { min-width: 0; }
+}
+@media (max-width: 1000px) {
+  .planning .plan-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .planning .task-fields button { justify-self: end; }
+}
+@media (max-width: 620px) {
+  .planning .plan-fields { gap: 8px; }
+  .planning .plan-fields input { padding: 5px; font-size: 13px; }
+  .planning .time-head .ticks span { font-size: 9px; }
+}

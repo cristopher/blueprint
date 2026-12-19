@@ -1,3 +1,5 @@
+import { snapshot } from '@destraba/database';
+import { toPlan } from '../planning/projection';
 import {
   BadRequestException,
   ForbiddenException,
@@ -191,9 +193,9 @@ export class AutomationsService {
     const admin = await this.prisma.user.findFirst({
       where: { tenantId, isActive: true },
       orderBy: { createdAt: 'asc' },
-      include: { tenant: true, projectRoles: true },
+      include: { tenant: true, membership: true, projectRoles: true },
     });
-    if (!admin) return null;
+    if (!admin?.membership) return null;
     return {
       userId: admin.id,
       tenantId: admin.tenantId,
@@ -201,7 +203,8 @@ export class AutomationsService {
       tenantName: admin.tenant.name,
       email: admin.email,
       fullName: admin.fullName,
-      tenantRole: admin.tenantRole as AuthUserContext['tenantRole'],
+      tenantRole: admin.membership.role,
+      rolesVersion: admin.membership.rolesVersion,
       projectRoles: admin.projectRoles.map((r) => ({
         projectId: r.projectId,
         role: r.role,
@@ -467,8 +470,8 @@ export class AutomationsService {
           include: { resource: true },
         },
         planVersions: {
-          where: { kind: 'BASE' },
-          orderBy: { versionNumber: 'asc' },
+          where: { kind: { in: ['BASE', 'REVISION'] } },
+          orderBy: { versionNumber: 'desc' },
           include: { tasks: { orderBy: { wbsCode: 'asc' } } },
         },
         planningConstraints: {
@@ -495,27 +498,8 @@ export class AutomationsService {
       let defaultCriticalTaskLabel = 'Partida crítica de obra';
 
       if (baseVer && baseVer.tasks.length > 0) {
-        const validCodes = new Set(baseVer.tasks.map((t) => t.wbsCode));
-        const starts = baseVer.tasks
-          .map((t) => t.plannedStart)
-          .filter((s): s is string => Boolean(s && /^\d{4}-\d{2}-\d{2}$/.test(s)))
-          .sort();
         try {
-          const cpm = schedule({
-            projectId: proj.id,
-            version: Math.max(1, baseVer.versionNumber),
-            calendar: 'CALENDAR_DAYS',
-            startDate: starts[0] || '2026-12-14',
-            tasks: baseVer.tasks.map((t) => ({
-              wbs: t.wbsCode,
-              durationDays: Math.max(1, Math.round(t.durationDays || 1)),
-              predecessors: Array.isArray(t.predecessorsJson)
-                ? (t.predecessorsJson as unknown[])
-                    .map(String)
-                    .filter((p) => validCodes.has(p) && p !== t.wbsCode)
-                : [],
-            })),
-          });
+          const cpm = schedule(toPlan(proj.id, snapshot(baseVer)));
           for (const w of cpm.criticalWbs) criticalWbs.add(w);
           const firstCrit = baseVer.tasks.find((t) => criticalWbs.has(t.wbsCode)) || baseVer.tasks[0];
           if (firstCrit) {

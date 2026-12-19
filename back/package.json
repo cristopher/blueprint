@@ -12,10 +12,12 @@
     "typecheck": "npm run typecheck --workspace=@destraba/shared && npm run typecheck --workspace=@destraba/api && npm run typecheck --workspace=@destraba/worker-wa",
     "db:generate": "npm run generate --workspace=@destraba/database",
     "db:push": "npm run push --workspace=@destraba/database",
-    "db:seed": "npm run seed --workspace=@destraba/database",
+    "db:seed": "npm run build --workspace=@destraba/shared && npm run seed --workspace=@destraba/database",
     "predev:api": "npm run build --workspace=@destraba/shared && npm run build --workspace=@destraba/database",
     "dev:api": "npm run dev --workspace=@destraba/api",
     "predev:wa": "npm run build --workspace=@destraba/shared",
-    "dev:wa": "npm run dev --workspace=@destraba/worker-wa"
+    "dev:wa": "npm run dev --workspace=@destraba/worker-wa",
+    "db:migrate": "npm run migrate --workspace=@destraba/database",
+    "demo": "cd .. && NODE_ENV=demo AUTO_SEED_DEMO=true docker compose up --build"
   }
 }

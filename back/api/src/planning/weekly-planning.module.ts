@@ -1,3 +1,5 @@
+import { PlanRepository } from './plan-repository';
+import { ProjectGuard } from '../auth/project.guard';
 import { Module } from '@nestjs/common';
 import { VoiceModule } from '../voice/voice.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
@@ -9,7 +11,7 @@ import { PlanningApiService } from './planning-api.service';
 @Module({
   imports: [VoiceModule, WhatsappModule],
   controllers: [WeeklyPlanningController, PlanningApiController],
-  providers: [WeeklyPlanningService, PlanningApiService],
+  providers: [PlanRepository, ProjectGuard, WeeklyPlanningService, PlanningApiService],
   exports: [WeeklyPlanningService, PlanningApiService],
 })
 export class WeeklyPlanningModule {}

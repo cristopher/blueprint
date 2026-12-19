@@ -30,6 +30,7 @@ const CreateUserSchema = z.object({
 });
 
 const UpdateRolesSchema = z.object({
+  expectedRolesVersion: z.number().int().positive().optional(),
   tenantRole: z.enum(TenantRoles).optional(),
   isActive: z.boolean().optional(),
   phone: z.string().trim().max(32).nullable().optional(),
@@ -56,11 +57,18 @@ export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
 
   async listByTenant(ctx: AuthUserContext) {
+    const scope = ctx.tenantRole === 'MEMBER'
+      ? { projectId: { in: ctx.projectRoles.map(r => r.projectId) } } : {};
     const users = await this.prisma.user.findMany({
-      where: { tenantId: ctx.tenantId },
+      where: {
+        tenantId: ctx.tenantId, membership: { isNot: null },
+        ...(ctx.tenantRole === 'MEMBER' ? { projectRoles: { some: scope } } : {}),
+      },
       orderBy: { createdAt: 'asc' },
       include: {
+        membership: true,
         projectRoles: {
+          where: scope,
           include: { project: { select: { id: true, name: true, code: true } } },
         },
         notificationRules: {
@@ -75,7 +83,8 @@ export class UsersService {
       email: u.email,
       fullName: u.fullName,
       phone: u.phone,
-      tenantRole: u.tenantRole,
+      tenantRole: u.membership!.role,
+      rolesVersion: u.membership!.rolesVersion,
       isActive: u.isActive,
       createdAt: u.createdAt,
       projectRoles: u.projectRoles.map((r) => ({
@@ -94,7 +103,8 @@ export class UsersService {
       throw validationError(parsed.error);
     }
 
-    if (parsed.data.tenantRole === 'TENANT_ADMIN' && ctx.tenantRole !== 'TENANT_ADMIN') {
+    if ((parsed.data.tenantRole === 'TENANT_ADMIN' || parsed.data.projectAssignments.some(r => r.role === 'SITE_ADMIN'))
+      && ctx.tenantRole !== 'TENANT_ADMIN') {
       throw new ForbiddenException('Solo un administrador puede crear otro administrador.');
     }
 
@@ -125,7 +135,7 @@ export class UsersService {
           passwordHash,
           fullName: parsed.data.fullName,
           phone: parsed.data.phone,
-          tenantRole: parsed.data.tenantRole,
+          membership: { create: { role: parsed.data.tenantRole } },
         },
       });
 
@@ -146,7 +156,7 @@ export class UsersService {
           actorUserId: ctx.userId,
           actorEmail: ctx.email,
           action: 'USER_CREATED',
-          payloadJson: { targetEmail: user.email, tenantRole: user.tenantRole },
+          payloadJson: { targetEmail: user.email, tenantRole: parsed.data.tenantRole },
         },
       });
 
@@ -158,7 +168,7 @@ export class UsersService {
       email: created.email,
       fullName: created.fullName,
       phone: created.phone,
-      tenantRole: created.tenantRole,
+      tenantRole: parsed.data.tenantRole,
       isActive: created.isActive,
     };
   }
@@ -189,15 +199,18 @@ export class UsersService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.userTenantRole.updateMany({
+        where: { tenantId: ctx.tenantId, userId: target.id, rolesVersion: parsed.data.expectedRolesVersion },
+        data: { role: parsed.data.tenantRole, rolesVersion: { increment: 1 } },
+      });
+      if (!changed.count) throw new ConflictException('Los permisos cambiaron. Actualiza el equipo antes de guardar.');
       if (
-        parsed.data.tenantRole !== undefined ||
         parsed.data.isActive !== undefined ||
         parsed.data.phone !== undefined
       ) {
         await tx.user.update({
           where: { id: target.id },
           data: {
-            ...(parsed.data.tenantRole !== undefined ? { tenantRole: parsed.data.tenantRole } : {}),
             ...(parsed.data.isActive !== undefined ? { isActive: parsed.data.isActive } : {}),
             ...(parsed.data.phone !== undefined ? { phone: parsed.data.phone || null } : {}),
           },

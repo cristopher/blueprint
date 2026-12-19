@@ -220,11 +220,13 @@ expect(simulate(expreso).totalUf).toBe('40.00')
 
 **Depende de** D01 · **Responsable** datos e identidad · **Archivos** `db/prisma/schema.prisma`, `db/prisma/seed.ts`, `db/src/scoped-client.ts`, `api/auth/project.guard.ts`, `api/auth/demo-session.ts`.
 
-- [ ] Crear `Tenant, User, UserTenantRole, Project, UserProjectRole, ExternalContact, QrPoint, BudgetAccount, PlanVersion, GanttTask, UfDailyRate`. Versionar plan, calendario y costos. Exigir unicidad de WBS por versión y código de cuenta por obra. Crear índices y claves foráneas compuestas que impidan cruzar obras.
-- [ ] Implementar `authorize(principal, projectId, action): ProjectContext`. Resolver membresías activas en servidor. Propagar contexto inmutable con AsyncLocalStorage y extensión Prisma. Cubrir lecturas únicas, listas, agregados, relaciones y escrituras anidadas. Denegar acceso sin contexto y limitar SQL directo al repositorio autorizado.
-- [ ] Implementar sesiones para los actores sintéticos solo en modo local explícito. Impedir el arranque de ese modo fuera del entorno de demo o pruebas. Añadir `pnpm db:migrate` y `pnpm db:seed` a la demo con semilla idempotente, sin borrar bases existentes.
+- [x] Crear `Tenant, User, UserTenantRole, Project, UserProjectRole, ExternalContact, QrPoint, BudgetAccount, PlanVersion, GanttTask, UfDailyRate`. Versionar plan, calendario y costos. Exigir unicidad de WBS por versión y código de cuenta por obra. Crear índices y claves foráneas compuestas que impidan cruzar obras.
+- [x] Implementar `authorize(principal, projectId, action): ProjectContext`. Resolver membresías activas en servidor. Propagar contexto inmutable con AsyncLocalStorage y extensión Prisma. Cubrir lecturas únicas, listas, agregados, relaciones y escrituras anidadas. Denegar acceso sin contexto y limitar SQL directo al repositorio autorizado.
+- [x] Implementar sesiones para los actores sintéticos solo en modo local explícito. Impedir el arranque de ese modo fuera del entorno de demo o pruebas. Añadir `pnpm db:migrate` y `pnpm db:seed` a la demo con semilla idempotente, sin borrar bases existentes.
 
 **Aceptación** · Sembrar dos veces conserva tres obras. Gerencia ve dos, jefe de Norte ve una, Litoral ve Puerto. Cambiar el ID en la URL, anidar una relación ajena o quitar el rol no permite recuperar datos. El auditor no escribe.
+
+**Verificación** · [Migración y aislamiento de D03](qa/README.md#d03), [permisos y eventos](back/test/d03.test.cjs) y [publicación en navegador](qa/d03-browser.mjs). El repositorio usa npm en `back/` para `db:migrate`, `db:seed` y `demo`.
 
 ### D04 · Consola de obra y primer recorrido navegable
 

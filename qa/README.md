@@ -59,4 +59,22 @@ docker compose -p destraba-browserqa -f qa/compose.yaml -f qa/browser.yaml down
 
 The live login and status checks and the separate worker stop and restart are excluded from these commands.
 
-The [D04 walkthrough](d04.mjs) checks the portfolio, task details, slack, transport costs, keyboard access to reports, simulated decisions and project permissions. It checks widths from 320 to 1366 pixels. See the [desktop simulator](evidence/d04-simulator.png) and [mobile project view](evidence/d04-project-mobile.png). The isolated QA site uses simulated providers and synthetic project data.
+The historical [D04 walkthrough](d04.mjs) used the original local routes and checks the portfolio, task details, slack, transport costs, keyboard access to reports, simulated decisions and project permissions. It checks widths from 320 to 1366 pixels. See the [desktop simulator](evidence/d04-simulator.png) and [mobile project view](evidence/d04-project-mobile.png). The isolated QA site uses simulated providers and synthetic project data.
+
+## D03
+
+Run from the repository root. Use the isolated QA stack with its temporary PostgreSQL filesystem. The API seeds on startup. Wait for health before running the seed a second time. The upgrade script uses a separate database to check migration from the previous schema, repeated deployment and the production demo guard.
+
+```sh
+sh qa/d03-upgrade.sh
+FROM_MAIN=1 sh qa/d03-upgrade.sh
+docker compose -p destraba-d03-qa -f qa/compose.yaml up --build -d --wait web
+docker compose -p destraba-d03-qa -f qa/compose.yaml exec -T api npm run db:seed
+docker compose -p destraba-d03-qa -f qa/compose.yaml exec -T api node < qa/d03-scope.cjs
+docker compose -p destraba-d03-qa -f qa/compose.yaml exec -T api node --input-type=module < qa/d03.mjs
+docker compose -p destraba-d03-qa -f qa/compose.yaml down
+```
+
+[Scope checks](d03-scope.cjs) exercise the Prisma extension and database constraints. [HTTP checks](d03.mjs) verify the three seeded projects, tenant separation, concurrent publication, exact amounts, version history and role changes with the original token. Use a fresh stack for these checks, since the other walkthroughs create additional projects.
+
+For the [browser check](d03-browser.mjs), use the isolated browser stack described above. Import `projectQA` from `./qa/d03-browser.mjs` and run `await projectQA(await browser.newPage(), 'http://127.0.0.1:55174')` in a fresh browser. The older walkthroughs use the pre-merge navigation and local D04 aliases. It creates a separate synthetic company, checks the editor and published view at five viewport widths, reloads the schedule and verifies role edits and revocation. [Published schedule](evidence/d03-publication.png)

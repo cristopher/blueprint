@@ -53,9 +53,9 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
   * `worker-wa` corre `whatsapp-web.js` en proceso separado (sin acceso a Prisma) con sesión persistida en volumen Docker, publica estado y código QR en Redis, procesa envíos de la cola BullMQ `wa-out` y reenvía mensajes entrantes a `wa-in`.
   * `GET /api/v1/whatsapp/status`, `POST /api/v1/whatsapp/send`, `GET /api/v1/whatsapp/send/:jobId`, `GET /api/v1/whatsapp/messages`, `GET /api/v1/whatsapp/messages/:eventId/media`.
 * **Base de datos y semilla (`back/packages/database/`):**
-  * PostgreSQL 16 + Prisma (`Tenant`, `User`, `RefreshToken`, `Project`, `ProjectBuilding`, `UserProjectRole`, `BudgetAccount`, `ResourceItem`, `InventoryStock`, `PurchaseOrder`, `SiteEvent`, `AuditLog`).
-  * Semilla idempotente (`AUTO_SEED_DEMO=true`) con 2 constructoras aisladas para pruebas.
-* **Planificación y costos (D02)** en [`@destraba/shared`](back/packages/shared/src/index.ts). La consola web usa el motor directamente en el navegador. La API aún no publica escenarios.
+  * PostgreSQL 16 + [Prisma](back/packages/database/prisma/schema.prisma) con roles de constructora y obra, cuentas, versiones del plan, partidas y tasas de UF.
+  * Semilla local idempotente (`NODE_ENV=demo` y `AUTO_SEED_DEMO=true`) con 2 constructoras aisladas para pruebas.
+* **Planificación y costos (D02)** en [`@destraba/shared`](back/packages/shared/src/index.ts). La API valida el plan al publicarlo. La consola calcula escenarios sobre las versiones publicadas.
 
 ### Frontend (`front/`)
 * **Login y creación de constructora:** acceso con correo/contraseña, registro de nueva constructora y accesos rápidos a cuentas de prueba.
@@ -63,18 +63,36 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 * **Equipo y permisos:** listado de usuarios de la constructora, alta de usuarios y cambio de roles según permisos.
 * **WhatsApp de obra:** estado en vivo, render del código QR escaneable, envío de mensajes de prueba y bandeja de mensajes recibidos.
 * **Consultas rápidas:** consulta a las obras del tenant y probador de clasificación de avisos de terreno conectados al backend IA.
-* **Planificación (D04)** con portafolio, carta Gantt, consulta local con citas y simulador de flete.
+* **Planificación (D04)** con portafolio, carta Gantt, versiones publicadas y simulación de decisiones.
 
 ---
 
+## Planificación con datos de obra (D03)
+
+1. Inicia la aplicación con `NODE_ENV=production` y `AUTO_SEED_DEMO=false`. Si tu archivo `.env` anterior activaba la semilla, desactívala antes de arrancar. Configura contraseñas propias y un `JWT_ACCESS_SECRET` privado. Usa una base separada para la demostración.
+2. En **Crear constructora**, el primer usuario recibe la administración de la empresa y de la obra inicial. Para otras obras, un administrador de constructora puede abrir **Equipo y permisos → Editar obras**, asignar **Administrador de Obra** y guardar los cargos. Puede quitar un cargo en el mismo formulario.
+3. Abre **Planificación**, selecciona la obra y elige **Crear línea base**. Ingresa fecha inicial, corte, costo diario, partidas WBS, duraciones en días corridos y predecesoras. La UF es opcional y requiere fuente. Al cambiar el corte se solicita de nuevo la tasa. Sin tasa, se calcula solo en CLP.
+4. Publica la primera versión. Con **Nueva versión** puedes ajustar plazos o costos. La carta Gantt conserva la base y muestra el plazo vigente. **Actualizar** vuelve a consultar el servidor. El sobrecosto proyectado de una obra real usa los días adicionales y el costo fijo diario vigente. Las decisiones aprobadas se incluyen en la exposición total. Los saldos leen las cuentas guardadas y distinguen valores desconocidos de ceros.
+
+La gerencia y la administración de constructora pueden consultar toda la cartera activa. Los demás usuarios ven sus obras asignadas. Solo `SITE_ADMIN` publica y resuelve decisiones en su obra. La API comprueba las asignaciones en cada solicitud, aunque el token sea anterior al cambio. La vista abierta se actualiza al navegar, recargar o pulsar **Actualizar**. El auditor solo consulta.
+
+* `GET /api/v1/planning/projects/:id` devuelve la primera y la última publicación, las cuentas y el permiso de publicación.
+* `POST /api/v1/planning/projects/:id/plans` recibe [Publication](back/packages/shared/src/planning/publication.ts) y `expectedVersion` (0 al crear la base). Los pesos son cadenas de enteros y la tasa usa punto decimal. La publicación incluye calendario, horario de referencia, costo diario, corte, tasa y partidas. Se registra la autoría en la misma transacción. Si otro usuario ya publicó, la API responde 409. Guarda tus cambios pendientes aparte y vuelve a cargar la obra antes de intentarlo de nuevo.
+* El motor usa días corridos. El horario de la obra queda registrado para trazabilidad. No se descuentan festivos. Los compromisos y gastos se consultan desde las cuentas disponibles. Este formulario edita el plan y su costo diario.
+
+### Migraciones y recuperación
+
+Antes de actualizar una instalación existente, detén las escrituras y guarda un respaldo de PostgreSQL. El contenedor de la API ejecuta `npm run db:migrate` al iniciar. También puedes ejecutarlo en `back/` con `DATABASE_URL` configurada y el cliente generado mediante `npm run db:generate`.
+
+En una base vacía se aplican `0001_baseline`, `0002_main` y `0003_project_plans`. Si la instalación anterior se creó con `db push`, el script reconoce los esquemas D04 y `fa24c7c` por sus tablas y la columna de rol. Registra las migraciones correspondientes y despliega las pendientes. La migración conserva las asignaciones y copia los roles de empresa a `UserTenantRole`. Las claves compuestas rechazan referencias cruzadas. Si hay datos incompatibles, revisa las filas indicadas y el estado de la migración antes de reintentar. Evita `db push` y los reinicios de volumen. Para revertir la actualización completa restaura el respaldo previo junto con el código anterior. Para corregir un plan publica otra versión.
+
+[Pruebas de aislamiento y actualización](qa/README.md#d03) · [Captura de una publicación de prueba](qa/evidence/d03-publication.png)
+
 ## Recorrido de planificación
 
-1. Entra con `admin@andes.cl` y abre [Planificación](http://localhost:5173/portafolio). En esta demo, los permisos de Conjunto Cordillera (`CORD-01`) habilitan Torre Norte y los de Obra Poniente (`PON-02`) habilitan Torre Sur. Las obras sin plan muestran «Sin datos».
-2. Abre [Torre Norte](http://localhost:5173/obras/norte). Selecciona una fila de la carta Gantt para comparar fechas y ver holguras. Cambia la partida afectada entre **B · Losa** y **C · Pintura**. La losa mueve el último día del 20 al 23 de diciembre. La pintura consume dos días de holgura y mantiene la fecha.
-3. Abre [Simular flete](http://localhost:5173/obras/norte/decisiones/flete) con la losa seleccionada. Ajusta el flete y los días por recuperar. El ejemplo inicial cuesta $400.000, recupera dos días y reduce el sobrecosto proyectado de $3.600.000 a $1.600.000. «Ver reporte» abre la fuente y Esc vuelve al cálculo.
-4. El administrador de obra puede aprobar o rechazar. Aprobar actualiza el vigente simulado y deja una tarea pendiente para Adquisiciones. Con `jefe@andes.cl` puedes confirmar una partida sin aprobar costos.
-
-Los datos, las consultas y las decisiones de este recorrido son locales y simulados. Recargar, salir de la sesión o actualizar los datos de las obras reinicia la demo. No se envían mensajes ni se producen órdenes de compra. Las tareas compartidas y la persistencia se integrarán en D09–D11.
+1. En la instalación de prueba, entra con `admin@andes.cl` y abre [Planificación](http://localhost:5173/portafolio). Selecciona Conjunto Cordillera y revisa la línea base, sus partidas, holguras y cuentas.
+2. Publica una nueva versión y recarga la página para comprobar el cambio. Las cargas semanales también se numeran, pero solo las publicaciones establecen el vigente. **Trabas y Decisiones** muestra las restricciones que se pueden simular. Usa proveedores de prueba y evita el despacho automático en pruebas manuales.
+3. Comprueba con `gerencia@andes.cl` que aparecen las dos obras de Andes. El jefe y el auditor solo tienen Cordillera. La administración de Litoral solo tiene Puerto. La semilla predeterminada crea tres obras. Para incluir la cuarta obra del conjunto de datos chileno configura `SEED_CHILE_MVP=true` en la instalación de demo. Desactivar esa opción conserva las obras ya creadas.
 
 La compilación de `front/` necesita la carpeta `back/packages/shared/src` del mismo repositorio. Docker Compose la incluye mediante `additional_contexts`. Para una compilación web independiente usa `docker buildx build --build-context shared=./back/packages/shared/src ./front` desde la raíz.
 
@@ -152,15 +170,18 @@ Estas pruebas usan un cliente simulado y se ejecutan sin teléfono, Redis ni Pos
 
 ---
 
-## Cuentas de prueba (semilla automática)
+## Cuentas de prueba locales
 
-Si aparece «Credenciales inválidas» en una instalación nueva, verifica que el archivo `.env` de la raíz incluya `AUTO_SEED_DEMO=true`. La pantalla muestra las cuentas de ejemplo incluso cuando se omite la semilla. Para cargar los datos de demostración en una base local vacía con el API en marcha, ejecuta `docker compose exec api npm run seed --workspace=@destraba/database`. No hace falta borrar los volúmenes.
+Desde `back/`, ejecuta `npm run demo` solo en una instalación de prueba aislada. El comando activa `NODE_ENV=demo` y `AUTO_SEED_DEMO=true` y levanta Docker Compose. Con esas variables y una base local migrada, `npm run db:seed` puede repetirse sin borrar datos ni restaurar cargos revocados. El servidor rechaza el arranque con semilla habilitada fuera de `demo` o `test`. Sin modo demo se ocultan los accesos de ejemplo y se deniegan sus sesiones.
 
 Contraseña para todas: `Destraba2026!`
 
 | Correo | Constructora | Rol |
 | --- | --- | --- |
 | `admin@andes.cl` | Constructora Andes SpA | Administrador de Constructora |
+| `gerencia@andes.cl` | Constructora Andes SpA | Gerente de Operaciones |
+| `auditor@andes.cl` | Constructora Andes SpA | Auditor / ITO de Norte |
+| `compras@andes.cl` | Constructora Andes SpA | Adquisiciones de Norte |
 | `jefe@andes.cl` | Constructora Andes SpA | Jefe de Obra (`Conjunto Cordillera`) |
 | `bodega@andes.cl` | Constructora Andes SpA | Bodeguero (`Conjunto Cordillera`) |
 | `prevencion@andes.cl` | Constructora Andes SpA | Prevencionista de Riesgos (`Conjunto Cordillera`) |
@@ -179,4 +200,4 @@ Contraseña para todas: `Destraba2026!`
 | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` | Configuración de Vercel AI SDK + OpenAI |
 | `WA_DEFAULT_TENANT_SLUG`, `WA_CLIENT_ID` | Constructora propietaria e identificador de la cuenta de WhatsApp |
 | `WA_PROJECT_CODE` | Obra opcional para los mensajes entrantes de la cuenta |
-| `AUTO_SEED_DEMO` | Ejecuta la semilla inicial idempotente al arrancar el API (`true`/`false`) |
+| `NODE_ENV`, `AUTO_SEED_DEMO` | Por defecto `production` y `false`. Solo `demo` y `test` admiten `true`. |

@@ -9,6 +9,7 @@ export interface AuthUserContext {
   email: string;
   fullName: string;
   tenantRole: TenantRole;
+  rolesVersion: number;
   projectRoles: Array<{ projectId: string; role: string }>;
 }
 

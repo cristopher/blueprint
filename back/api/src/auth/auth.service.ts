@@ -1,3 +1,4 @@
+import { sessionAllowed } from './demo-session';
 import { initializeBudget } from '@destraba/database';
 import {
   BadRequestException,
@@ -50,14 +51,16 @@ export class AuthService {
     id: string;
     tenantId: string;
     email: string;
-    tenantRole: string;
+    membership: { role: string } | null;
+    isDemo: boolean;
   }) {
+    if (!user.membership || !sessionAllowed(user)) throw new UnauthorizedException();
     const accessToken = await this.jwtService.signAsync(
       {
         sub: user.id,
         tenantId: user.tenantId,
         email: user.email,
-        tenantRole: user.tenantRole,
+        tenantRole: user.membership.role,
       },
       {
         expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN || '15m') as '15m',
@@ -89,12 +92,13 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({
       where: { email },
       include: {
+        membership: true,
         tenant: true,
-        projectRoles: { select: { projectId: true, role: true } },
+        projectRoles: { where: { project: { status: 'ACTIVE' } }, select: { projectId: true, role: true } },
       },
     });
 
-    if (!user || !user.isActive || user.tenant.status !== 'ACTIVE') {
+    if (!user?.membership || !sessionAllowed(user) || !user.isActive || user.tenant.status !== 'ACTIVE') {
       throw new UnauthorizedException('Credenciales inválidas.');
     }
 
@@ -121,7 +125,7 @@ export class AuthService {
         email: user.email,
         fullName: user.fullName,
         phone: user.phone,
-        tenantRole: user.tenantRole,
+        tenantRole: user.membership.role,
         tenant: {
           id: user.tenant.id,
           slug: user.tenant.slug,
@@ -166,13 +170,14 @@ export class AuthService {
       });
 
       const user = await tx.user.create({
+        include: { membership: true },
         data: {
           tenantId: tenant.id,
           email,
           passwordHash,
           fullName: data.fullName,
           phone: data.phone,
-          tenantRole: 'TENANT_ADMIN',
+          membership: { create: { role: 'TENANT_ADMIN' } },
         },
       });
 
@@ -217,7 +222,7 @@ export class AuthService {
         id: created.user.id,
         email: created.user.email,
         fullName: created.user.fullName,
-        tenantRole: created.user.tenantRole,
+        tenantRole: 'TENANT_ADMIN',
         tenant: {
           id: created.tenant.id,
           slug: created.tenant.slug,
@@ -237,14 +242,14 @@ export class AuthService {
     const tokenHash = this.hashToken(refreshToken);
     const stored = await this.prisma.refreshToken.findUnique({
       where: { tokenHash },
-      include: { user: { include: { tenant: true } } },
+      include: { user: { include: { tenant: true, membership: true } } },
     });
 
     if (
       !stored ||
       stored.revokedAt ||
       stored.expiresAt < new Date() ||
-      !stored.user.isActive ||
+      !stored.user.isActive || !sessionAllowed(stored.user) || !stored.user.membership ||
       stored.user.tenant.status !== 'ACTIVE'
     ) {
       throw new UnauthorizedException('Token de renovación inválido o vencido.');
@@ -275,20 +280,22 @@ export class AuthService {
     const user = await this.prisma.user.findFirst({
       where: { id: ctx.userId, tenantId: ctx.tenantId },
       include: {
+        membership: true,
         tenant: true,
         projectRoles: {
+          where: { project: { status: 'ACTIVE' } },
           include: { project: { select: { id: true, name: true, code: true } } },
         },
       },
     });
-    if (!user) throw new UnauthorizedException();
+    if (!user?.membership || !sessionAllowed(user)) throw new UnauthorizedException();
 
     return {
       id: user.id,
       email: user.email,
       fullName: user.fullName,
       phone: user.phone,
-      tenantRole: user.tenantRole,
+      tenantRole: user.membership.role,
       tenant: {
         id: user.tenant.id,
         slug: user.tenant.slug,

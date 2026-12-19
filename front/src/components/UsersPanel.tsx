@@ -35,11 +35,12 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
     currentUser.tenantRole === 'OPERATIONS_MANAGER';
   const canEditRoles = currentUser.tenantRole === 'TENANT_ADMIN';
 
+  const [editing, setEditing] = useState<TenantUserItem | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('Destraba2026!');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [tenantRole, setTenantRole] = useState<'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER'>('MEMBER');
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
@@ -111,7 +112,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
       setFullName('');
       setEmail('');
       setPhone('');
-      setPassword('Destraba2026!');
+      setPassword('');
       setShowForm(false);
       await onRefresh();
       setMessage('Usuario agregado correctamente a tu constructora.');
@@ -123,13 +124,14 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
   }
 
   async function handleRoleChange(
-    userId: string,
-    newRole: 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER',
+    target: TenantUserItem,
+    changes: Parameters<typeof api.updateUserRoles>[1],
   ) {
     setBusy(true);
     setMessage(null);
     try {
-      await api.updateUserRoles(userId, { tenantRole: newRole });
+      await api.updateUserRoles(target.id, { expectedRolesVersion: target.rolesVersion, ...changes });
+      setEditing(null);
       await onRefresh();
       setMessage('Permisos actualizados.');
     } catch (err) {
@@ -155,7 +157,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
         {canCreate && (
           <button
             type="button"
-            onClick={() => setShowForm((v) => !v)}
+            onClick={() => { setEditing(null); setShowForm(v => !v); }}
             className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex shrink-0 items-center gap-2"
           >
             <UserPlus className="w-4 h-4" strokeWidth={1.75} />
@@ -209,6 +211,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
             <label className="block text-[13px] font-medium mb-1">Contraseña inicial</label>
             <div className="relative">
               <input
+                autoComplete="new-password"
                 type={showPassword ? 'text' : 'password'}
                 required
                 minLength={8}
@@ -260,7 +263,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                 onChange={(e) => setProjectRole(e.target.value)}
                 className="w-full min-w-0 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
               >
-                {PROJECT_ROLE_OPTIONS.map(([val, label]) => (
+                {PROJECT_ROLE_OPTIONS.filter(([val]) => canEditRoles || val !== 'SITE_ADMIN').map(([val, label]) => (
                   <option key={val} value={val}>
                     {label}
                   </option>
@@ -358,13 +361,8 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                   {canEditRoles && u.id !== currentUser.id ? (
                     <select
                       value={u.tenantRole}
-                      disabled={busy}
-                      onChange={(e) =>
-                        handleRoleChange(
-                          u.id,
-                          e.target.value as 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER',
-                        )
-                      }
+                      disabled={busy || !!editing}
+                      onChange={e => handleRoleChange(u, { tenantRole: e.target.value as TenantUserItem['tenantRole'] })}
                       className="max-w-full h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
                     >
                       <option value="TENANT_ADMIN">Administrador de Constructora</option>
@@ -379,7 +377,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                 </td>
                 <td className="md:py-3.5 px-4 min-w-0">
                   {u.projectRoles.length === 0 ? (
-                    <span className="text-[13px] text-[#6B7280]">Todas las obras (según nivel)</span>
+                    <span className="text-[13px] text-[#6B7280]">{u.tenantRole === 'MEMBER' ? 'Sin obra asignada' : 'Todas las obras (según nivel)'}</span>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
                       {u.projectRoles.map((r, idx) => (
@@ -392,6 +390,14 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                       ))}
                     </div>
                   )}
+                  {canEditRoles && <button type="button" aria-label={'Editar obras de ' + u.fullName}
+                    disabled={busy} className="block mt-2 text-[13px] font-medium text-[#1C3D8C] hover:underline"
+                    onClick={() => { setEditing(u); setShowForm(false); setMessage(null); }}>
+                    Editar obras
+                  </button>}
+                  {editing?.id === u.id && <Assignments target={editing} projects={projects} busy={busy}
+                    cancel={() => setEditing(null)}
+                    save={projectAssignments => handleRoleChange(editing, { projectAssignments })} />}
                 </td>
                 <td className="md:py-3.5 px-4 whitespace-nowrap">
                   <button
@@ -479,4 +485,47 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
       </div>
     </div>
   );
+}
+
+type Assignment = { projectId: string; role: string };
+
+function Assignments({ target, projects, busy, save, cancel }: {
+  target: TenantUserItem;
+  projects: ProjectItem[];
+  busy: boolean;
+  save: (rows: Assignment[]) => void;
+  cancel: () => void;
+}) {
+  const [rows, setRows] = useState<Assignment[]>(() =>
+    target.projectRoles.map(({ projectId, role }) => ({ projectId, role })));
+  const update = (index: number, change: Partial<Assignment>) =>
+    setRows(rows.map((row, i) => i === index ? { ...row, ...change } : row));
+  const selectStyle = 'w-full min-w-0 h-9 px-2 border border-[#C8C5BA] rounded-[6px] bg-white';
+  return <form className="mt-2 space-y-3 text-[13px]" onSubmit={e => { e.preventDefault(); save(rows); }}>
+    {rows.map((row, i) => (
+      <fieldset key={i} className="space-y-1.5 min-w-0" disabled={busy}>
+        <select aria-label={'Obra ' + (i + 1)} className={selectStyle} value={row.projectId} required
+          onChange={e => update(i, { projectId: e.target.value })}>
+          {!projects.some(p => p.id === row.projectId) && <option value={row.projectId}>Obra inactiva</option>}
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <select aria-label={'Cargo ' + (i + 1)} className={selectStyle} value={row.role}
+          onChange={e => update(i, { role: e.target.value })}>
+          {PROJECT_ROLE_OPTIONS.map(([role, label]) => <option key={role} value={role}>{label}</option>)}
+        </select>
+        <button type="button" className="text-[#A12F19]" onClick={() => setRows(rows.filter((_, j) => i !== j))}>
+          Quitar cargo {i + 1}
+        </button>
+      </fieldset>
+    ))}
+    {rows.length === 0 && <p>{target.tenantRole === 'MEMBER' ? 'Quedará sin acceso a obras.' : 'Conserva la consulta del portafolio.'}</p>}
+    <button type="button" className="block font-medium text-[#1C3D8C]" disabled={!projects.length || busy}
+      onClick={() => setRows([...rows, { projectId: projects[0].id, role: 'FIELD_CHIEF' }])}>
+      + Agregar cargo
+    </button>
+    <div className="flex gap-3 flex-wrap">
+      <button disabled={busy} className="px-3 h-9 bg-[#1C3D8C] text-white rounded-[6px]">Guardar cargos</button>
+      <button type="button" onClick={cancel} disabled={busy}>Cancelar</button>
+    </div>
+  </form>;
 }

@@ -5,11 +5,10 @@ import { z } from 'zod';
 import {
   budgetBalanceClp,
   Categories4M,
-  schedule,
-  simulate,
-  type PlanInput,
   type WaMediaKind,
 } from '@destraba/shared';
+import { snapshot } from '@destraba/database';
+import { projectScenario } from '../planning/projection';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -18,10 +17,6 @@ export interface AnswerCitation {
   path: string;
   section: 'planning' | 'decisions';
   detail: string;
-}
-
-function addIsoDays(iso: string, delta: number): string {
-  return new Date(Date.parse(`${iso}T00:00:00Z`) + delta * 86_400_000).toISOString().slice(0, 10);
 }
 
 export interface MediaAnalysisInput {
@@ -117,12 +112,12 @@ export class AiService {
         stocks: { include: { resource: true } },
         purchaseOrders: { include: { resource: true } },
         planVersions: {
-          where: { kind: 'BASE' },
+          where: { kind: { in: ['BASE', 'REVISION'] } },
           orderBy: { versionNumber: 'asc' },
           include: { tasks: { orderBy: { wbsCode: 'asc' } } },
         },
         planningConstraints: { orderBy: { createdAt: 'desc' } },
-        planningDecisions: { orderBy: { createdAt: 'desc' }, take: 5 },
+        planningDecisions: { orderBy: { createdAt: 'desc' } },
         actionItems: { orderBy: { createdAt: 'desc' }, take: 5 },
         auditLogs: {
           where: { folio: { not: null } },
@@ -136,12 +131,6 @@ export class AiService {
       throw new BadRequestException('Obra no encontrada en tu constructora.');
     }
 
-    const ufRow =
-      (await this.prisma.ufDailyRate?.findFirst?.({ orderBy: { rateDate: 'desc' } })) ?? null;
-    const ufRate = ufRow
-      ? { date: ufRow.rateDate, clpPerUf: String(Math.round(ufRow.valueClp)), source: ufRow.source }
-      : null;
-
     const recentEvents = await this.prisma.siteEvent.findMany({
       where: { tenantId: ctx.tenantId, projectId: projectFilter },
       orderBy: { createdAt: 'desc' },
@@ -152,59 +141,12 @@ export class AiService {
 
     const obrasContext = projects.map((p) => {
       let motorCpm: Record<string, unknown> | null = null;
-      const baseVer = (p.planVersions || []).find((v) => v.tasks.length > 0);
-      if (baseVer) {
-        const validCodes = new Set(baseVer.tasks.map((t) => t.wbsCode));
-        const starts = baseVer.tasks
-          .map((t) => t.plannedStart)
-          .filter((d): d is string => Boolean(d && /^\d{4}-\d{2}-\d{2}$/.test(d)))
-          .sort();
-        const basePlan: PlanInput = {
-          projectId: p.id,
-          version: Math.max(1, baseVer.versionNumber),
-          calendar: 'CALENDAR_DAYS',
-          startDate: starts[0] || '2026-12-14',
-          tasks: baseVer.tasks.map((t) => ({
-            wbs: t.wbsCode,
-            durationDays: Math.max(1, Math.round(t.durationDays || 1)),
-            predecessors: Array.isArray(t.predecessorsJson)
-              ? [...new Set((t.predecessorsJson as unknown[]).map(String).filter((x) => validCodes.has(x) && x !== t.wbsCode))]
-              : [],
-          })),
-        };
+      const published = (p.planVersions || []).filter(v => v.tasks.length > 0);
+      const base = published[0];
+      const latest = published.at(-1);
+      if (base && latest) {
         try {
-          const baseSched = schedule(basePlan);
-          const startMap = new Map(baseSched.tasks.map((t) => [t.wbs, t.earlyStart]));
-          const openConstraints = p.planningConstraints
-            .filter((c) => c.status === 'OPEN' || c.status === 'CONFIRMED')
-            .map((c) => {
-              const targetWbs = startMap.has(c.wbsCode) ? c.wbsCode : basePlan.tasks[0].wbs;
-              const baseStart = startMap.get(targetWbs) || basePlan.startDate;
-              return {
-                id: c.id,
-                projectId: p.id,
-                version: 1,
-                planVersion: basePlan.version,
-                wbs: targetWbs,
-                earliestStart: c.slipDays > 0 ? addIsoDays(baseStart, c.slipDays) : baseStart,
-                state: 'OPEN' as const,
-                isHardGate: false,
-              };
-            });
-          const approvedCosts = p.planningDecisions
-            .filter((d) => d.status === 'APPROVED')
-            .map((d) => ({ decisionId: d.id, version: 1, costClp: d.costClp }));
-
-          const sim = simulate({
-            baseline: basePlan,
-            current: { ...basePlan, version: basePlan.version + approvedCosts.length },
-            constraints: openConstraints,
-            approvedCosts,
-            siteFixedDailyClp: String(p.siteFixedDailyClp),
-            costVersion: 1,
-            valuationDate: ufRate?.date || basePlan.startDate,
-            ufRate,
-          });
+          const sim = projectScenario(p.id, snapshot(base), snapshot(latest), p.planningConstraints, p.planningDecisions);
           motorCpm = {
             finBase: sim.baseline.lastWorkDay,
             finPrevisto: sim.forecast?.lastWorkDay ?? null,
@@ -217,7 +159,7 @@ export class AiService {
             label: `${p.code} · ${p.name}`,
             path: `/obras/${p.id}`,
             section: 'planning',
-            detail: `${sim.delayDays ?? 0} días extra · $${Number(sim.totalClp ?? 0).toLocaleString('es-CL')} CLP`,
+            detail: `${sim.delayDays ?? 0} días extra · $${BigInt(sim.totalClp ?? 0).toLocaleString('es-CL')} CLP`,
           });
         } catch {
           motorCpm = null;
@@ -246,7 +188,9 @@ export class AiService {
         codigo: p.code,
         nombre: p.name,
         ubicacion: p.location,
-        costoFijoDiarioClp: p.siteFixedDailyClp,
+        costoFijoDiarioClp: String(latest?.siteFixedDailyClp ?? p.siteFixedDailyClp),
+        tasaUfVigente: latest?.ufRateJson ?? null,
+        fechaCorte: latest?.valuationDate ?? null,
         motorPlanificacionCpm: motorCpm,
         edificios: p.buildings.map((b) => `${b.name} (${b.floors} pisos)`),
         presupuesto7CuentasClp: p.budgetAccounts.map((acc) => ({
@@ -256,8 +200,8 @@ export class AiService {
           devengado: acc.spentClp,
           saldo: budgetBalanceClp({
             budgetClp: acc.budgetClp !== null ? String(acc.budgetClp) : null,
-            committedClp: String(acc.committedClp ?? 0),
-            spentClp: String(acc.spentClp ?? 0),
+            committedClp: acc.committedClp?.toString() ?? null,
+            spentClp: acc.spentClp?.toString() ?? null,
           }),
         })),
         restriccionesAbiertas: p.planningConstraints
@@ -268,7 +212,7 @@ export class AiService {
             causa: c.cause,
             ocErp: c.erpPoNumber,
           })),
-        decisionesBitacora: p.planningDecisions.map((d) => ({
+        decisionesBitacora: p.planningDecisions.slice(0, 5).map((d) => ({
           folio: d.folio,
           titulo: d.title,
           estado: d.status,
@@ -307,7 +251,6 @@ export class AiService {
     const contextSummary = {
       constructora: ctx.tenantName,
       usuario: `${ctx.fullName} (${ctx.tenantRole})`,
-      tasaUfVigente: ufRate,
       obras: obrasContext,
       ultimosMensajesObra: recentEvents.map((e) => {
         const extracted = e.extractedJson as { media?: { kind?: string; filename?: string } } | null;

@@ -122,8 +122,8 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           where: { id: params.projectId, tenantId },
           include: {
             planVersions: {
-              where: { kind: 'BASE' },
-              orderBy: { versionNumber: 'asc' },
+              where: { kind: { in: ['BASE', 'REVISION'] } },
+              orderBy: { versionNumber: 'desc' },
               include: { tasks: { orderBy: { wbsCode: 'asc' } } },
             },
           },
@@ -136,8 +136,8 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           where: { tenantId, code: 'OBRA-CL-2026-01' },
           include: {
             planVersions: {
-              where: { kind: 'BASE' },
-              orderBy: { versionNumber: 'asc' },
+              where: { kind: { in: ['BASE', 'REVISION'] } },
+              orderBy: { versionNumber: 'desc' },
               include: { tasks: { orderBy: { wbsCode: 'asc' } } },
             },
           },
@@ -146,8 +146,8 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           where: { tenantId },
           include: {
             planVersions: {
-              where: { kind: 'BASE' },
-              orderBy: { versionNumber: 'asc' },
+              where: { kind: { in: ['BASE', 'REVISION'] } },
+              orderBy: { versionNumber: 'desc' },
               include: { tasks: { orderBy: { wbsCode: 'asc' } } },
             },
           },

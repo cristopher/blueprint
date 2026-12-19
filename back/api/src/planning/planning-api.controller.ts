@@ -1,3 +1,4 @@
+import { PlanRepository } from './plan-repository';
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators';
@@ -7,7 +8,12 @@ import { PlanningApiService } from './planning-api.service';
 @Controller('planning')
 @UseGuards(JwtAuthGuard)
 export class PlanningApiController {
-  constructor(private readonly planningApi: PlanningApiService) {}
+  constructor(private readonly planningApi: PlanningApiService, private readonly plans: PlanRepository) {}
+
+  @Post('projects/:projectId/plans')
+  publish(@CurrentUser() user: AuthUserContext, @Param('projectId') id: string, @Body() body: unknown) {
+    return this.plans.publish(user, id, body);
+  }
 
   @Get('portfolio')
   portfolio(@CurrentUser() user: AuthUserContext) {

@@ -1,10 +1,11 @@
+import { demoEnabled } from '../src/demo';
 import * as fs from 'fs';
 import * as path from 'path';
 import { initializeBudget } from '../src/budgets';
-import { PrismaClient, TenantRole, ProjectRole, ResourceType, BudgetAccountType } from '@prisma/client';
+import { type Prisma, PrismaClient, TenantRole, ProjectRole, BudgetAccountType, ResourceType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
-const prisma = new PrismaClient();
+const client = new PrismaClient();
 
 const DEFAULT_WORKING_HOURS = {
   timezone: 'America/Santiago',
@@ -15,7 +16,19 @@ const DEFAULT_WORKING_HOURS = {
 };
 
 async function main() {
+  if (!demoEnabled()) throw new Error('La semilla solo se ejecuta en demo o test.');
   const passwordHash = await bcrypt.hash('Destraba2026!', 10);
+
+  await client.$transaction(tx => seed(tx, passwordHash), { isolationLevel: 'Serializable', timeout: 30000 });
+  console.log('Seed completado con éxito.');
+}
+
+async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
+  // Do not add a publicly known demo administrator to an existing real tenant.
+  const occupied = await prisma.tenant.findFirst({
+    where: { slug: { in: ['andes', 'litoral'] }, users: { none: { isDemo: true } } },
+  });
+  if (occupied) throw new Error('La constructora ya existe fuera de la demo.');
 
   // 1. Constructora Andes (Tenant 1)
   const andes = await prisma.tenant.upsert({
@@ -50,7 +63,7 @@ async function main() {
     create: {
       tenantId: andes.id,
       code: 'CORD-01',
-      name: 'Conjunto Cordillera',
+      name: 'Conjunto Cordillera', demoKey: 'norte',
       location: 'Santiago, RM',
       siteFixedDailyClp: 1200000,
       workingHoursJson: DEFAULT_WORKING_HOURS,
@@ -63,7 +76,7 @@ async function main() {
     create: {
       tenantId: andes.id,
       code: 'PON-02',
-      name: 'Obra Poniente',
+      name: 'Obra Poniente', demoKey: 'sur',
       location: 'Maipú, RM',
       siteFixedDailyClp: 950000,
       workingHoursJson: DEFAULT_WORKING_HOURS,
@@ -178,84 +191,6 @@ async function main() {
   });
 
   // Usuarios Andes
-  const adminAndes = await prisma.user.upsert({
-    where: { email: 'admin@andes.cl' },
-    update: {},
-    create: {
-      tenantId: andes.id,
-      email: 'admin@andes.cl',
-      passwordHash,
-      fullName: 'Carlos Méndez',
-      phone: '+56911110001',
-      tenantRole: TenantRole.TENANT_ADMIN,
-    },
-  });
-
-  const jefeObra = await prisma.user.upsert({
-    where: { email: 'jefe@andes.cl' },
-    update: {},
-    create: {
-      tenantId: andes.id,
-      email: 'jefe@andes.cl',
-      passwordHash,
-      fullName: 'Rodrigo Valdés',
-      phone: '+56911110002',
-      tenantRole: TenantRole.MEMBER,
-    },
-  });
-
-  const bodeguero = await prisma.user.upsert({
-    where: { email: 'bodega@andes.cl' },
-    update: {},
-    create: {
-      tenantId: andes.id,
-      email: 'bodega@andes.cl',
-      passwordHash,
-      fullName: 'Luis Paredes',
-      phone: '+56911110003',
-      tenantRole: TenantRole.MEMBER,
-    },
-  });
-
-  const hse = await prisma.user.upsert({
-    where: { email: 'prevencion@andes.cl' },
-    update: {},
-    create: {
-      tenantId: andes.id,
-      email: 'prevencion@andes.cl',
-      passwordHash,
-      fullName: 'Marcela Rojas',
-      phone: '+56911110004',
-      tenantRole: TenantRole.MEMBER,
-    },
-  });
-
-  const roleBindings: Array<{ userId: string; role: ProjectRole }> = [
-    { userId: adminAndes.id, role: ProjectRole.SITE_ADMIN },
-    { userId: jefeObra.id, role: ProjectRole.SITE_CHIEF },
-    { userId: bodeguero.id, role: ProjectRole.WAREHOUSE_KEEPER },
-    { userId: hse.id, role: ProjectRole.HSE_OFFICER },
-  ];
-
-  for (const rb of roleBindings) {
-    await prisma.userProjectRole.upsert({
-      where: {
-        userId_projectId_role: {
-          userId: rb.userId,
-          projectId: cordillera.id,
-          role: rb.role,
-        },
-      },
-      update: {},
-      create: {
-        tenantId: andes.id,
-        userId: rb.userId,
-        projectId: cordillera.id,
-        role: rb.role,
-      },
-    });
-  }
-
   // Proyecto y usuario de Litoral (para verificar aislamiento multi-tenant)
   const puerto = await prisma.project.upsert({
     where: { tenantId_code: { tenantId: litoral.id, code: 'PTO-01' } },
@@ -263,7 +198,7 @@ async function main() {
     create: {
       tenantId: litoral.id,
       code: 'PTO-01',
-      name: 'Obra Puerto',
+      name: 'Obra Puerto', demoKey: 'puerto',
       location: 'Valparaíso',
       siteFixedDailyClp: 1100000,
       workingHoursJson: DEFAULT_WORKING_HOURS,
@@ -272,35 +207,33 @@ async function main() {
 
   await initializeBudget(prisma, puerto);
 
-  const adminLitoral = await prisma.user.upsert({
-    where: { email: 'admin@litoral.cl' },
-    update: {},
-    create: {
-      tenantId: litoral.id,
-      email: 'admin@litoral.cl',
-      passwordHash,
-      fullName: 'Sofía Herrera',
-      phone: '+56922220001',
-      tenantRole: TenantRole.TENANT_ADMIN,
-    },
-  });
-
-  await prisma.userProjectRole.upsert({
-    where: {
-      userId_projectId_role: {
-        userId: adminLitoral.id,
-        projectId: puerto.id,
-        role: ProjectRole.SITE_ADMIN,
-      },
-    },
-    update: {},
-    create: {
-      tenantId: litoral.id,
-      userId: adminLitoral.id,
-      projectId: puerto.id,
-      role: ProjectRole.SITE_ADMIN,
-    },
-  });
+  async function actor(
+    project: typeof cordillera, email: string, fullName: string,
+    tenantRole: TenantRole, role?: ProjectRole, phone?: string,
+  ) {
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      if (!existing.isDemo || existing.tenantId !== project.tenantId) throw new Error('Identidad de prueba ocupada.');
+      // Never recreate a role removed by an administrator.
+      return existing;
+    }
+    const user = await prisma.user.create({ data: {
+      tenantId: project.tenantId, email, fullName, passwordHash, phone, isDemo: true,
+      membership: { create: { role: tenantRole } },
+    } });
+    if (role) await prisma.userProjectRole.create({ data: {
+      tenantId: project.tenantId, userId: user.id, projectId: project.id, role,
+    } });
+    return user;
+  }
+  const adminAndes = await actor(cordillera, 'admin@andes.cl', 'Carlos Méndez', 'TENANT_ADMIN', 'SITE_ADMIN', '+56911110001');
+  const jefeObra = await actor(cordillera, 'jefe@andes.cl', 'Rodrigo Valdés', 'MEMBER', 'SITE_CHIEF', '+56911110002');
+  const bodeguero = await actor(cordillera, 'bodega@andes.cl', 'Luis Paredes', 'MEMBER', 'WAREHOUSE_KEEPER', '+56911110003');
+  const hse = await actor(cordillera, 'prevencion@andes.cl', 'Marcela Rojas', 'MEMBER', 'HSE_OFFICER', '+56911110004');
+  await actor(cordillera, 'gerencia@andes.cl', 'Gerencia Andes', 'OPERATIONS_MANAGER');
+  await actor(cordillera, 'auditor@andes.cl', 'Auditoría Norte', 'MEMBER', 'AUDITOR_ITO');
+  await actor(cordillera, 'compras@andes.cl', 'Compras Norte', 'MEMBER', 'PROCUREMENT');
+  await actor(puerto, 'admin@litoral.cl', 'Sofía Herrera', 'TENANT_ADMIN', 'SITE_ADMIN', '+56922220001');
 
   // D03: Tasa UF diaria, PlanVersion base + GanttTask (A, B, C, D), ExternalContact y QrPoint
   await prisma.ufDailyRate.upsert({
@@ -319,6 +252,7 @@ async function main() {
       projectId: cordillera.id,
       versionNumber: 1,
       kind: 'BASE',
+      valuationDate: '2026-12-16', ufRateJson: { clpPerUf: '40000', source: 'SEED' },
       label: 'Línea Base Oficial v1',
       calendarJson: { workdays: [1, 2, 3, 4, 5], holidays: [] },
       siteFixedDailyClp: cordillera.siteFixedDailyClp,
@@ -500,7 +434,7 @@ async function main() {
 
   // Dataset oficial Hack CChC 2026: obra_demo_chile_mvp.json (Edificio Oficinas Cordillera)
   const datasetPath = path.join(__dirname, 'obra_demo_chile_mvp.json');
-  if (fs.existsSync(datasetPath)) {
+  if (process.env.SEED_CHILE_MVP === 'true' && fs.existsSync(datasetPath)) {
     const rawDataset = JSON.parse(fs.readFileSync(datasetPath, 'utf-8')) as {
       project: { project_id: string; name: string; location: string; floors: number };
       financial_parameters_clp: { fixed_site_overhead_daily_clp: number; uf_reference_clp: number };
@@ -535,6 +469,9 @@ async function main() {
       create: { rateDate: '2026-12-17', valueClp: ufVal, source: 'DATASET_MVP' },
     });
 
+    const existingMvp = await prisma.project.findUnique({
+      where: { tenantId_code: { tenantId: andes.id, code: rawDataset.project.project_id } },
+    });
     const mvpProject = await prisma.project.upsert({
       where: {
         tenantId_code: { tenantId: andes.id, code: rawDataset.project.project_id },
@@ -567,7 +504,11 @@ async function main() {
     });
 
     // Asignar los 4 roles del equipo a la obra del dataset
-    for (const rb of roleBindings) {
+    const roleBindings: Array<{ userId: string; role: ProjectRole }> = [
+      { userId: adminAndes.id, role: 'SITE_ADMIN' }, { userId: jefeObra.id, role: 'SITE_CHIEF' },
+      { userId: bodeguero.id, role: 'WAREHOUSE_KEEPER' }, { userId: hse.id, role: 'HSE_OFFICER' },
+    ];
+    for (const rb of existingMvp ? [] : roleBindings) {
       await prisma.userProjectRole.upsert({
         where: {
           userId_projectId_role: {
@@ -711,7 +652,7 @@ async function main() {
         tenantId: andes.id,
         projectId: mvpProject.id,
         versionNumber: 1,
-        kind: 'BASE',
+        kind: 'BASE', valuationDate: '2026-12-17', ufRateJson: { clpPerUf: String(ufVal), source: 'DATASET_MVP' },
         label: 'Macro Gantt Piso 7 (Semana 21)',
         calendarJson: { workdays: [1, 2, 3, 4, 5], holidays: [] },
         siteFixedDailyClp: rawDataset.financial_parameters_clp.fixed_site_overhead_daily_clp,
@@ -862,7 +803,6 @@ async function main() {
     });
   }
 
-  console.log('Seed completado con éxito.');
 }
 
 main()
@@ -871,5 +811,5 @@ main()
     process.exit(1);
   })
   .finally(async () => {
-    await prisma.$disconnect();
+    await client.$disconnect();
   });

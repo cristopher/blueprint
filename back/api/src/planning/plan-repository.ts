@@ -1,0 +1,117 @@
+import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { z } from 'zod';
+import { inProject, Prisma, scopedClient, snapshot } from '@destraba/database';
+import { CostClpSchema, UfPriceSchema } from '@destraba/shared/dist/finance/money';
+import { LocalDateSchema } from '@destraba/shared/dist/planning/calendar';
+import { TaskSchema } from '@destraba/shared/dist/planning/contracts';
+import { schedule } from '@destraba/shared/dist/planning/cpm';
+import { GovernanceService } from '../governance/governance.service';
+import { ProjectGuard } from '../auth/project.guard';
+import type { AuthUserContext } from '../common/tenant-context';
+import { validationError } from '../common/validation';
+import { PrismaService } from '../prisma/prisma.service';
+
+const PublicationSchema = z.object({
+  expectedVersion: z.number().int().min(0).max(2147483646),
+  calendar: z.literal('CALENDAR_DAYS'),
+  startDate: LocalDateSchema,
+  valuationDate: LocalDateSchema,
+  siteFixedDailyClp: CostClpSchema.max(18),
+  ufRate: z.object({
+    clpPerUf: z.string().regex(/^\d{1,14}(\.\d{1,10})?$/, 'Valor UF fuera de rango').pipe(UfPriceSchema),
+    source: z.string().trim().min(1).max(200),
+  }).strict().nullable(),
+  tasks: z.array(TaskSchema.extend({
+    durationDays: z.number().int().min(0).max(2147483647),
+    name: z.string().trim().min(1).max(160),
+    wbs: z.string().trim().min(1).max(64).regex(/^[^,\s]+$/, 'Usa una WBS sin comas ni espacios'),
+  })).min(1),
+}).strict();
+
+const include = { tasks: true } as const;
+const published = { kind: { in: ['BASE', 'REVISION'] } };
+const conflict = () => new ConflictException('Ya existe otra versión. Actualiza la obra antes de publicar.');
+
+@Injectable()
+export class PlanRepository {
+  private readonly db;
+
+  constructor(prisma: PrismaService, private readonly guard: ProjectGuard, private readonly governance: GovernanceService) {
+    this.db = scopedClient(prisma);
+  }
+
+  async read(user: AuthUserContext, projectId: string) {
+    const ctx = await this.guard.authorize(user, projectId, 'plan.read');
+    return inProject(ctx, () => this.db.$transaction(async tx => {
+      const project = await tx.project.findFirst();
+      if (!project) throw new NotFoundException('Obra no disponible.');
+      const first = await tx.planVersion.findFirst({ where: published, orderBy: { versionNumber: 'asc' }, include });
+      const last = first && await tx.planVersion.findFirst({ where: published, orderBy: { versionNumber: 'desc' }, include });
+      const byDate = { orderBy: { createdAt: 'desc' as const } };
+      const actionItems = await tx.actionItem.findMany(byDate);
+      const decisions = await tx.planningDecision.findMany(byDate);
+      return {
+        ...project, canPublish: ctx.permissions.includes('plan.publish'),
+        baseline: first?.tasks.length ? snapshot(first) : null,
+        current: last?.tasks.length ? snapshot(last) : null,
+        buildingsCount: await tx.projectBuilding.count(),
+        budgetAccounts: await tx.budgetAccount.findMany({ orderBy: { code: 'asc' } }),
+        planningConstraints: await tx.planningConstraint.findMany(byDate),
+        planningDecisions: decisions.map(d => ({ ...d, actionItems: actionItems.filter(a => a.decisionId === d.id) })),
+        actionItems, auditLogs: await tx.auditLog.findMany({ ...byDate, take: 15 }),
+      };
+    }, { isolationLevel: 'RepeatableRead' }));
+  }
+
+  async publish(user: AuthUserContext, projectId: string, body: unknown) {
+    const ctx = await this.guard.authorize(user, projectId, 'plan.publish');
+    const parsed = PublicationSchema.safeParse(body);
+    if (!parsed.success) throw validationError(parsed.error);
+    const { expectedVersion, ...plan } = parsed.data;
+    const version = expectedVersion + 1;
+    try {
+      schedule({
+        projectId, version, calendar: plan.calendar, startDate: plan.startDate,
+        tasks: plan.tasks.map(({ name, ...task }) => task),
+      });
+    } catch (error) {
+      if (error instanceof RangeError) throw new UnprocessableEntityException(error.message);
+      throw error;
+    }
+    const { tenantId, actorId } = ctx;
+    try {
+      return await inProject(ctx, () => this.db.$transaction(async tx => {
+        const project = await tx.project.findFirst({ select: { demoKey: true, workingHoursJson: true } });
+        if (!project) throw new ForbiddenException('No se puede publicar en esta obra.');
+        const latest = await tx.planVersion.aggregate({ where: published, _max: { versionNumber: true } });
+        if ((latest._max.versionNumber ?? 0) !== expectedVersion) throw conflict();
+        // Weekly imports share the sequence but never replace a published plan.
+        const all = await tx.planVersion.aggregate({ _max: { versionNumber: true } });
+        const versionNumber = (all._max.versionNumber ?? 0) + 1;
+        const created = await tx.planVersion.create({ data: {
+          tenantId, projectId, versionNumber, authorId: actorId,
+          label: expectedVersion ? 'Revisión v' + versionNumber : 'Línea base',
+          kind: expectedVersion ? 'REVISION' : 'BASE',
+          startDate: plan.startDate, valuationDate: plan.valuationDate,
+          calendarJson: { calendar: plan.calendar, workingHours: project.workingHoursJson },
+          siteFixedDailyClp: BigInt(plan.siteFixedDailyClp), ufRateJson: plan.ufRate ?? Prisma.DbNull,
+        } });
+        await tx.ganttTask.createMany({ data: plan.tasks.map(task => ({
+          tenantId, projectId, planVersionId: created.id, wbsCode: task.wbs, name: task.name,
+          durationDays: task.durationDays, predecessorsJson: task.predecessors,
+          plannedStart: task.earliestStart, progressJson: task.progress,
+        })) });
+        await this.governance.appendAuditEntry(tx, {
+          tenantId, projectId, actorUserId: actorId, actorEmail: user.email, action: 'PLAN_PUBLISHED',
+          payload: { version: versionNumber, rolesVersion: ctx.rolesVersion, correlationId: ctx.correlationId },
+        });
+        return { version: versionNumber };
+      }, { isolationLevel: 'RepeatableRead' }));
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002','P2034'].includes(error.code)) {
+        throw conflict();
+      }
+      throw error;
+    }
+  }
+}

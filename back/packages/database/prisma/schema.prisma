@@ -70,16 +70,16 @@ model Tenant {
   createdAt                  DateTime @default(now())
   updatedAt                  DateTime @updatedAt
 
-  users          User[]
-  projects       Project[]
-  buildings      ProjectBuilding[]
-  projectRoles   UserProjectRole[]
-  budgetAccounts BudgetAccount[]
-  resources      ResourceItem[]
-  stocks         InventoryStock[]
-  purchaseOrders PurchaseOrder[]
-  siteEvents       SiteEvent[]
-  auditLogs        AuditLog[]
+  users               User[]
+  projects            Project[]
+  buildings           ProjectBuilding[]
+  projectRoles        UserProjectRole[]
+  budgetAccounts      BudgetAccount[]
+  resources           ResourceItem[]
+  stocks              InventoryStock[]
+  purchaseOrders      PurchaseOrder[]
+  siteEvents          SiteEvent[]
+  auditLogs           AuditLog[]
   externalContacts    ExternalContact[]
   qrPoints            QrPoint[]
   planVersions        PlanVersion[]
@@ -95,22 +95,25 @@ model Tenant {
 }
 
 model User {
-  id           String     @id @default(cuid())
+  id           String          @id @default(cuid())
   tenantId     String
-  email        String     @unique
+  email        String          @unique
   passwordHash String
   fullName     String
   phone        String?
-  tenantRole   TenantRole @default(MEMBER)
-  isActive     Boolean    @default(true)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  membership   UserTenantRole?
+  isDemo       Boolean         @default(false)
+  publications PlanVersion[]
+  isActive     Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
 
   tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   projectRoles      UserProjectRole[]
   refreshTokens     RefreshToken[]
   notificationRules NotificationRule[]
 
+  @@unique([tenantId, id])
   @@index([tenantId])
 }
 
@@ -130,6 +133,7 @@ model RefreshToken {
 model Project {
   id                String   @id @default(cuid())
   tenantId          String
+  demoKey           String?
   code              String
   name              String
   location          String?
@@ -139,15 +143,15 @@ model Project {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  buildings      ProjectBuilding[]
-  userRoles      UserProjectRole[]
-  budgetAccounts BudgetAccount[]
-  resources      ResourceItem[]
-  stocks         InventoryStock[]
-  purchaseOrders PurchaseOrder[]
-  siteEvents       SiteEvent[]
-  auditLogs        AuditLog[]
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  buildings           ProjectBuilding[]
+  userRoles           UserProjectRole[]
+  budgetAccounts      BudgetAccount[]
+  resources           ResourceItem[]
+  stocks              InventoryStock[]
+  purchaseOrders      PurchaseOrder[]
+  siteEvents          SiteEvent[]
+  auditLogs           AuditLog[]
   externalContacts    ExternalContact[]
   qrPoints            QrPoint[]
   planVersions        PlanVersion[]
@@ -160,6 +164,7 @@ model Project {
   agentMissions       AgentMission[]
 
   @@unique([tenantId, code])
+  @@unique([tenantId, id])
   @@index([tenantId])
 }
 
@@ -175,7 +180,7 @@ model ProjectBuilding {
   updatedAt DateTime @updatedAt
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([projectId, code])
   @@index([tenantId, projectId])
@@ -190,8 +195,8 @@ model UserProjectRole {
   createdAt DateTime    @default(now())
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([userId, projectId, role])
   @@index([tenantId, projectId])
@@ -209,7 +214,7 @@ model BudgetAccount {
   updatedAt    DateTime          @updatedAt
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([projectId, code])
   @@index([tenantId, projectId])
@@ -226,11 +231,12 @@ model ResourceItem {
   createdAt    DateTime     @default(now())
 
   tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project        Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project          @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
   stocks         InventoryStock[]
   purchaseOrders PurchaseOrder[]
 
   @@unique([projectId, sku])
+  @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId])
 }
 
@@ -245,8 +251,8 @@ model InventoryStock {
   syncedAt     DateTime @default(now())
 
   tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  resource ResourceItem @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  project  Project      @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  resource ResourceItem @relation(fields: [tenantId, projectId, resourceId], references: [tenantId, projectId, id], onDelete: Cascade)
 
   @@unique([projectId, resourceId])
   @@index([tenantId, projectId])
@@ -268,8 +274,8 @@ model PurchaseOrder {
   createdAt         DateTime  @default(now())
 
   tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  resource ResourceItem @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  project  Project      @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  resource ResourceItem @relation(fields: [tenantId, projectId, resourceId], references: [tenantId, projectId, id], onDelete: Cascade)
 
   @@unique([projectId, poNumber])
   @@index([tenantId, projectId])
@@ -291,7 +297,7 @@ model SiteEvent {
   createdAt     DateTime     @default(now())
 
   tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: NoAction)
 
   @@unique([tenantId, channel, externalId])
   @@index([tenantId, createdAt])
@@ -311,7 +317,7 @@ model AuditLog {
   createdAt   DateTime @default(now())
 
   tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: NoAction)
 
   @@index([tenantId, createdAt])
   @@index([tenantId, projectId, createdAt])
@@ -337,28 +343,29 @@ model ExternalContact {
   updatedAt        DateTime @updatedAt
 
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project       Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  project       Project?       @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: NoAction)
   agentMissions AgentMission[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, projectId])
   @@index([tenantId, contactType, isActive])
 }
 
 model QrPoint {
-  id          String    @id @default(cuid())
-  tenantId    String
-  projectId   String
-  code        String
-  label       String
-  floor       String?
-  sector      String?
-  machineRef  String?
-  tokenHash   String    @unique
-  revokedAt   DateTime?
-  createdAt   DateTime  @default(now())
+  id         String    @id @default(cuid())
+  tenantId   String
+  projectId  String
+  code       String
+  label      String
+  floor      String?
+  sector     String?
+  machineRef String?
+  tokenHash  String    @unique
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([projectId, code])
   @@index([tenantId, projectId])
@@ -369,40 +376,48 @@ model PlanVersion {
   tenantId          String
   projectId         String
   versionNumber     Int
+  startDate         String?
+  valuationDate     String?
+  ufRateJson        Json?
+  publicationTxn    BigInt   @default(dbgenerated("txid_current()"))
+  authorId          String?
+  author            User?    @relation(fields: [tenantId, authorId], references: [tenantId, id], onDelete: Restrict)
   kind              String   @default("BASE")
   label             String
   calendarJson      Json
-  siteFixedDailyClp Int
+  siteFixedDailyClp BigInt
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())
 
   tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project     @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
   tasks   GanttTask[]
 
   @@unique([projectId, versionNumber])
+  @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId])
 }
 
 model GanttTask {
-  id               String    @id @default(cuid())
+  id               String   @id @default(cuid())
   tenantId         String
   projectId        String
   planVersionId    String
   wbsCode          String
   name             String
   durationDays     Int
+  progressJson     Json?
   predecessorsJson Json
   plannedStart     String?
   plannedEnd       String?
   actualEnd        String?
-  status           String    @default("PENDING")
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  status           String   @default("PENDING")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  planVersion PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+  project     Project     @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  planVersion PlanVersion @relation(fields: [tenantId, projectId, planVersionId], references: [tenantId, projectId, id], onDelete: Cascade)
 
   @@unique([planVersionId, wbsCode])
   @@index([tenantId, projectId, planVersionId])
@@ -417,30 +432,31 @@ model UfDailyRate {
 }
 
 model PlanningConstraint {
-  id                String   @id @default(cuid())
-  tenantId          String
-  projectId         String
-  wbsCode           String
-  taskName          String
-  cause             String
-  sourceRef         String
-  sourceText        String
-  slipDays          Int      @default(2)
-  materialName      String?
-  requiredQty       Float?
-  availableQty      Float?
-  shortageQty       Float?
-  unit              String?
-  erpPoNumber       String?
-  erpSummary        String?
-  status            String   @default("OPEN")
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id           String   @id @default(cuid())
+  tenantId     String
+  projectId    String
+  wbsCode      String
+  taskName     String
+  cause        String
+  sourceRef    String
+  sourceText   String
+  slipDays     Int      @default(2)
+  materialName String?
+  requiredQty  Float?
+  availableQty Float?
+  shortageQty  Float?
+  unit         String?
+  erpPoNumber  String?
+  erpSummary   String?
+  status       String   @default("OPEN")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project   Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project   Project            @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
   decisions PlanningDecision[]
 
+  @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId, status])
 }
 
@@ -461,10 +477,11 @@ model PlanningDecision {
   createdAt           DateTime @default(now())
 
   tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  constraint  PlanningConstraint @relation(fields: [constraintId], references: [id], onDelete: Cascade)
+  project     Project            @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  constraint  PlanningConstraint @relation(fields: [tenantId, projectId, constraintId], references: [tenantId, projectId, id], onDelete: Cascade)
   actionItems ActionItem[]
 
+  @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId, createdAt])
 }
 
@@ -481,8 +498,8 @@ model ActionItem {
   updatedAt  DateTime @updatedAt
 
   tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  decision PlanningDecision? @relation(fields: [decisionId], references: [id], onDelete: SetNull)
+  project  Project           @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  decision PlanningDecision? @relation(fields: [tenantId, projectId, decisionId], references: [tenantId, projectId, id], onDelete: NoAction)
 
   @@index([tenantId, projectId, status])
 }
@@ -498,7 +515,7 @@ model NotificationRule {
   updatedAt DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([userId, eventType, channel])
   @@index([tenantId, eventType, enabled])
@@ -523,10 +540,11 @@ model AutomationRule {
   updatedAt           DateTime  @updatedAt
 
   tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  project  Project?        @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: NoAction)
   runs     AutomationRun[]
   missions AgentMission[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, enabled])
   @@index([tenantId, projectId])
 }
@@ -547,10 +565,11 @@ model AutomationRun {
   createdAt       DateTime @default(now())
 
   tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  rule     AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  project  Project?       @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: NoAction)
+  rule     AutomationRule @relation(fields: [tenantId, ruleId], references: [tenantId, id], onDelete: Cascade)
   missions AgentMission[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, createdAt])
   @@index([tenantId, ruleId, createdAt])
 }
@@ -584,12 +603,13 @@ model AgentMission {
   updatedAt          DateTime  @updatedAt
 
   tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  rule     AutomationRule?  @relation(fields: [ruleId], references: [id], onDelete: SetNull)
-  run      AutomationRun?   @relation(fields: [runId], references: [id], onDelete: SetNull)
-  contact  ExternalContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  project  Project?         @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: NoAction)
+  rule     AutomationRule?  @relation(fields: [tenantId, ruleId], references: [tenantId, id], onDelete: NoAction)
+  run      AutomationRun?   @relation(fields: [tenantId, runId], references: [tenantId, id], onDelete: NoAction)
+  contact  ExternalContact? @relation(fields: [tenantId, contactId], references: [tenantId, id], onDelete: NoAction)
   attempts MissionAttempt[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, status, createdAt])
   @@index([tenantId, projectId, createdAt])
 }
@@ -609,7 +629,17 @@ model MissionAttempt {
   updatedAt       DateTime @updatedAt
 
   tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  mission AgentMission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  mission AgentMission @relation(fields: [tenantId, missionId], references: [tenantId, id], onDelete: Cascade)
 
   @@index([tenantId, missionId, stepIndex])
+}
+
+model UserTenantRole {
+  tenantId     String
+  userId       String
+  role         TenantRole @default(MEMBER)
+  rolesVersion Int        @default(1)
+  user         User       @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, userId])
 }

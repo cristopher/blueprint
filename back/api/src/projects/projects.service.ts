@@ -32,7 +32,7 @@ export class ProjectsService {
 
     const projects = await this.prisma.project.findMany({
       where: {
-        tenantId: ctx.tenantId,
+        tenantId: ctx.tenantId, status: 'ACTIVE',
         ...(!isPortfolioRole ? { id: { in: allowedProjectIds } } : {}),
       },
       orderBy: { createdAt: 'asc' },

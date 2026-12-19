@@ -17,7 +17,7 @@ const ProgressSchema = z.union([
   }).strict().refine(p => p.actualStart <= p.statusDate, 'Corte anterior al inicio real'),
 ]);
 
-const TaskSchema = z.object({
+export const TaskSchema = z.object({
   wbs: IdSchema,
   durationDays: DaysSchema,
   predecessors: z.array(IdSchema).transform(ids => ids.sort()),

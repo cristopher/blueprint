@@ -7,9 +7,8 @@ export function createPrismaClient(): PrismaClient {
 }
 
 export { initializeBudget } from './budgets';
-export {
-  createScopedPrismaClient,
-  getProjectScope,
-  runWithProjectScope,
-  type ProjectScopeContext,
-} from './scoped-client';
+export { demoEnabled } from './demo';
+export * from './scoped-client';
+export * from './plans';
+export { scopedClient as createScopedPrismaClient, inProject as runWithProjectScope,
+  currentProject as getProjectScope, type ProjectContext as ProjectScopeContext } from './scoped-client';

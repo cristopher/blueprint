@@ -4,6 +4,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { sessionAllowed } from '../../auth/demo-session';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthUserContext } from '../tenant-context';
@@ -39,6 +40,7 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Tu sesión expiró o no es válida.');
     }
 
+    if (!payload.sub || !payload.tenantId) throw new UnauthorizedException();
     const user = await this.prisma.user.findFirst({
       where: {
         id: payload.sub,
@@ -47,13 +49,15 @@ export class JwtAuthGuard implements CanActivate {
       },
       include: {
         tenant: true,
+        membership: true,
         projectRoles: {
+          where: { project: { status: 'ACTIVE' } },
           select: { projectId: true, role: true },
         },
       },
     });
 
-    if (!user || user.tenant.status !== 'ACTIVE') {
+    if (!user?.membership || !sessionAllowed(user) || user.tenant.status !== 'ACTIVE') {
       throw new UnauthorizedException('Usuario o constructora inactivos.');
     }
 
@@ -64,7 +68,8 @@ export class JwtAuthGuard implements CanActivate {
       tenantName: user.tenant.name,
       email: user.email,
       fullName: user.fullName,
-      tenantRole: user.tenantRole as TenantRole,
+      tenantRole: user.membership.role,
+      rolesVersion: user.membership.rolesVersion,
       projectRoles: user.projectRoles.map((r) => ({
         projectId: r.projectId,
         role: r.role,

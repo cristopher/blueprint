@@ -10,7 +10,7 @@ function auth(status) {
     refreshToken: {
       findUnique: async () => ({
         id: 'token', revokedAt: null, expiresAt: new Date(Date.now() + 60000),
-        user: { isActive: true, tenant: { status } },
+        user: { isActive: true, tenant: { status }, membership: { role: 'MEMBER' }, isDemo: false },
       }),
       update: async () => (revoked = true),
       updateMany: async ({ where }) => {

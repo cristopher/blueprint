@@ -64,9 +64,9 @@ export class NotificationDispatcherService {
     const admin = await this.prisma.user.findFirst({
       where: { tenantId, isActive: true },
       orderBy: { createdAt: 'asc' },
-      include: { tenant: true, projectRoles: true },
+      include: { tenant: true, membership: true, projectRoles: true },
     });
-    if (!admin) return null;
+    if (!admin?.membership) return null;
     return {
       userId: admin.id,
       tenantId: admin.tenantId,
@@ -74,7 +74,8 @@ export class NotificationDispatcherService {
       tenantName: admin.tenant.name,
       email: admin.email,
       fullName: admin.fullName,
-      tenantRole: admin.tenantRole as AuthUserContext['tenantRole'],
+      tenantRole: admin.membership.role,
+      rolesVersion: admin.membership.rolesVersion,
       projectRoles: admin.projectRoles.map((r) => ({
         projectId: r.projectId,
         role: r.role,
@@ -96,7 +97,7 @@ export class NotificationDispatcherService {
       include: {
         user: {
           include: {
-            projectRoles: true,
+            membership: true, projectRoles: true,
           },
         },
       },
@@ -125,7 +126,7 @@ export class NotificationDispatcherService {
       // Respect project scoping for MEMBER users
       if (
         input.projectId &&
-        rule.user.tenantRole === 'MEMBER' &&
+        (rule.user.membership?.role ?? 'MEMBER') === 'MEMBER' &&
         !rule.user.projectRoles.some((pr) => pr.projectId === input.projectId)
       ) {
         continue;

@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import 'dotenv/config';
+import { demoEnabled } from './auth/demo-session';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
@@ -7,6 +8,7 @@ import { AppModule } from './app.module';
 import { attachVoiceMediaStreamServer } from './voice/voice-realtime.bridge';
 
 async function bootstrap() {
+  demoEnabled();
   const app = await NestFactory.create(AppModule, {
     logger: ['log', 'error', 'warn', 'debug'],
   });

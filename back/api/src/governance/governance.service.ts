@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { Injectable } from '@nestjs/common';
-import type { Prisma } from '@destraba/database';
+import type { Prisma, ScopedTransaction } from '@destraba/database';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface AppendAuditInput {
@@ -18,7 +18,7 @@ export class GovernanceService {
   constructor(private readonly prisma: PrismaService) {}
 
   async appendAuditEntry(
-    tx: Prisma.TransactionClient | PrismaService,
+    tx: Prisma.TransactionClient | ScopedTransaction,
     input: AppendAuditInput,
   ) {
     const previous = await tx.auditLog.findFirst({

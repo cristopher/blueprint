@@ -224,6 +224,18 @@ export function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!userId || !['users','projects'].includes(activeTab)) return;
+    let active = true;
+    Promise.all([api.me(), api.listProjects(), api.listUsers()]).then(([me, p, u]) => {
+      if (!active) return;
+      setUser(me);
+      setProjects(p);
+      setUsers(u);
+    }).catch(() => { if (active) setWorkspace('error'); });
+    return () => { active = false; };
+  }, [userId, activeTab]);
+
   // async-parallel: start me, projects, and users in parallel when token is present
   useEffect(() => {
     if (!getAccessToken()) {

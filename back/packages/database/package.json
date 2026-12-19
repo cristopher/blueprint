@@ -9,9 +9,11 @@
     "push": "prisma db push",
     "migrate:dev": "prisma migrate dev",
     "seed": "tsx prisma/seed.ts",
-    "build": "prisma generate && tsc -p tsconfig.json"
+    "build": "prisma generate && tsc -p tsconfig.json",
+    "migrate": "node prisma/migrate.cjs"
   },
   "dependencies": {
+    "@destraba/shared": "*",
     "@prisma/client": "^6.5.0"
   },
   "devDependencies": {

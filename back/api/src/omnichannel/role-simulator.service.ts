@@ -141,7 +141,7 @@ export class RoleSimulatorService {
     // 2) Check internal Users
     const users = await this.prisma.user.findMany({
       where: { tenantId },
-      include: { projectRoles: { include: { project: true } } },
+      include: { membership: true, projectRoles: { include: { project: true } } },
     });
 
     const match = users.find((u) => {
@@ -168,7 +168,7 @@ export class RoleSimulatorService {
 
     return {
       name: match.fullName,
-      roleSummary: roles || match.tenantRole,
+      roleSummary: roles || match.membership?.role || 'MEMBER',
     };
   }
 

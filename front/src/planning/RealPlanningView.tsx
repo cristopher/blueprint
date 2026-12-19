@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { PublishedPlan } from './PublishedPlan';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -27,10 +28,9 @@ interface Props {
 
 function formatClpString(val: string | null | undefined): string {
   if (!val) return 'Sin datos';
-  const n = Number(val);
-  if (!Number.isFinite(n)) return `$${val}`;
-  const sign = n < 0 ? '-' : '';
-  return `${sign}$${Math.abs(n).toLocaleString('es-CL')}`;
+  const [whole, fraction] = val.split('.');
+  const n = BigInt(whole);
+  return (n < 0n ? '-$' : '$') + (n < 0n ? -n : n).toLocaleString('es-CL') + (fraction ? ',' + fraction : '');
 }
 
 function formatUf(val: string | null | undefined): string {
@@ -40,7 +40,7 @@ function formatUf(val: string | null | undefined): string {
 // js-cache-function-results + js-hoist-regexp: module-level formatters & route regexes
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('es-CL', {
   day: 'numeric',
-  month: 'short',
+  month: 'short', year: 'numeric',
   timeZone: 'UTC',
 });
 const COST_CLP_RE = /^(0|[1-9]\d{0,14})$/;
@@ -69,6 +69,7 @@ const RealGantt = memo(function RealGantt({
   scenario: RealScenario;
   taskNames: Record<string, string>;
 }) {
+  const [selected, setSelected] = useState<string>();
   const { baseMap, minDay, span } = useMemo(() => {
     const map = new Map<string, RealScenario['baseline']['tasks'][number]>();
     let min = Number.POSITIVE_INFINITY;
@@ -128,7 +129,9 @@ const RealGantt = memo(function RealGantt({
           const delayed = fEnd > bEnd;
 
           return (
-            <div key={task.wbs} className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-2 items-center">
+            <button type="button" key={task.wbs} onClick={() => setSelected(task.wbs)}
+              aria-pressed={selected === task.wbs} aria-label={task.wbs + ' · ' + taskNames[task.wbs]}
+              className="grid w-full text-left grid-cols-1 md:grid-cols-[260px_1fr] gap-2 items-center rounded hover:bg-[#F6F5F1] aria-pressed:bg-[#EBF0FA]">
               <div className="min-w-0">
                 <div className="text-[13px] font-medium text-[#17191C] truncate">
                   <span className="font-mono text-[12px] text-[#1C3D8C] mr-1.5">{task.wbs}</span>
@@ -136,7 +139,7 @@ const RealGantt = memo(function RealGantt({
                 </div>
                 <div className="text-[11px] text-[#6B7280] flex items-center gap-2">
                   <span>
-                    {formatShortDate(task.earlyStart)} → {formatShortDate(new Date((fEnd - 1) * 86_400_000).toISOString().slice(0, 10))}
+                    {formatShortDate(task.earlyStart)} {fEnd === fStart ? '· Hito' : '→ ' + formatShortDate(new Date((fEnd - 1) * 86_400_000).toISOString().slice(0, 10))}
                   </span>
                   {task.critical ? (
                     <span className="text-[#B42318] font-medium">Crítica</span>
@@ -147,13 +150,13 @@ const RealGantt = memo(function RealGantt({
               </div>
 
               <div className="relative h-8 bg-[#F6F5F1] rounded-[5px] border border-[#ECEAE3] overflow-hidden">
-                <div
+                {base && <div
                   style={{ left: `${bLeft}%`, width: `${bWidth}%` }}
                   className="absolute top-1 h-2 rounded-xs bg-[#CBD5E1]"
                   title="Línea base"
-                />
+                />}
                 <div
-                  style={{ left: `${fLeft}%`, width: `${fWidth}%` }}
+                  style={{ left: `min(${fLeft}%, calc(100% - 5px))`, width: `${fWidth}%` }}
                   className={`absolute bottom-1 h-3.5 rounded-xs ${
                     delayed && task.critical
                       ? 'bg-[#B42318]'
@@ -164,9 +167,13 @@ const RealGantt = memo(function RealGantt({
                   title={`Previsto ${task.earlyStart}`}
                 />
               </div>
-            </div>
+            </button>
           );
         })}
+        {selected && <div role="status" className="text-[13px] p-2 bg-[#F6F5F1]">
+          {selected} · {taskNames[selected]} · <span>{baseMap.has(selected)
+            ? 'Inicio base ' + formatShortDate(baseMap.get(selected)?.earlyStart) : 'Nueva partida'}</span>
+        </div>}
       </div>
     </div>
   );
@@ -395,7 +402,7 @@ function DecisionEvaluator({
               <div className="p-2.5 rounded bg-[#FEF2F2] text-[#991B1B] text-[12.5px]">{error}</div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-1">
+            {project.canDecide && <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 disabled={saving || simulating}
@@ -414,7 +421,7 @@ function DecisionEvaluator({
                 <Check className="w-4 h-4" />
                 <span>{saving ? 'Registrando folio...' : 'Aprobar y registrar folio'}</span>
               </button>
-            </div>
+            </div>}
           </div>
         </div>
       </div>
@@ -430,19 +437,23 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
+  const generation = useRef(0);
   const loadPortfolio = useCallback(async () => {
+    const request = ++generation.current;
     try {
       const data = await api.planningPortfolio();
+      if (request !== generation.current) return;
       setPortfolio(data);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
+      if (request === generation.current) setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    setLoading(true);
     void loadPortfolio();
     const onSse = (ev: Event) => {
       const detail = (ev as CustomEvent<{ type?: string }>).detail;
@@ -452,7 +463,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
     };
     window.addEventListener('destraba:sse-event', onSse);
     return () => window.removeEventListener('destraba:sse-event', onSse);
-  }, [loadPortfolio]);
+  }, [loadPortfolio, path]);
 
   const projectById = useMemo(
     () => new Map(portfolio.map((p) => [p.id, p])),
@@ -470,7 +481,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
   if (error) {
     return (
       <div className="p-4 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[14px]">
-        {error}
+        {error} <button className="underline" onClick={loadPortfolio}>Reintentar</button>
       </div>
     );
   }
@@ -643,11 +654,12 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
           </div>
           {proj.ufRate && (
             <span className="px-2.5 py-1 rounded bg-white border border-[#E2E0D8] text-[12px] text-[#4B525E]">
-              UF {formatClpString(proj.ufRate.clpPerUf)} ({formatShortDate(proj.ufRate.date)})
+              UF {formatClpString(proj.ufRate.clpPerUf)} ({formatShortDate(proj.ufRate.date)}) · {proj.ufRate.source}
             </span>
           )}
         </div>
 
+        <PublishedPlan key={proj.id} view={proj} reload={loadPortfolio} />
         {!proj.scenario ? (
           <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 text-[14px] text-[#4B525E]">
             Esta obra aún no tiene una planificación base publicada.
@@ -809,6 +821,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
           {portfolio.map((p) => (
             <button
               key={p.id}
+              aria-label={p.name}
               type="button"
               onClick={() => navigate(`/obras/${p.id}`, 'planning')}
               className="w-full px-4 py-3.5 grid grid-cols-12 items-center text-left hover:bg-[#FAF9F6] transition-colors"

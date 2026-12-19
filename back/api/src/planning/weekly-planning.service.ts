@@ -1,3 +1,5 @@
+import type { Prisma } from '@destraba/database';
+import { authorizeProjectAccess } from '../common/guards/project.guard';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -274,12 +276,13 @@ export class WeeklyPlanningService {
     file: Express.Multer.File,
     autoDispatch: boolean,
   ) {
+    authorizeProjectAccess(ctx, projectId, 'write');
     if (!file?.buffer) {
       throw new BadRequestException('Adjunta un archivo .xlsx o .csv de planificación semanal.');
     }
 
     const project = await this.prisma.project.findFirst({
-      where: { id: projectId, tenantId: ctx.tenantId },
+      where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
       include: {
         resources: {
           include: {
@@ -305,48 +308,26 @@ export class WeeklyPlanningService {
     }
 
     // Create a new PlanVersion in DB
-    const latestPlan = await this.prisma.planVersion.findFirst({
-      where: { projectId: project.id, tenantId: ctx.tenantId },
-      orderBy: { versionNumber: 'desc' },
-    });
-    const nextVersion = (latestPlan?.versionNumber ?? 0) + 1;
-
-    const planVersion = await this.prisma.planVersion.create({
-      data: {
-        tenantId: ctx.tenantId,
-        projectId: project.id,
-        versionNumber: nextVersion,
-        kind: 'WEEKLY_UPLOAD',
+    const nextVersion = await this.prisma.$transaction(async tx => {
+      const scope = { tenantId: ctx.tenantId, projectId: project.id };
+      const latest = await tx.planVersion.aggregate({ where: scope, _max: { versionNumber: true } });
+      const versionNumber = (latest._max.versionNumber ?? 0) + 1;
+      const plan = await tx.planVersion.create({ data: {
+        ...scope, versionNumber, authorId: ctx.userId, kind: 'WEEKLY_UPLOAD',
         label: `Planificación semanal (${file.originalname})`,
-        calendarJson: project.workingHoursJson as any,
+        calendarJson: project.workingHoursJson as Prisma.InputJsonValue,
         siteFixedDailyClp: project.siteFixedDailyClp,
-        isActive: true,
-      },
-    });
-
-    for (const r of rows) {
-      await this.prisma.ganttTask.upsert({
-        where: {
-          planVersionId_wbsCode: {
-            planVersionId: planVersion.id,
-            wbsCode: r.wbsCode,
-          },
-        },
-        update: {},
-        create: {
-          tenantId: ctx.tenantId,
-          projectId: project.id,
-          planVersionId: planVersion.id,
-          wbsCode: r.wbsCode,
-          name: r.taskName,
-          durationDays: r.durationDays,
-          predecessorsJson: [],
-          plannedStart: r.plannedStart,
-          plannedEnd: r.plannedEnd,
-          status: 'PENDING',
-        },
+      } });
+      await tx.ganttTask.createMany({
+        data: rows.map(r => ({
+          ...scope, planVersionId: plan.id, wbsCode: r.wbsCode, name: r.taskName,
+          durationDays: r.durationDays, predecessorsJson: [], plannedStart: r.plannedStart,
+          plannedEnd: r.plannedEnd, status: 'PENDING',
+        })),
+        skipDuplicates: true,
       });
-    }
+      return versionNumber;
+    });
 
     // Resolve real contacts by role (Warehouse Keeper & Site Chief / Admin)
     const warehouseBinding = project.userRoles.find(
@@ -358,7 +339,7 @@ export class WeeklyPlanningService {
 
     const tenantAdmin = !managerBinding
       ? await this.prisma.user.findFirst({
-          where: { tenantId: ctx.tenantId, tenantRole: 'TENANT_ADMIN', phone: { not: null } },
+          where: { tenantId: ctx.tenantId, membership: { role: 'TENANT_ADMIN' }, phone: { not: null } },
         })
       : null;
 
@@ -374,8 +355,8 @@ export class WeeklyPlanningService {
 
     // Load base plan WBS codes so weekly alerts bind directly to real Gantt tasks in Postgres
     const basePlan = await this.prisma.planVersion.findFirst({
-      where: { projectId: project.id, tenantId: ctx.tenantId, kind: 'BASE' },
-      orderBy: { versionNumber: 'asc' },
+      where: { projectId: project.id, tenantId: ctx.tenantId, kind: { in: ['BASE', 'REVISION'] } },
+      orderBy: { versionNumber: 'desc' },
       include: { tasks: { orderBy: { wbsCode: 'asc' } } },
     });
     const baseWbsSet = new Set((basePlan?.tasks || []).map((t) => t.wbsCode));
@@ -610,9 +591,17 @@ export class WeeklyPlanningService {
   }
 
   async listUploads(ctx: AuthUserContext, projectId?: string) {
+    if (projectId) {
+      authorizeProjectAccess(ctx, projectId, 'read');
+      const project = await this.prisma.project.findFirst({
+        where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' }, select: { id: true },
+      });
+      if (!project) throw new NotFoundException('Obra no disponible.');
+    }
     const list = this.uploads.filter(
       (u) =>
         u.tenantId === ctx.tenantId &&
+        (ctx.tenantRole !== 'MEMBER' || ctx.projectRoles.some(r => r.projectId === u.projectId)) &&
         (!projectId || u.projectId === projectId),
     );
 
@@ -652,6 +641,7 @@ export class WeeklyPlanningService {
     action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager' | 'approve' | 'dismiss',
   ): Promise<AlertActionLog> {
     const alert = this.findAlert(ctx, alertId);
+    authorizeProjectAccess(ctx, alert.projectId, 'write');
 
     if (action === 'approve' || action === 'dismiss') {
       alert.resolutionStatus = action === 'approve' ? 'APPROVED' : 'DISMISSED';

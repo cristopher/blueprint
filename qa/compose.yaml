@@ -14,12 +14,18 @@ services:
     tmpfs: [/data]
   api:
     build: { context: ../back, dockerfile: api/Dockerfile }
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://localhost:3000/api/v1/health']
+      interval: 2s
+      timeout: 3s
+      retries: 30
     environment:
       DATABASE_URL: postgresql://qa:fixture@db:5432/qa
       REDIS_URL: redis://redis:6379
       REDIS_HOST: redis
       WA_CLIENT_ID: isolated-qa
       WA_DEFAULT_TENANT_SLUG: andes
+      NODE_ENV: test
       AUTO_SEED_DEMO: true
       JWT_ACCESS_SECRET: isolated-qa-only
       OPENAI_API_KEY: fixture-not-valid

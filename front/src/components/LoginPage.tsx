@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Building2, ShieldCheck } from 'lucide-react';
 import { api, setTokens, type AuthUser } from '../lib/api';
 
@@ -26,8 +26,21 @@ const DEMO_ACCOUNTS = [
 
 export function LoginPage({ onSuccess }: LoginPageProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('admin@andes.cl');
-  const [password, setPassword] = useState('Destraba2026!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [demo, setDemo] = useState<boolean>();
+  useEffect(() => {
+    let active = true;
+    api.health().then(info => {
+      if (!active) return;
+      if (info.demo) {
+        setEmail(DEMO_ACCOUNTS[0].email);
+        setPassword('Destraba2026!');
+      }
+      setDemo(!!info.demo);
+    }).catch(() => { if (active) setDemo(false); });
+    return () => { active = false; };
+  }, []);
 
   // Registro nueva constructora
   const [companyName, setCompanyName] = useState('');
@@ -73,6 +86,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
     }
   }
 
+  if (demo === undefined) return <p role="status">Cargando acceso…</p>;
   return (
     <div className="min-h-screen bg-[#F6F5F1] flex flex-col justify-center items-center px-4 py-10">
       <div className="w-full max-w-[440px]">
@@ -235,7 +249,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
             </button>
           </form>
 
-          {mode === 'login' && (
+          {demo && mode === 'login' && (
             <div className="mt-6 pt-5 border-t border-[#E2E0D8]">
               <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#4B525E] mb-2.5">
                 <ShieldCheck className="w-4 h-4 text-[#1C3D8C]" strokeWidth={1.75} />

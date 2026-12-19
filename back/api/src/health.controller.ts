@@ -1,3 +1,4 @@
+import { demoEnabled } from './auth/demo-session';
 import { Controller, Get } from '@nestjs/common';
 import { PrismaService } from './prisma/prisma.service';
 
@@ -10,6 +11,7 @@ export class HealthController {
     await this.prisma.$queryRaw`SELECT 1`;
     return {
       status: 'ok',
+      demo: demoEnabled(),
       service: 'destraba-api',
       timestamp: new Date().toISOString(),
     };

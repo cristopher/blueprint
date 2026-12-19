@@ -42,6 +42,8 @@ services:
       - path: .env
         required: false
     environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-false}
       DATABASE_URL: postgresql://${POSTGRES_USER:-destraba}:${POSTGRES_PASSWORD:-destraba_dev_pass}@postgres:5432/${POSTGRES_DB:-destraba}?schema=public
       REDIS_HOST: redis
       REDIS_PORT: 6379
