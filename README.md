@@ -51,7 +51,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
   * `POST /api/v1/ai/classify` — clasificación estructurada de avisos de obra en 4M + detección de riesgo crítico HSE (`generateObject` + Zod).
 * **Conexión con WhatsApp (`back/worker-wa/` + `back/api/src/whatsapp/`):**
   * `worker-wa` corre `whatsapp-web.js` en proceso separado (sin acceso a Prisma) con sesión persistida en volumen Docker, publica estado y código QR en Redis, procesa envíos de la cola BullMQ `wa-out` y reenvía mensajes entrantes a `wa-in`.
-  * `GET /api/v1/whatsapp/status`, `POST /api/v1/whatsapp/send`, `GET /api/v1/whatsapp/messages`.
+  * `GET /api/v1/whatsapp/status`, `POST /api/v1/whatsapp/send`, `GET /api/v1/whatsapp/send/:jobId`, `GET /api/v1/whatsapp/messages`.
 * **Base de datos y semilla (`back/packages/database/`):**
   * PostgreSQL 16 + Prisma (`Tenant`, `User`, `RefreshToken`, `Project`, `ProjectBuilding`, `UserProjectRole`, `BudgetAccount`, `ResourceItem`, `InventoryStock`, `PurchaseOrder`, `SiteEvent`, `AuditLog`).
   * Semilla idempotente (`AUTO_SEED_DEMO=true`) con 2 constructoras aisladas para pruebas.
@@ -67,7 +67,7 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 
 ## Cómo levantar el proyecto con Docker
 
-1. Crea tu archivo `.env` a partir de la plantilla y pega tu clave de OpenAI (`OPENAI_API_KEY`):
+1. Crea tu archivo `.env` a partir de la plantilla. Solo las consultas de IA requieren `OPENAI_API_KEY`.
    ```bash
    cp .env.example .env
    ```
@@ -82,7 +82,35 @@ Implementación inicial separada en **`back/`** y **`front/`**, levantable con D
 
 ---
 
+## Vincular WhatsApp
+
+Cada despliegue vincula **una cuenta de WhatsApp de trabajo a una constructora**. El worker recibe los mensajes directos y de grupo con texto o pie de foto de esa cuenta. Usa un teléfono dedicado. Evita vincular una cuenta personal o una cuenta real con los accesos de demostración habilitados.
+
+1. Configura `WA_DEFAULT_TENANT_SLUG` con el identificador de una constructora activa. La semilla usa `andes`. El teléfono del remitente solo identifica a una persona dentro de esa constructora.
+2. Si el teléfono corresponde a una obra, configura `WA_PROJECT_CODE` con su código exacto, por ejemplo `CORD-01`. Los integrantes ven solo los mensajes de sus obras asignadas. Si el código queda vacío, los mensajes nuevos quedan en la bandeja de administración y operaciones. Si el código es incorrecto, el trabajo falla y se reintenta sin reasignarlo a otra obra.
+3. Inicia sesión como administrador de la constructora, abre **WhatsApp de obra** y escanea el QR desde **Dispositivos vinculados** en el teléfono. Solo administración puede ver el QR. La sesión se conserva en el volumen `wwebjs_auth`.
+4. Con la cuenta conectada, administración y operaciones pueden enviar texto a números con código de país. La interfaz consulta el resultado de la cola. `SENT` indica que WhatsApp aceptó el envío. La entrega y la lectura del destinatario quedan fuera de este estado.
+
+El estado de conexión vence a los 30 segundos si el worker deja de actualizarlo. Ante una desconexión, el worker intenta iniciar de nuevo el cliente. Para diagnosticar problemas usa `docker compose logs -f worker-wa api`.
+
+**Al actualizar desde la versión inicial**, deja terminar los envíos antes de reconstruir la API y el worker juntos. Los perfiles, las colas y el estado de Redis ahora se separan por constructora y cliente. Hay que volver a vincular el teléfono una vez. Los trabajos de las colas antiguas no se reproducen automáticamente. Los mensajes ya guardados en PostgreSQL conservan su asignación original.
+
+## Pruebas locales
+
+Con Node.js 22 actualizado y npm, ejecuta desde la raíz del repositorio
+
+```bash
+(cd back && PUPPETEER_SKIP_DOWNLOAD=true npm ci && npm test)
+(cd front && npm ci && npm test && npm run build)
+```
+
+Estas pruebas usan un cliente simulado y se ejecutan sin teléfono, Redis ni PostgreSQL. Para iniciar el worker fuera de Docker con el navegador del sistema, define `PUPPETEER_EXECUTABLE_PATH` y exporta la misma configuración de Redis y WhatsApp en ambos procesos. `REDIS_URL` tiene prioridad sobre `REDIS_HOST` y `REDIS_PORT`.
+
+---
+
 ## Cuentas de prueba (semilla automática)
+
+Si aparece «Credenciales inválidas» en una instalación nueva, verifica que el archivo `.env` de la raíz incluya `AUTO_SEED_DEMO=true`. La pantalla muestra las cuentas de ejemplo incluso cuando se omite la semilla. Para cargar los datos de demostración en una base local vacía con el API en marcha, ejecuta `docker compose exec api npm run seed --workspace=@destraba/database`. No hace falta borrar los volúmenes.
 
 Contraseña para todas: `Destraba2026!`
 
@@ -105,5 +133,6 @@ Contraseña para todas: `Destraba2026!`
 | `API_PORT`, `WEB_PORT`, `CORS_ORIGIN` | Puertos expuestos (`4000` API, `5173` Web) |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Firma de tokens JWT y renovación |
 | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` | Configuración de Vercel AI SDK + OpenAI |
-| `WA_DEFAULT_TENANT_SLUG`, `WA_CLIENT_ID` | Vinculación de sesión y tenant por defecto para WhatsApp |
+| `WA_DEFAULT_TENANT_SLUG`, `WA_CLIENT_ID` | Constructora propietaria e identificador de la cuenta de WhatsApp |
+| `WA_PROJECT_CODE` | Obra opcional para los mensajes entrantes de la cuenta |
 | `AUTO_SEED_DEMO` | Ejecuta la semilla inicial idempotente al arrancar el API (`true`/`false`) |
