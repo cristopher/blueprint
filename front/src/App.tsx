@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
   Users,
-  MessageSquare,
   Search,
   LogOut,
 } from 'lucide-react';
@@ -18,24 +17,41 @@ import {
 import { LoginPage } from './components/LoginPage';
 import { ProjectsPanel } from './components/ProjectsPanel';
 import { UsersPanel } from './components/UsersPanel';
-import { WhatsappPanel } from './components/WhatsappPanel';
 import { AssistantPanel } from './components/AssistantPanel';
+import { DevTestPage } from './components/DevTestPage';
 
-type NavTab = 'projects' | 'users' | 'whatsapp' | 'assistant';
+type NavTab = 'projects' | 'users' | 'assistant';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Building2 }> = [
   { id: 'projects', label: 'Obras y Edificios', icon: Building2 },
   { id: 'users', label: 'Equipo y permisos', icon: Users },
-  { id: 'whatsapp', label: 'WhatsApp de obra', icon: MessageSquare },
   { id: 'assistant', label: 'Consultas rápidas', icon: Search },
 ];
 
+function isDevTestPath(pathname: string): boolean {
+  return pathname === '/dev-test' || pathname.startsWith('/dev-test/');
+}
+
 export function App() {
+  const [pathname, setPathname] = useState(() => window.location.pathname);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState<NavTab>('projects');
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [users, setUsers] = useState<TenantUserItem[]>([]);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = useCallback((to: string) => {
+    if (window.location.pathname !== to) {
+      window.history.pushState({}, '', to);
+    }
+    setPathname(to);
+  }, []);
 
   const loadWorkspaceData = useCallback(async () => {
     const [p, u] = await Promise.all([api.listProjects(), api.listUsers()]);
@@ -86,6 +102,16 @@ export function App() {
 
   if (!user) {
     return <LoginPage onSuccess={handleLoginSuccess} />;
+  }
+
+  if (isDevTestPath(pathname)) {
+    return (
+      <DevTestPage
+        user={user}
+        projects={projects}
+        onBackToApp={() => navigate('/')}
+      />
+    );
   }
 
   return (
@@ -165,7 +191,6 @@ export function App() {
               onRefresh={loadWorkspaceData}
             />
           )}
-          {activeTab === 'whatsapp' && <WhatsappPanel />}
           {activeTab === 'assistant' && (
             <AssistantPanel defaultProjectName={projects[0]?.name} />
           )}

@@ -49,10 +49,12 @@ services:
       WA_CLIENT_ID: ${WA_CLIENT_ID:-destraba-main}
       WA_DEFAULT_TENANT_SLUG: ${WA_DEFAULT_TENANT_SLUG:-andes}
       WA_MEDIA_PATH: /app/.wa_media
+      VOICE_LOG_PATH: /app/data/voice-calls-log.json
       API_PORT: 3000
       CORS_ORIGIN: http://localhost:${WEB_PORT:-5173}
     volumes:
       - wa_media:/app/.wa_media
+      - voice_logs:/app/data
     ports:
       - "127.0.0.1:${API_PORT:-4000}:3000"
     depends_on:
@@ -107,3 +109,4 @@ volumes:
   redis_data:
   wwebjs_auth:
   wa_media:
+  voice_logs:
