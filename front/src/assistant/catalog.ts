@@ -83,6 +83,23 @@ const general: Tool[] = [
     },
   ),
   tool(
+    'assistant_status',
+    'Consultar si el asistente de IA está configurado y qué modelo utiliza la aplicación.',
+    z.object({}),
+    async () => {
+      const status = await api.aiStatus();
+      return {
+        text: status.configured ? 'Asistente activo · ' + status.model : 'Asistente sin configurar.',
+        path: '/consultas',
+        animation: 'inspect',
+      };
+    },
+    (_, text) =>
+      /^(?:estado del asistente|estado de la ia|que modelo (?:de ia )?(?:usas|utilizas)|esta activa la ia)$/.test(text)
+        ? {}
+        : undefined,
+  ),
+  tool(
     'ask',
     'Analizar riesgos, costos, dependencias, prioridades, materiales o consultas generales de obras. Sin cambios.',
     z.object({

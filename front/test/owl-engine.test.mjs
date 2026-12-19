@@ -25,8 +25,18 @@ function fixture(t, selection = write) {
       return Response.json(state.selection || {}, { status: state.selection ? 200 : 503 });
     }
     if (url.endsWith('/auth/me')) return Response.json(state.user);
+    if (url.endsWith('/ai/status')) return Response.json(state.aiStatus);
     if (url.endsWith('/ai/ask')) return Response.json({ answer: JSON.parse(init.body).projectId ?? 'portfolio' });
     if (url.endsWith('/users')) return Response.json([]);
+    if (url.endsWith('/automations/catalog')) {
+      return Response.json({
+        triggers: [
+          { type: 'BUDGET_THRESHOLD_EXCEEDED', defaultParams: { minUsagePct: 80 }, tokens: [] },
+          { type: 'WEEKLY_PLAN_SHORTAGE', defaultParams: { minShortageQty: 1 }, tokens: [] },
+        ],
+        actions: [{ type: 'EMIT_LIVE_ALERT', defaultParams: {}, tokens: [] }],
+      });
+    }
     if (url.endsWith('/projects') && init.method === 'POST') {
       state.changes.push(JSON.parse(init.body));
       return Response.json({ id: 'new', ...state.changes.at(-1) });
@@ -84,6 +94,18 @@ test('the planner never receives records, credentials, files or client roles', a
   }
   assert.equal(state.plans.length, 1);
 });
+test('assistant status uses the signed-in settings and can be checked if the planner is unavailable', async (t) => {
+  const state = fixture(t, { tool: 'assistant_status', args: {} });
+  state.aiStatus = { configured: true, model: 'configured-model' };
+  const status = await prepareCommand(input('¿Está activa la IA y qué modelo usa?'));
+  assert.match(status.text, /activo.*configured-model/);
+  assert.equal(status.execute, undefined);
+  state.selection = null;
+  state.aiStatus.configured = false;
+  const offline = await prepareCommand(input('Estado del asistente'));
+  assert.match(offline.text, /sin configurar/);
+  assert.doesNotMatch(offline.text, /configured-model/);
+});
 test('a confirmation can execute once only, and uses the signed-in API', async (t) => {
   const state = fixture(t);
   const pending = await prepareCommand(input('Nueva obra Norte N-03'));
@@ -133,4 +155,64 @@ test('when the model is offline common commands still resolve to real data and d
   const draft = await prepareCommand(input('Crea una obra Norte con código N-03'));
   assert.match(draft.text, /Norte/);
   assert.equal(state.changes.length, 0);
+});
+
+test('corrections merge into a fresh preview of the same operation without forwarding the resolved record', async (t) => {
+  const state = fixture(t, {
+    tool: 'add_building',
+    args: { name: 'Arce', code: 'BR-81', floors: 7, project: 'C-01' },
+  });
+  const first = await prepareCommand(input('Agrega el edificio Arce de siete pisos código BR-81 en C-01'));
+  state.selection = { tool: 'add_building', args: { floors: 11 }, revision: true };
+  const command = { ...input('Corrige los pisos a once'), pending: first.draft };
+  const revised = await prepareCommand(command);
+  assert.match(revised.text, /Arce.*BR-81.*11 pisos/);
+  assert.equal(state.plans[1].pendingTool, 'add_building');
+  assert.doesNotMatch(JSON.stringify(state.plans[1]), /Arce|BR-81/);
+  assert.deepEqual(state.changes, []);
+  state.selection = { tool: 'edit_building', args: { floors: 11, building: 'Arce' }, revision: true };
+  await assert.rejects(prepareCommand(command), /borrador/i);
+  await assert.rejects(prepareCommand(input('Corrige los pisos a once')), /borrador/i);
+});
+
+test('a partial threshold correction keeps the trigger type and a new type drops old parameters', async (t) => {
+  const tool = 'create_automation';
+  const args = {
+    name: 'Vigilar presupuesto',
+    project: 'C-01',
+    trigger: { type: 'BUDGET_THRESHOLD_EXCEEDED', params: { minUsagePct: 91 } },
+    actions: [{ type: 'EMIT_LIVE_ALERT' }],
+  };
+  const state = fixture(t, { tool, args });
+  const first = await prepareCommand(input('Crea una alerta por presupuesto en C-01'));
+  const revise = async (trigger) => {
+    state.selection = { tool, args: { trigger }, revision: true };
+    return prepareCommand({ ...input('Corrige el disparador'), pending: first.draft });
+  };
+  const revised = await revise({ params: { minUsagePct: 94 } });
+  assert.deepEqual(revised.draft.args, {
+    ...args,
+    trigger: { type: 'BUDGET_THRESHOLD_EXCEEDED', params: { minUsagePct: 94 } },
+  });
+  assert.equal(first.draft.args.trigger.params.minUsagePct, 91);
+  const changed = await revise({ type: 'WEEKLY_PLAN_SHORTAGE' });
+  assert.deepEqual(changed.draft.args.trigger, { type: 'WEEKLY_PLAN_SHORTAGE' });
+  await assert.rejects(revise({ params: { minShortageQty: 2 } }), /Revisa el valor/);
+  assert.deepEqual(state.changes, []);
+});
+
+test('when a site code is omitted by the planner, never return a different project directory', async (t) => {
+  fixture(t, { tool: 'list_contacts', args: {} });
+  await assert.rejects(
+    prepareCommand({ ...input('Lista contactos de la obra OTHER-12'), projectId: p.id }),
+    /No encontré/,
+  );
+});
+
+test('optional markers belong to the field, including nullable fields and nested partial updates', async () => {
+  const descriptions = await catalog();
+  assert.match(descriptions.create_contact, /name:string, company\?:string\|null/);
+  assert.match(descriptions.update_contact, /name\?:string/);
+  assert.match(descriptions.create_automation, /trigger\?:\{type:.*params\?:/);
+  for (const description of Object.values(descriptions)) assert.doesNotMatch(description, /\?\?|\w\?(?!:)/);
 });

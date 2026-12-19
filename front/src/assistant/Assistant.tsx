@@ -231,6 +231,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
         section,
         projectId,
         logout,
+        pending: pending?.draft,
         previous: recent.current,
         onAction: (name) => {
           action.current = name;

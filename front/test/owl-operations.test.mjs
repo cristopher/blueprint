@@ -188,3 +188,12 @@ test('ERP preview accepts an attached CSV, preserves the source and reports unma
   assert.match(response.text, /Grava sin datos de bodega/);
   assert.equal(response.execute, undefined);
 });
+
+test('stock requests accept Spanish forms of the same unit but cannot change the measure or divide pieces',async()=>{
+ const prepare=(p,unit,quantity=3)=>tools.get('request_material').prepare(context('TENANT_ADMIN',p),{material:item.sku,front:'Patio',quantity,unit});
+ for(const unit of ['kilogramos','Kilos','kg'])assert.match((await prepare(work,unit)).text,/3 kg/);
+ await assert.rejects(prepare(work,'toneladas'),/unidad del catálogo/);
+ const counted={...work,resources:[{...item,unit:'unidad'}]};
+ assert.match((await prepare(counted,'unidades')).text,/3 unidad/);
+ await assert.rejects(prepare(counted,'uds',1.5),/cantidad entera/);
+});

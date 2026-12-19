@@ -23,6 +23,7 @@ export interface Result {
 }
 
 export interface Outcome extends Result {
+  draft?: { tool: string; args: Args };
   execute?: (secret?: string) => Promise<Result>;
   passwordRequired?: boolean;
   secretLabel?: string;

@@ -55,11 +55,25 @@ function report(title: string, lines: string[], path: string, search?: string) {
   };
 }
 
+// Accept alternate spellings only. The receipt still uses the exact catalog
+// unit and quantity, with no numerical conversion.
+function unitKey(value: string) {
+  const unit = normalize(value).replace(/\.$/, '');
+  if (/^(?:u|un|uds?|unid|unidad(?:es)?|piezas?)$/.test(unit)) return 'unidad';
+  if (/^(?:kgs?|kilo(?:gramo)?s?)$/.test(unit)) return 'kg';
+  if (/^(?:t|ton|toneladas?)$/.test(unit)) return 'ton';
+  if (/^metros?$/.test(unit)) return 'm';
+  if (/^(?:m²|metros? cuadrados?)$/.test(unit)) return 'm2';
+  if (/^(?:m³|metros? cubicos?)$/.test(unit)) return 'm3';
+  if (/^(?:lts?|litros?)$/.test(unit)) return 'l';
+  return unit;
+}
+
 function checkQuantity(unit: string, n: number, requestedUnit?: string) {
-  if (requestedUnit && normalize(unit) !== normalize(requestedUnit)) {
+  if (requestedUnit && unitKey(unit) !== unitKey(requestedUnit)) {
     throw new Error('La unidad del catálogo es ' + unit + '. Indica la cantidad en esa unidad.');
   }
-  if (/^(un|ud|uds|unidad|unidades|pieza|piezas)$/i.test(unit) && !Number.isInteger(n)) {
+  if (unitKey(unit) === 'unidad' && !Number.isInteger(n)) {
     throw new Error('Indica una cantidad entera de ' + unit + '.');
   }
 }

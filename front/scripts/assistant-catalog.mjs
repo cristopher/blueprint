@@ -14,7 +14,7 @@ function describe(schema) {
       type =
         '{' +
         Object.entries(schema.shape)
-          .map(([key, value]) => key + ':' + describe(value))
+          .map(([key, value]) => key + (value.isOptional() ? '?:' : ':') + describe(value))
           .join(', ') +
         '}';
       break;
@@ -38,7 +38,7 @@ function describe(schema) {
       break;
     case 'ZodOptional':
     case 'ZodDefault':
-      type = describe(s.innerType) + '?';
+      type = describe(s.innerType);
       break;
     case 'ZodNullable':
       type = describe(s.innerType) + '|null';
