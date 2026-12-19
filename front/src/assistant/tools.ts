@@ -15,6 +15,7 @@ export interface Context {
 
 export interface Result {
   text: string;
+  format?: 'markdown' | 'report';
   path?: string;
   animation?: string;
   links?: Array<{ label: string; path: string }>;

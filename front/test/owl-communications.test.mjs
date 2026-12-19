@@ -57,6 +57,26 @@ test('offline directory and messaging commands keep literal names, messages and 
   assert.equal(local('No envíes un WhatsApp a José: prueba'), undefined);
 });
 
+test('automation lists keep rule names literal, with readable details and no internal IDs', async t => {
+  const rules = Array.from({ length: 16 }, (_, i) => ({
+    id: 'internal-id-' + i, name: i ? 'Regla ' + i : 'Alerta **85%** [obra]',
+    enabled: i === 0, respectWorkingHours: i !== 0, projectName: i ? null : 'Río Norte',
+  }));
+  mock(t, () => rules);
+  const result = await prepare('list_automations', admin, {});
+  assert.equal(result.format, 'report');
+  assert.equal(result.path, '/automatizaciones');
+  assert.ok(result.text.includes('1. **Alerta \\*\\*85%\\*\\* \\[obra\\]**  \n   Río Norte · Activa · 24/7'));
+  assert.match(result.text, /Global · Inactiva · Horario laboral/);
+  assert.match(result.text, /Mostré 15 de 16/);
+  assert.doesNotMatch(result.text, /internal-id|Regla 15/);
+  const active = await prepare('list_automations', admin, { enabled: true });
+  assert.match(active.text, /Automatizaciones \(1\)/);
+  assert.doesNotMatch(active.text, /Inactiva/);
+  rules.length = 0;
+  assert.equal((await prepare('list_automations', admin, {})).text, 'No encontré reglas para esa consulta.');
+});
+
 test('directory writes verify both original and destination scopes, normalize contact details and wait for confirmation', async t => {
   const records = mock(t, ({method,body}) => method === 'GET' ? [contact] : body);
   const input = { name: 'Inés Sierra', phone:'987654321', contactType:'TRANSPORTER' };

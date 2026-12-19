@@ -6,6 +6,7 @@ import {
 } from '../lib/api';
 import { tool, findOne, requirePermission, normalize, type Tool } from './tools';
 import { local } from './operations-language';
+import { report as formatReport } from './report';
 
 const reference = z.string().trim().min(1);
 const project = reference.optional();
@@ -49,10 +50,10 @@ const materialFor = (p: ProjectItem, ref: string) => findOne(p.resources ?? [], 
 const targetFor = (users: TenantUserItem[], ref: string) => findOne(users, ref, u => [u.email, u.fullName, u.id], 'integrante');
 function report(title: string, lines: string[], path: string, search?: string) {
   const rows = search ? lines.filter(row => normalize(row).includes(normalize(search))) : lines;
-  return {
-    text: title + ' · ' + rows.length + '\n' + (rows.join('\n') || 'Sin resultados.'),
-    path, animation: 'inspect',
-  };
+  return formatReport(title, rows.map(row => {
+    const [name, ...details] = row.split(' · ');
+    return { name, detail: details.join(' · ') };
+  }), path);
 }
 
 function checkQuantity(unit: string, n: number, requestedUnit?: string) {

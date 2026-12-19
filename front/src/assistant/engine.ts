@@ -115,21 +115,26 @@ async function choose(c: Command): Promise<Selection> {
 
 function help(user: AuthUser) {
   const readOnly = user.tenantRole === 'MEMBER' && user.projectRoles.every((r) => r.role === 'AUDITOR_ITO');
-  return (
-    'Puedo consultar obras, revisar stock, buscar alertas y abrir la planificación. ' +
-    (readOnly
-      ? 'Tu acceso a las obras es de lectura.'
-      : 'Según tus permisos también puedo preparar cambios, alertas, mensajes, llamadas y automatizaciones. Verás una vista previa antes de confirmar.') +
-    ' Pídeme una acción a la vez.'
-  );
+  return [
+    'Soy **Destrabito**, tu asistente de obra.',
+    '- Puedo consultar obras, revisar stock y buscar alertas.\n' +
+      '- También puedo abrir la planificación.' +
+      (readOnly ? '' : '\n- Según tus permisos, puedo preparar cambios, mensajes, llamadas y automatizaciones.'),
+    readOnly ? 'Tu acceso a las obras es de lectura.' : 'Verás una vista previa antes de confirmar cualquier cambio.',
+    'Pídeme una acción a la vez.',
+  ].join('\n\n');
 }
 
 export async function prepareCommand(c: Command): Promise<Outcome> {
   const message = c.message.trim();
   if (!message || message.length > 2000 || confidential.test(message))
     throw new Error('Escribe una instrucción sin claves ni contraseñas.');
-  if (/^(hola|ayuda|que (puedes|sabes) hacer|help|hello)[!?.]*$/.test(normalize(message).replace(/^¿/, ''))) {
-    return { text: help(c.user), animation: 'wave' };
+  const greeting = normalize(message).replace(/^[¿¡]|[!?.]+$/g, '');
+  if (/^(como te llamas|quien eres)$/.test(greeting)) {
+    return { text: 'Soy **Destrabito**, tu asistente de obra.', format: 'markdown', animation: 'wave' };
+  }
+  if (/^(hola(?:,? destrabito)?|ayuda|que (puedes|sabes) hacer|help|hello)$/.test(greeting)) {
+    return { text: help(c.user), format: 'markdown', animation: 'wave' };
   }
   const choice = await choose(c);
   c.signal.throwIfAborted();

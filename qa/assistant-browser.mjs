@@ -7,7 +7,7 @@ export default async function assistantQA(page, origin = 'http://127.0.0.1:55586
   assert.equal((await (await page.request.get(origin + '/api/v1/health')).json()).demo, true);
   page.setDefaultTimeout(9000);
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const panel = page.getByRole('dialog', { name: 'Asistente de obra' });
+  const panel = page.getByRole('dialog', { name: 'Destrabito, asistente de obra' });
   const draft = panel.getByRole('textbox', { name: 'Instrucción para el asistente' });
   const see = async (text) => panel.getByText(text).last().waitFor();
   const code = 'QA-' + randomUUID().slice(0, 6).toUpperCase();
@@ -86,6 +86,9 @@ export default async function assistantQA(page, origin = 'http://127.0.0.1:55586
   assert.equal(await panel.locator('.owl-user').count(), 0);
   await button('Enviar instrucción').click();
   await see(/CORD-01.*PON-02/s);
+  const report = panel.locator('.owl-report');
+  assert.ok(await report.locator('ol > li > strong').count() >= 2);
+  assert.doesNotMatch(await report.innerText(), /\*\*/);
   await send('Quiero registrar una nueva obra de ensayo');
   await see(/Qué nombre y código/);
   await send('Se llamará Mirador QA, código ' + code);
