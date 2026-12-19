@@ -15,7 +15,7 @@ try {
     'communications-browser', 'dispatch-browser', 'warehouse-browser', 'hse-browser', 'field-mobile',
   ]) {
     console.log('Running ' + suite);
-    const context = await browser.newContext();
+    const context = await browser.newContext(suite === 'field-mobile' ? { isMobile: true, hasTouch: true } : {});
     try {
       const page = await context.newPage();
       const errors = [];

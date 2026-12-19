@@ -118,13 +118,14 @@ const field = 'block w-full min-w-0 mt-1 h-9 px-2.5 rounded-[6px] border border-
 
 function ReceiptFields({ project }: { project: ProjectItem }) {
   const catalogOnly = project.warehouse?.catalog === false;
+  const receiptField = field + ' max-lg:min-h-11 max-lg:text-base';
   const [resourceId, setResourceId] = useState(catalogOnly ? project.resources?.[0]?.id ?? '' : '');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const selected = project.resources?.find(r => r.id === resourceId);
   return (
     <>
       <label className="w-full min-w-0">Material
-        <select className={field} name="resourceId" value={resourceId} onChange={e => setResourceId(e.target.value)}>
+        <select className={receiptField} name="resourceId" value={resourceId} onChange={e => setResourceId(e.target.value)}>
           {!catalogOnly && <option value="">Nuevo material</option>}
           {project.resources?.map(r => <option key={r.id} value={r.id}>{r.sku} · {r.name} ({r.unit})</option>)}
         </select>
@@ -141,12 +142,12 @@ function ReceiptFields({ project }: { project: ProjectItem }) {
           </label>
       </fieldset>}
       <label className="flex-1 min-w-0 basis-40">Cantidad recibida{selected && ' (' + selected.unit + ')'}
-        <input className={field} name="quantity" type="number" required
+        <input className={receiptField} name="quantity" type="number" required
           value={quantities[resourceId] ?? ''}
           onChange={e => setQuantities({ ...quantities, [resourceId]: e.target.value })}
           min="0.001" step="0.001" max="1000000000" />
       </label>
-      <p className="w-full text-[#4B525E] font-normal">La cantidad se suma al inventario local de {project.name}.
+      <p className="w-full text-[#4B525E] font-normal">La cantidad{selected && ' de ' + selected.name} se suma al inventario local de {project.name}.
         {project.erpReadOnly && ' El ERP debe confirmar la recepción por separado.'}</p>
     </>
   );
