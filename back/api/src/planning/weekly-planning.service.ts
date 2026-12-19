@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { parseWeeklyPlan, weeklyShortages, type WeeklyPlanRow } from './weekly-import';
 import { PrismaService } from '../prisma/prisma.service';
+import { ErpService } from '../integrations/erp/erp.service';
 import { GovernanceService } from '../governance/governance.service';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
 import { AutomationsService } from '../automations/automations.service';
@@ -61,7 +62,7 @@ export interface PreventiveAlert {
   };
   warehouseContact?: { name: string; phone: string };
   managerContact?: { name: string; phone: string };
-  resolutionStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'DISMISSED';
+  resolutionStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'DISMISSED' | 'COVERED';
   resolvedAt?: string;
   notificationNote?: string;
   actions: AlertActionLog[];
@@ -77,6 +78,11 @@ export interface WeeklyUploadRecord {
   planVersionNumber: number;
   rowCount: number;
   alertCount: number;
+  erp?: {
+    source: string;
+    queriedAt: string;
+    unmatched: Array<{ wbsCode: string; materialName: string }>;
+  };
   uploadedBy: string;
   uploadedAt: string;
   rows: WeeklyPlanRow[];
@@ -93,6 +99,7 @@ export class WeeklyPlanningService {
     private readonly governance: GovernanceService,
     private readonly voiceService: VoiceService,
     private readonly whatsappService: WhatsappService,
+    private readonly erp: ErpService,
     @Optional() private readonly notificationDispatcher?: NotificationDispatcherService,
     @Optional()
     @Inject(forwardRef(() => AutomationsService))
@@ -148,27 +155,38 @@ export class WeeklyPlanningService {
 
     const rows = parseWeeklyPlan(file.buffer, file.originalname);
     const scope = { tenantId: ctx.tenantId, projectId };
+    const where = {
+      id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE',
+      tenant: { status: 'ACTIVE', users: { some: {
+        id: ctx.userId, isActive: true, membership: { rolesVersion: ctx.rolesVersion },
+      } } },
+    };
+    // Authenticate the upload before contacting the provider. Keep network I/O
+    // outside the transaction and recheck permissions and the site on commit.
+    const site = await this.prisma.project.findFirst({
+      where, select: {
+        id: true, code: true, status: true,
+        planVersions: { select: { versionNumber: true }, orderBy: { versionNumber: 'desc' }, take: 1 },
+      },
+    });
+    if (!site) throw new NotFoundException('Obra no disponible.');
+    const supply = await this.erp.weeklySupply(ctx, site, rows);
     const record = await this.prisma.$transaction(async tx => {
       const project = await tx.project.findFirst({
-        where: {
-          id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE',
-          tenant: { status: 'ACTIVE', users: { some: {
-            id: ctx.userId, isActive: true, membership: { rolesVersion: ctx.rolesVersion },
-          } } },
-        },
-        include: {
-          resources: {
-            include: {
-              stocks: true,
-              purchaseOrders: { where: { status: 'OPEN' }, orderBy: { poNumber: 'asc' } },
-            },
-          },
-        },
+        where: { ...where, code: site.code },
       });
       if (!project) throw new NotFoundException('Obra no disponible.');
-      const shortages = weeklyShortages(rows, project.resources);
-      const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, projectId, tx);
       const latest = await tx.planVersion.aggregate({ where: scope, _max: { versionNumber: true } });
+      if (supply && latest._max.versionNumber !== (site.planVersions[0]?.versionNumber ?? null)) {
+        throw new ConflictException('La planificación cambió durante la consulta al ERP. Vuelve a subir el archivo.');
+      }
+      const shortages = supply ? supply.shortages : weeklyShortages(rows, await tx.resourceItem.findMany({
+        where: scope, include: {
+          stocks: true,
+          purchaseOrders: { where: { status: 'OPEN' }, orderBy: { poNumber: 'asc' } },
+        },
+      }));
+      const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, projectId, tx);
       const versionNumber = (latest._max.versionNumber ?? 0) + 1;
       const plan = await tx.planVersion.create({ data: {
         ...scope, versionNumber, authorId: ctx.userId, kind: 'WEEKLY_UPLOAD',
@@ -184,13 +202,42 @@ export class WeeklyPlanningService {
         })),
       });
 
+      const coveredIds: string[] = [];
+      if (supply?.covered.length) {
+        // Only retire ERP shortages checked again for the same WBS and SKU.
+        // Missing rows, unmatched materials and human decisions are not evidence of availability.
+        const covered = new Map(supply.covered.map(entry => [entry.row.wbsCode, entry]));
+        const candidates = await tx.planningConstraint.findMany({
+          where: { ...scope, status: 'OPEN', erpSku: { not: null }, decisions: { none: {} } },
+          select: { id: true, sourceRef: true, wbsCode: true, erpSku: true },
+        });
+        for (const candidate of candidates) {
+          const match = covered.get(candidate.sourceRef);
+          if (!match || match.matchedSku !== candidate.erpSku ||
+              (match.row.ganttRef || match.row.wbsCode) !== candidate.wbsCode) continue;
+          await tx.planningConstraint.update({
+            where: { id: candidate.id, ...scope },
+            data: {
+              status: 'RESOLVED', slipDays: 0, shortageQty: 0, erpPoNumber: null,
+              availableQty: match.availableQty, requiredQty: match.requiredQty, unit: match.unit,
+              cause: 'Demanda cubierta por existencias de bodega.',
+              erpSummary: `${supply.check.source} confirmó existencias suficientes al cargar el plan v${versionNumber}.`,
+            },
+          });
+          coveredIds.push(candidate.id);
+        }
+      }
+
       const alerts: PreventiveAlert[] = [];
-      for (const { row, unit, materialName, requiredQty, availableQty, shortageQty, openPo } of shortages) {
+      for (const { row, unit, materialName, matchedSku, requiredQty, availableQty, shortageQty, openPo } of shortages) {
         let erpSummary = 'Sin orden de compra abierta en ERP para este material.';
-        let reason = `Faltan ${shortageQty} ${unit} de ${materialName} (requerido: ${requiredQty}, bodega: ${availableQty}).`;
+        const amount = (qty: number) => `${qty} ${unit === 'unidad' && qty !== 1 ? 'unidades' : unit}`;
+        let reason = `${shortageQty === 1 ? 'Falta' : 'Faltan'} ${amount(shortageQty)} de ${materialName}. La partida requiere ${requiredQty} y hay ${availableQty} en bodega.`;
 
         if (openPo) {
-          if (!openPo.dispatchRequested) {
+          if (supply && openPo.dispatchRequested === undefined) {
+            erpSummary = `${supply.check.source} informa ${openPo.poNumber} (${openPo.supplierName}) con saldo de ${amount(openPo.remainingQty)}. Despacho por confirmar.`;
+          } else if (!openPo.dispatchRequested) {
             erpSummary = `ERP muestra ${openPo.poNumber} (${openPo.supplierName}) con saldo ${openPo.remainingQty} ${unit}, pero SIN despacho solicitado.`;
             reason = `Quiebre inminente: bodega tiene ${availableQty}/${requiredQty} ${unit} y la ${openPo.poNumber} no tiene despacho pedido.`;
           } else {
@@ -207,6 +254,7 @@ export class WeeklyPlanningService {
             tenantId: ctx.tenantId,
             projectId,
             sourceRef: row.wbsCode,
+            erpSku: supply ? matchedSku : null,
             status: { in: ['OPEN', 'CONFIRMED'] },
           },
         });
@@ -216,8 +264,10 @@ export class WeeklyPlanningService {
           taskName: row.taskName,
           cause: reason,
           sourceText: `${row.wbsCode} · ${row.taskName} (${row.restrictionText || reason})`,
-          slipDays: row.critical ? 2 : 3,
+          // Keep the effect of a mitigation already confirmed in Planificación.
+          slipDays: existingConstraint?.status === 'CONFIRMED' ? existingConstraint.slipDays : row.critical ? 2 : 3,
           materialName, requiredQty, availableQty, shortageQty, unit,
+          erpSku: supply ? matchedSku : null,
           erpPoNumber: openPo?.poNumber ?? null,
           erpSummary,
         };
@@ -246,7 +296,7 @@ export class WeeklyPlanningService {
           availableQty,
           shortageQty,
           unit,
-          severity: openPo && !openPo.dispatchRequested ? 'HIGH' : 'MEDIUM',
+          severity: openPo?.dispatchRequested === false ? 'HIGH' : 'MEDIUM',
           reason,
           erpCheck: {
             poNumber: openPo?.poNumber,
@@ -272,6 +322,7 @@ export class WeeklyPlanningService {
         planVersionNumber: versionNumber,
         rowCount: rows.length,
         alertCount: alerts.length,
+        ...(supply && { erp: supply.check }),
         uploadedBy: ctx.email,
         uploadedAt: new Date().toISOString(),
         rows,
@@ -291,6 +342,7 @@ export class WeeklyPlanningService {
           rowCount: rows.length,
           alertCount: alerts.length,
           autoDispatch,
+          ...(supply && { erp: supply.check, coveredIds }),
         },
       });
 
@@ -390,14 +442,15 @@ export class WeeklyPlanningService {
     if (constraintIds.length > 0) {
       const dbConstraints = await this.prisma.planningConstraint.findMany({
         where: { tenantId: ctx.tenantId, id: { in: constraintIds } },
-        select: { id: true, status: true },
+        select: { id: true, status: true, erpSku: true, shortageQty: true },
       });
-      const statusMap = new Map(dbConstraints.map((c) => [c.id, c.status]));
+      const statusMap = new Map(dbConstraints.map((c) => [c.id, c]));
       for (const u of list) {
         for (const a of u.alerts) {
-          const dbStatus = a.constraintId ? statusMap.get(a.constraintId) : undefined;
-          if (dbStatus === 'RESOLVED') a.resolutionStatus = 'APPROVED';
-          else if (dbStatus === 'DISMISSED') a.resolutionStatus = 'DISMISSED';
+          const constraint = a.constraintId ? statusMap.get(a.constraintId) : undefined;
+          if (constraint?.status === 'RESOLVED') {
+            a.resolutionStatus = constraint.erpSku && constraint.shortageQty === 0 ? 'COVERED' : 'APPROVED';
+          } else if (constraint?.status === 'DISMISSED') a.resolutionStatus = 'DISMISSED';
         }
       }
     }

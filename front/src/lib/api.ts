@@ -1151,7 +1151,7 @@ export interface PreventiveAlert {
   };
   warehouseContact?: { name: string; phone: string };
   managerContact?: { name: string; phone: string };
-  resolutionStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'DISMISSED';
+  resolutionStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'DISMISSED' | 'COVERED';
   resolvedAt?: string;
   actions: AlertActionLog[];
   createdAt: string;
@@ -1165,6 +1165,11 @@ export interface WeeklyUploadRecord {
   planVersionNumber: number;
   rowCount: number;
   alertCount: number;
+  erp?: {
+    source: string;
+    queriedAt: string;
+    unmatched: Array<{ wbsCode: string; materialName: string }>;
+  };
   uploadedBy: string;
   uploadedAt: string;
   alerts: PreventiveAlert[];

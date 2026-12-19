@@ -77,7 +77,7 @@ export default async function erpBrowser(page, origin) {
   await receive(5);
   await erp.setViewportSize({ width: 320, height: 740 });
   assert.ok(await erp.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await erp.close();
+
 
   // A late success must not replace a new file.
   let release;
@@ -115,5 +115,39 @@ export default async function erpBrowser(page, origin) {
   await page.setViewportSize({ width: 375, height: 812 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile viewport overflow');
   assert.deepEqual(writes, []);
-  return 'ERP · two separate apps, receipt, outage, recovery, plan comparison, stale response and WC by building passed';
+  // Upload directly from Trabas y Decisiones. Do not run another comparison first.
+  await page.setViewportSize({ width: 1366, height: 950 });
+  await receive(12);
+  await page.getByRole('link', { name: 'Trabas y Decisiones' }).click();
+  await field('Obra').selectOption(partial.projectId);
+  const submit = async (status = 201) => {
+    const response = page.waitForResponse('**/planning/weekly/upload');
+    await button('Subir plan').click();
+    const result = await response;
+    assert.equal(result.status(), status);
+    return result.json();
+  };
+  const file = field('Archivo de planificación semanal');
+  await file.setInputFiles(sample('csv'));
+  const uploaded = await submit();
+  assert.equal(uploaded.alerts[0].shortageQty, 8);
+  await page.getByText(/Consulta a Cordillera ERP/).waitFor();
+  await page.getByText('Faltan 8 unidades · WC Cerámico Completo').waitFor();
+  await page.getByText('OC-412 · despacho por confirmar').waitFor();
+  const active = page.locator('section').filter({ hasText: 'Restricciones activas en Planificación' });
+  await active.getByText(/SEM-01 .Instalación WC/).waitFor();
+  await erp.check('#outage');
+  await erp.getByText('Consulta de órdenes interrumpida.').waitFor();
+  await file.setInputFiles(sample('xlsx'));
+  await submit(503);
+  await page.getByRole('alert').filter({ hasText: 'El ERP no está disponible.' }).waitFor();
+  await erp.uncheck('#outage');
+  await erp.getByText('Consulta de órdenes restablecida.').waitFor();
+  await receive(20);
+  assert.equal((await submit()).alertCount, 0);
+  await page.getByText('Sin quiebres de material para esta semana.').waitFor();
+  await active.getByText(/SEM-01 .Instalación WC/).waitFor({ state: 'hidden' });
+  await receive(5);
+  await erp.close();
+  return 'ERP · weekly upload and constraints, two separate apps, receipt, outage, recovery, plan comparison, stale response and WC by building passed';
 }

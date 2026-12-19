@@ -1,3 +1,4 @@
+import { ErpModule } from '../integrations/erp/erp.module';
 import { PlanRepository } from './plan-repository';
 import { ProjectGuard } from '../auth/project.guard';
 import { Module } from '@nestjs/common';
@@ -9,7 +10,7 @@ import { PlanningApiController } from './planning-api.controller';
 import { PlanningApiService } from './planning-api.service';
 
 @Module({
-  imports: [VoiceModule, WhatsappModule],
+  imports: [ErpModule, VoiceModule, WhatsappModule],
   controllers: [WeeklyPlanningController, PlanningApiController],
   providers: [PlanRepository, ProjectGuard, WeeklyPlanningService, PlanningApiService],
   exports: [WeeklyPlanningService, PlanningApiService],

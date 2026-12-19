@@ -93,7 +93,12 @@ QA_UI_PORT=55285 docker compose --env-file /dev/null -p blueprint-erp-qa \
 3. Adjunta el [CSV de Cordillera](datasets/planificacion-semanal-cordillera.csv) o su [versión Excel](datasets/planificacion-semanal-cordillera.xlsx). Pulsa **Comparar con plan**. Con 5 WC recibidos de 20 faltan 15. Guarda una recepción de 12 en el ERP y vuelve a comparar para ver que faltan 8.
 4. Activa la caída en el ERP y vuelve a consultar. Destraba informa el error sin mostrar resultados parciales. Desactívala y repite la consulta.
 
-El archivo se procesa en Destraba. La integración es de solo lectura y la comparación no publica el plan, altera el inventario local ni envía avisos. El flujo habitual de publicación semanal sigue usando los datos locales.
+La comparación de **Abastecimiento ERP** es de solo lectura. Para generar trabas, usa [Trabas y Decisiones](http://127.0.0.1:55285/trabas), elige la obra y pulsa **Subir plan** con el CSV o Excel adjunto. Cada carga consulta directamente el stock y las órdenes del ERP configurado para la obra. El archivo permanece en Destraba. Las obras sin conexión configurada siguen usando el inventario local.
+
+- Con 12 WC disponibles para 20 requeridos, la carga registra una traba de 8 unidades en `SEM-01` con la OC-412. El saldo pendiente de recepción no cuenta como stock. Los avisos siguen las reglas existentes de la obra.
+- La asignación consume el stock por fecha de inicio. Usa el SKU o el nombre exacto del artículo. Si el archivo incluye ambas columnas, se usa el SKU. Las partidas sin coincidencia quedan señaladas para revisión, sin generar faltantes ficticios.
+- Si vuelves a subir el plan, se actualiza la traba del mismo material y partida. Con disponibilidad suficiente, se cierra la traba abierta del ERP que mantiene la misma referencia de planificación y no tiene decisiones. Esta conciliación ocurre al cargar el plan.
+- Si falla la consulta al ERP, Destraba rechaza la carga antes de guardar una versión, crear trabas o iniciar avisos. Restablece la conexión y reintenta.
 
 El [complemento de conexión local](docker-compose.erp.yml) conecta solo la API de Destraba a la red del ERP. Puedes omitirlo para ejecutar Destraba sin ERP. Para otro proveedor compatible configura las variables de [la plantilla](.env.example) en el backend. El [adaptador](back/api/src/integrations/erp/defontana.ts) implementa un subconjunto de la [API de Defontana Chile](https://defontana.atlassian.net/wiki/spaces/CDAV2/pages/1168244737/API%2BREST%2BINTEGRACI%2BN%2B-%2BDOCUMENTACI%2BN%2BCHILE). La lectura de unidades es opcional y propia del simulador. La compatibilidad con una cuenta real queda sin validar.
 

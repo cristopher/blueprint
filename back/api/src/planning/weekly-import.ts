@@ -12,6 +12,7 @@ export interface WeeklyPlanRow {
   plannedEnd: string;
   durationDays: number;
   materialName?: string;
+  sku?: string;
   requiredQty: number;
   unit: string;
   owner?: string;
@@ -124,7 +125,7 @@ export function parseWeeklyPlan(buffer: Buffer, filename: string): WeeklyPlanRow
 
     rows.push({
       wbsCode, ganttRef: fields.gantt_ref || undefined, taskName, plannedStart, plannedEnd, durationDays,
-      materialName: materialName || undefined, requiredQty, unit, programType,
+      materialName: materialName || undefined, sku: fields.sku || undefined, requiredQty, unit, programType,
       owner: fields.responsable || fields.crew_id || fields.cargo || fields.owner || undefined,
       status: fields.status || undefined, restrictionText: restrictionText || undefined,
       critical: fields.critical ? ['true', '1'].includes(fields.critical.toLowerCase()) : undefined,
@@ -160,18 +161,19 @@ function demand(row: WeeklyPlanRow, targetUnit: string) {
 
 // Each upload models one week, without mutating ERP stock. Consume the same resource once
 // across SKU/name references, earliest scheduled date first, then original file order.
-export function weeklyShortages<Order>(
+export function weeklyBalances<Order>(
   rows: WeeklyPlanRow[], resources: Resource<Order>[], match: 'partial' | 'exact' = 'partial',
 ) {
   const remaining = new Map<string, Prisma.Decimal>();
-  const shortages = [];
+  const balances = [];
   const ordered = [...rows].sort((a, b) => a.plannedStart.localeCompare(b.plannedStart));
   for (const row of ordered) {
     if (row.programType?.toUpperCase() === 'HABER' || ['cumplido', 'completed', 'done'].includes(row.status?.toLowerCase() ?? '')) continue;
     if (!row.materialName || !row.requiredQty) continue;
-    const needle = normalized(row.materialName);
+    const explicitSku = match === 'exact' && row.sku;
+    const needle = normalized(explicitSku || row.materialName);
     const sku = resources.find(r => normalized(r.sku) === needle);
-    const exact = resources.filter(r => normalized(r.name) === needle);
+    const exact = explicitSku ? [] : resources.filter(r => normalized(r.name) === needle);
     const matches = sku ? [sku] : exact.length || match === 'exact' ? exact : resources.filter(r =>
       normalized(r.name).includes(needle) || needle.includes(normalized(r.name)));
     if (matches.length > 1) {
@@ -186,13 +188,18 @@ export function weeklyShortages<Order>(
       : new Prisma.Decimal(0);
     const balance = available.minus(required);
     if (resource) remaining.set(resource.id, Prisma.Decimal.max(0, balance));
-    if (balance.isNegative() && !balance.isZero()) {
-      shortages.push({
-        row, unit, materialName: resource?.name ?? row.materialName, matchedSku: resource?.sku,
-        requiredQty: required.toNumber(), availableQty: available.toNumber(), shortageQty: balance.negated().toNumber(),
-        openPo: resource?.purchaseOrders[0],
-      });
-    }
+    balances.push({
+      row, unit, materialName: resource?.name ?? row.materialName, matchedSku: resource?.sku,
+      requiredQty: required.toNumber(), availableQty: available.toNumber(),
+      shortageQty: Prisma.Decimal.max(0, balance.negated()).toNumber(),
+      openPo: resource?.purchaseOrders[0],
+    });
   }
-  return shortages;
+  return balances;
+}
+
+export function weeklyShortages<Order>(
+  rows: WeeklyPlanRow[], resources: Resource<Order>[], match: 'partial' | 'exact' = 'partial',
+) {
+  return weeklyBalances(rows, resources, match).filter(entry => entry.shortageQty > 0);
 }

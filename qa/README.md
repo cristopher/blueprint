@@ -37,7 +37,7 @@ Destraba exposes `POST /api/v1/projects/:id/erp/preview` to tenant admins and op
 
 The [adapter](../back/api/src/integrations/erp/defontana.ts) authenticates server-side, reads products and orders and optionally retrieves planned units. Invalid data returns 502. Unavailability and timeouts return 503. Neither error falls back to local inventory.
 
-Run `sh qa/regression.sh` for the HTTP and browser checks. The HTTP suite verifies tenant isolation and unchanged local records and outbound queues. The browser suite creates a WC and changes receipts in the separate ERP, then verifies Destraba's results, outage handling and recovery. See [the ERP console](evidence/erp-app.png) and [the Destraba view](evidence/erp-cordillera.png).
+Run `sh qa/regression.sh` for the HTTP and browser checks. The preview suite verifies tenant isolation and unchanged local records and outbound queues. Weekly uploads consult the provider for the configured project even when submitted by a project writer without catalog access. The tests keep the local stock at 5, set the ERP to 12, verify an 8-unit constraint and check that a second upload updates the same constraint. They also cover provider downtime, unknown items and resolution when the ERP covers demand. The browser suite creates a WC and changes receipts in the separate ERP, then verifies Destraba's results, outage handling and recovery. See [the ERP console](evidence/erp-app.png) and [the Destraba view](evidence/erp-cordillera.png).
 
 ## Upgrade and behavior notes
 

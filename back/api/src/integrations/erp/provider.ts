@@ -18,6 +18,7 @@ export interface ErpOrder {
   orderedQty: number;
   receivedQty: number;
   remainingQty: number;
+  dispatchRequested?: boolean;
 }
 
 export interface ErpBatch {

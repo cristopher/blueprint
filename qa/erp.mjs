@@ -190,6 +190,67 @@ try {
   await request(root(site.id) + 'buildings/' + north.id + '/wcs/WC-411', admin, { floor: 4 }, 404, 'PUT');
   assert.deepEqual(await read(), before);
   console.log('ERP · independent creation of WC-411 is visible, with unchanged local data and sends');
+
+  // Publish through the normal endpoint with different stock in the ERP and local DB.
+  const upload = (file, token = admin, status = 201, filename) => {
+    const body = form(file, filename);
+    body.set('projectId', site.id);
+    body.set('autoDispatch', 'false');
+    return request('planning/weekly/upload', token, body, status);
+  };
+  const scope = { tenantId: site.tenantId, projectId: site.id };
+  const constraint = id => db.planningConstraint.findFirstOrThrow({ where: { ...scope, id } });
+  const history = () => request('planning/weekly/alerts?projectId=' + site.id, admin);
+  await supply(12);
+  const published = await upload(csv);
+  assert.equal(published.erp.source, 'Cordillera ERP');
+  assert.ok(Number.isFinite(Date.parse(published.erp.queriedAt)));
+  assert.deepEqual(published.erp.unmatched, []);
+  assert.equal(published.alertCount, 1);
+  const [alert] = published.alerts;
+  assert.deepEqual([alert.wbsCode, alert.availableQty, alert.shortageQty, alert.erpCheck.poNumber,
+    alert.erpCheck.remainingQty, alert.erpCheck.dispatchRequested], ['SEM-01', 12, 8, 'OC-412', 8, undefined]);
+  const saved = await constraint(alert.constraintId);
+  assert.deepEqual([saved.erpSku, saved.status, saved.requiredQty, saved.availableQty, saved.shortageQty,
+    saved.erpPoNumber], ['SAN-WC-01', 'OPEN', 20, 12, 8, 'OC-412']);
+  assert.match(saved.erpSummary, /Cordillera ERP/);
+  assert.deepEqual((await history())[0].erp, published.erp);
+  assert.equal((await read()).inventoryStock.find(s => s.id === site.stocks.find(
+    s => s.resource.sku === 'SAN-WC-01').id).availableQty, 5);
+  console.log('Weekly ERP · live stock overrides local DB and persists a linked constraint');
+
+  await supply(20, true);
+  const previous = await read();
+  const previousHistory = await history();
+  await upload(csv, foreign, 404);
+  await upload(csv, admin, 503);
+  assert.deepEqual(await read(), previous);
+  assert.deepEqual(await history(), previousHistory);
+  await supply(14);
+  const revised = await upload(xlsx, member, 201, 'semanal.xlsx');
+  assert.equal(revised.alerts[0].constraintId, saved.id);
+  assert.equal((await constraint(saved.id)).shortageQty, 6);
+  assert.equal(await db.planningConstraint.count({ where: { ...scope, sourceRef: 'SEM-01', status: 'OPEN' } }), 1);
+  const unknown = await upload(csv.replace('WC Cerámico Completo', 'WC sin código'));
+  assert.deepEqual(unknown.erp.unmatched, [{ wbsCode: 'SEM-01', materialName: 'WC sin código' }]);
+  assert.equal(unknown.alertCount, 0);
+  assert.equal((await constraint(saved.id)).status, 'OPEN');
+  await supply(20);
+  const fulfilled = await upload(csv);
+  assert.equal(fulfilled.alertCount, 0);
+  const closed = await constraint(saved.id);
+  assert.deepEqual([closed.shortageQty, closed.status, closed.slipDays], [0, 'RESOLVED', 0]);
+  assert.equal((await history()).find(u => u.id === revised.id).alerts[0].resolutionStatus, 'COVERED');
+  const audit = await db.auditLog.findFirstOrThrow({
+    where: { ...scope, action: 'WEEKLY_PLAN_UPLOADED' }, orderBy: { createdAt: 'desc' },
+  });
+  assert.deepEqual(audit.payloadJson.coveredIds, [saved.id]);
+  assert.deepEqual(audit.payloadJson.erp, fulfilled.erp);
+  const final = await read();
+  for (const key of ['inventoryStock', 'purchaseOrder', 'actionItem', 'sent', 'outbound']) {
+    assert.deepEqual(final[key], before[key]);
+  }
+  console.log('Weekly ERP · outage atomicity, project writer, replay, unmatched material and restored stock passed');
 } finally {
   await Promise.all([supply(5), outbound.close(), db.$disconnect()]);
 }

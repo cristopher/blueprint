@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DefontanaProvider } = require('../api/dist/integrations/erp/defontana');
-const { erpBinding } = require('../api/dist/integrations/erp/config');
+const { erpBinding, projectErpBinding } = require('../api/dist/integrations/erp/config');
 
 const ref = { companyId: 'ANDES', businessCenterId: 'CORD-01', storageId: 'BOD-CORD' };
 const config = { baseUrl: 'https://erp.test', client: 'client', user: 'user', password: 'fixture-only' };
@@ -55,6 +55,10 @@ test('normal integration requires a scoped binding, authorized role and safe tra
     connection: { ...config, includeUnits: false }, name: 'Defontana', ref,
   });
   assert.ok(erpBinding({ ...actor, tenantRole: 'OPERATIONS_MANAGER' }, site, env));
+  assert.equal(projectErpBinding({ ...actor, tenantRole: 'MEMBER' }, site, env).kind, 'connected');
+  assert.equal(projectErpBinding(actor, { ...site, id: 'other' }, env).kind, 'local');
+  assert.equal(projectErpBinding(actor, site, { ...env, ERP_PASSWORD: '' }).kind, 'invalid');
+  assert.equal(projectErpBinding(actor, site, { ...env, ERP_PROJECT_ID: '' }).kind, 'invalid');
   for (const change of [{ tenantId: 'other' }, { tenantRole: 'MEMBER' }]) {
     assert.equal(erpBinding({ ...actor, ...change }, site, env), undefined);
   }
