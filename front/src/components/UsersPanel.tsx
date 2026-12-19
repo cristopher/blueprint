@@ -51,6 +51,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
       setFullName('');
       setEmail('');
       setPhone('');
+      setPassword('Destraba2026!');
       setShowForm(false);
       await onRefresh();
       setMessage('Usuario agregado correctamente a tu constructora.');
@@ -80,7 +81,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-[#17191C]">
             Equipo y permisos · {currentUser.tenant.name}
@@ -93,7 +94,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
           <button
             type="button"
             onClick={() => setShowForm((v) => !v)}
-            className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex items-center gap-2"
+            className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex shrink-0 items-center gap-2"
           >
             <UserPlus className="w-4 h-4" strokeWidth={1.75} />
             Agregar persona
@@ -169,11 +170,11 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
           </div>
           <div>
             <label className="block text-[13px] font-medium mb-1">Obra y cargo</label>
-            <div className="flex gap-2">
+            <div className="grid gap-2">
               <select
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
-                className="flex-1 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+                className="w-full min-w-0 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
               >
                 <option value="">Sin obra fija</option>
                 {projects.map((p) => (
@@ -185,7 +186,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
               <select
                 value={projectRole}
                 onChange={(e) => setProjectRole(e.target.value)}
-                className="flex-1 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+                className="w-full min-w-0 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
               >
                 {PROJECT_ROLE_OPTIONS.map(([val, label]) => (
                   <option key={val} value={val}>
@@ -216,8 +217,8 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
       )}
 
       <div className="bg-white border border-[#E2E0D8] rounded-[8px] overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
+        <table className="block md:table w-full text-left border-collapse">
+          <thead className="hidden md:table-header-group">
             <tr className="border-b border-[#E2E0D8] bg-[#F6F5F1] text-[13px] text-[#4B525E]">
               <th className="py-3 px-4 font-medium">Persona</th>
               <th className="py-3 px-4 font-medium">Teléfono</th>
@@ -225,17 +226,17 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
               <th className="py-3 px-4 font-medium">Cargos por obra</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#E2E0D8] text-[14px]">
+          <tbody className="block md:table-row-group divide-y divide-[#E2E0D8] text-[14px]">
             {users.map((u) => (
-              <tr key={u.id}>
-                <td className="py-3.5 px-4">
+              <tr key={u.id} className="grid gap-2 py-4 md:table-row">
+                <td className="md:py-3.5 px-4 min-w-0">
                   <div className="font-medium text-[#17191C]">{u.fullName}</div>
                   <div className="text-[12px] text-[#6B7280] font-numeric">{u.email}</div>
                 </td>
-                <td className="py-3.5 px-4 font-numeric text-[13px] text-[#4B525E]">
+                <td className="md:py-3.5 px-4 min-w-0 font-numeric text-[13px] text-[#4B525E]">
                   {u.phone || '—'}
                 </td>
-                <td className="py-3.5 px-4">
+                <td className="md:py-3.5 px-4 min-w-0">
                   {canEditRoles && u.id !== currentUser.id ? (
                     <select
                       value={u.tenantRole}
@@ -246,7 +247,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                           e.target.value as 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER',
                         )
                       }
-                      className="h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+                      className="max-w-full h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
                     >
                       <option value="TENANT_ADMIN">Administrador de Constructora</option>
                       <option value="OPERATIONS_MANAGER">Gerente de Operaciones</option>
@@ -258,7 +259,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                     </span>
                   )}
                 </td>
-                <td className="py-3.5 px-4">
+                <td className="md:py-3.5 px-4 min-w-0">
                   {u.projectRoles.length === 0 ? (
                     <span className="text-[13px] text-[#6B7280]">Todas las obras (según nivel)</span>
                   ) : (

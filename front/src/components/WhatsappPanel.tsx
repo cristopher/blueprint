@@ -140,7 +140,7 @@ export function WhatsappPanel() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-[#17191C]">WhatsApp de la obra</h2>
           <p className="text-[13px] text-[#4B525E]">
@@ -150,7 +150,7 @@ export function WhatsappPanel() {
         <button
           type="button"
           onClick={() => setRefresh(value => value + 1)}
-          className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#F6F5F1] text-[13px] inline-flex items-center gap-1.5"
+          className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#F6F5F1] text-[13px] inline-flex shrink-0 items-center gap-1.5"
         >
           <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
           Actualizar
@@ -159,7 +159,7 @@ export function WhatsappPanel() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap gap-2 items-center justify-between">
             <span className="text-[14px] font-semibold text-[#17191C]">Estado de la conexión</span>
             <span className={`px-2.5 py-1 rounded-[4px] border text-[12px] font-medium ${badge.style}`}>
               {badge.label}
@@ -243,7 +243,7 @@ export function WhatsappPanel() {
               <button
                 type="submit"
                 disabled={!canSend}
-                className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex items-center gap-2 disabled:opacity-60"
+                className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex shrink-0 items-center gap-2 disabled:opacity-60"
               >
                 <Send className="w-4 h-4" strokeWidth={1.75} />
                 {busy ? 'Enviando...' : 'Enviar por WhatsApp'}
@@ -271,7 +271,7 @@ export function WhatsappPanel() {
                   key={m.id}
                   className="p-3.5 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] space-y-1"
                 >
-                  <div className="flex items-center justify-between text-[12px] text-[#4B525E]">
+                  <div className="flex flex-wrap gap-2 items-center justify-between text-[12px] text-[#4B525E]">
                     <span className="font-medium text-[#17191C]">
                       {m.senderName || m.senderRef}
                       {m.channel === 'WHATSAPP_GROUP' && m.extractedJson?.chatName && (

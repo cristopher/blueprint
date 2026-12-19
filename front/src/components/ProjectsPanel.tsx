@@ -147,12 +147,12 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
       </div>
 
       {feedback && (
-        <div className="px-4 py-3 rounded-[6px] bg-[#EBF0FA] border border-[#C5D4F2] text-[#1C3D8C] text-[14px]">
+        <div role="status" className="px-4 py-3 rounded-[6px] bg-[#EBF0FA] border border-[#C5D4F2] text-[#1C3D8C] text-[14px]">
           {feedback}
         </div>
       )}
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-[#17191C]">Obras de tu constructora</h2>
           <p className="text-[13px] text-[#4B525E]">
@@ -163,7 +163,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
           <button
             type="button"
             onClick={() => setShowNewProject((v) => !v)}
-            className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex items-center gap-2"
+            className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex shrink-0 items-center gap-2"
           >
             <Plus className="w-4 h-4" strokeWidth={1.75} />
             Nueva obra
@@ -174,7 +174,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
       {showNewProject && (
         <form
           onSubmit={handleCreateProject}
-          className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 grid grid-cols-1 md:grid-cols-4 gap-4 items-end"
+          className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-end"
         >
           <div>
             <label className="block text-[13px] font-medium mb-1">Código</label>
@@ -244,7 +244,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
               >
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E0D8] pb-4">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-numeric text-[12px] px-2 py-0.5 rounded-[4px] bg-[#EFEDE7] text-[#4B525E]">
                         {project.code}
                       </span>
@@ -333,7 +333,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
                 {buildingForProject === project.id && (
                   <form
                     onSubmit={handleAddBuilding}
-                    className="p-3.5 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+                    className="p-3.5 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 items-end"
                   >
                     <div>
                       <label className="block text-[12px] font-medium mb-1">Código</label>
@@ -428,13 +428,13 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
                         {project.purchaseOrders.map((po) => (
                           <div
                             key={po.id}
-                            className="flex items-center justify-between pt-2 border-t border-[#E2E0D8]"
+                            className="flex flex-wrap gap-2 items-center justify-between pt-2 border-t border-[#E2E0D8]"
                           >
                             <span className="text-[#17191C]">
                               <span className="font-numeric font-medium">{po.poNumber}</span> · {po.resource.name}
                             </span>
                             {!po.dispatchRequested && po.remainingQty > 0 ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#FDF3EC] border border-[#F5CBB0] text-[#B84A0E] text-[12px] font-medium">
+                              <span className="inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#FDF3EC] border border-[#F5CBB0] text-[#B84A0E] text-[12px] font-medium">
                                 <AlertTriangle className="w-3 h-3" strokeWidth={1.75} />
                                 Saldo {po.remainingQty} sin despacho pedido
                               </span>

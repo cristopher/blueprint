@@ -89,15 +89,15 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F6F5F1] flex">
-      <aside className="w-[232px] shrink-0 bg-[#132347] text-[#F1F5F9] flex flex-col sticky top-0 h-screen">
-        <div className="px-5 py-5 border-b border-[#24407D]">
+    <div className="min-h-screen bg-[#F6F5F1] flex flex-col lg:flex-row">
+      <aside className="relative lg:w-[232px] shrink-0 bg-[#132347] text-[#F1F5F9] flex flex-col lg:sticky lg:top-0 lg:h-screen">
+        <div className="px-4 py-3 lg:p-5 border-b border-[#24407D]">
           <div className="flex items-center gap-2.5">
             <Building2 className="w-5 h-5 text-[#F1F5F9]" strokeWidth={1.75} />
             <span className="text-[18px] font-semibold tracking-[-0.01em]">Destraba</span>
           </div>
-          <div className="mt-3 px-2.5 py-2 rounded-[6px] bg-[#1C3263]">
-            <div className="text-[11px] uppercase tracking-wider text-[#9FB0CE]">
+          <div className="mt-2 px-2.5 py-1 lg:py-2 rounded-[6px] bg-[#1C3263]">
+            <div className="hidden lg:block text-[11px] uppercase tracking-wider text-[#9FB0CE]">
               Mi Constructora
             </div>
             <div className="text-[13px] font-medium text-[#F1F5F9] truncate mt-0.5">
@@ -106,7 +106,7 @@ export function App() {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1">
+        <nav className="grid grid-cols-2 gap-1 px-2 py-2 lg:block lg:flex-1 lg:px-3 lg:py-4 lg:space-y-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -115,7 +115,7 @@ export function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full h-10 px-3 rounded-[6px] flex items-center gap-2.5 text-[14px] font-medium transition-colors ${
+                className={`w-full min-h-10 px-1.5 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[13px] lg:text-[14px] font-medium transition-colors ${
                   active
                     ? 'bg-[#24407D] text-white'
                     : 'text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white'
@@ -128,7 +128,7 @@ export function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#24407D]">
+        <div className="absolute top-2 right-1 lg:static lg:p-4 lg:border-t border-[#24407D]">
           <button
             type="button"
             onClick={handleLogout}
@@ -141,11 +141,11 @@ export function App() {
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-[56px] bg-white border-b border-[#E2E0D8] px-8 flex items-center justify-between">
+        <header className="min-h-[56px] gap-3 py-2 bg-white border-b border-[#E2E0D8] px-4 lg:px-8 flex items-center justify-between">
           <h1 className="text-[17px] font-semibold text-[#17191C]">
             {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
           </h1>
-          <div className="text-right">
+          <div className="min-w-0 text-right wrap-anywhere">
             <div className="text-[13px] font-medium text-[#17191C]">{user.fullName}</div>
             <div className="text-[12px] text-[#6B7280]">
               {TENANT_ROLE_TEXT[user.tenantRole] || user.tenantRole}
@@ -153,7 +153,7 @@ export function App() {
           </div>
         </header>
 
-        <main className="flex-1 px-8 py-7 max-w-[1280px] w-full">
+        <main className="flex-1 px-3 py-4 sm:px-6 lg:px-8 lg:py-7 wrap-anywhere max-w-[1280px] w-full">
           {activeTab === 'projects' && (
             <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
           )}
