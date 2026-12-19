@@ -931,7 +931,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
         ...(projectId ? { id: projectId } : ctx.tenantRole === 'MEMBER'
           ? { id: { in: ctx.projectRoles.map(r => r.projectId) } } : {}),
       },
-      select: { id: true },
+      select: { id: true, name: true },
     });
     if (!projects.length) throw new ForbiddenException('No hay obras disponibles para la regla.');
     // Evaluate and persist each project separately. Never put another site's
@@ -944,20 +944,24 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       }));
     }
     const [first] = runs;
-    if (runs.length === 1) return first;
+    const projectRuns = runs.map(({ traces, ...result }, index) => ({
+      ...result, projectId: projects[index].id, projectName: projects[index].name,
+    }));
+    if (runs.length === 1) return { ...first, projectRuns };
     const total = (key: 'itemsEvaluated' | 'itemsMatched' | 'missionsCreated') =>
       runs.reduce((sum, r) => sum + r[key], 0);
     const deferred = runs.filter(r => r.deferredByWorkingHours).length;
     return {
-      ...first,
+      ...first, projectRuns,
+      runId: '',
       itemsEvaluated: total('itemsEvaluated'),
       itemsMatched: total('itemsMatched'),
       missionsCreated: total('missionsCreated'),
       deferredByWorkingHours: deferred > 0,
       bypassedWorkingHoursForHse: runs.some(r => r.bypassedWorkingHoursForHse),
       status: runs.every(r => r.status === first.status) ? first.status : 'PARTIAL',
-      workingHoursReason: runs.map(r => r.workingHoursReason).join(' · '),
-      summary: runs.map(r => r.summary).join(' · '),
+      workingHoursReason: projectRuns.map(r => r.projectName + ' · ' + r.workingHoursReason).join(' / '),
+      summary: `Total de ${runs.length} obras · ${first.mode === 'DRY_RUN' ? 'Simulación sin envíos' : 'Ejecución'} · ${total('itemsEvaluated')} revisados → ${total('itemsMatched')} coincidencias.`,
       traces: first.traces.map((trace, index) => {
         const steps = runs.map(r => r.traces[index]);
         return {
@@ -965,7 +969,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           countBefore: steps.reduce((sum, step) => sum + step.countBefore, 0),
           countAfter: steps.reduce((sum, step) => sum + step.countAfter, 0),
           passed: steps.some(step => step.passed),
-          detail: steps.map(step => step.detail).join(' · '),
+          detail: steps.map((step, i) => projects[i].name + ' · ' + step.detail).join(' / '),
           sampleItems: steps.flatMap(step => step.sampleItems).slice(0, 4),
           simulatedPreviews: steps.flatMap(step => step.simulatedPreviews || []).slice(0, 3),
         };

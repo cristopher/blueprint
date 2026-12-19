@@ -1339,7 +1339,15 @@ export function AutomationsPanel({
         {/* Banner de resultado de simulación o guardado */}
         {lastTraceResult && (
           <div className="px-4 py-2.5 rounded-[8px] bg-[#EDF7F1] border border-[#B7E1C8] text-[#157347] text-[13.5px] flex items-center justify-between gap-3">
-            <span className="font-medium">{lastTraceResult.summary}</span>
+            <div>
+              <strong>{lastTraceResult.summary}</strong>
+              {lastTraceResult.projectRuns?.map(run => (
+                <p key={run.projectId} className="mt-1" data-testid="project-run">
+                  {run.projectName} · {run.itemsEvaluated} → {run.itemsMatched} · {run.status}
+                  {run.mode === 'LIVE' && <> · {run.missionsCreated} gestiones · {run.summary}</>}
+                </p>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => setLastTraceResult(null)}
@@ -2185,7 +2193,7 @@ export function AutomationsPanel({
               <thead>
                 <tr className="border-b border-[#E2E0D8] bg-[#F6F5F1] text-[12.5px] text-[#4B525E]">
                   <th className="py-3 px-4 font-medium">Fecha y hora</th>
-                  <th className="py-3 px-4 font-medium">Regla</th>
+                  <th className="py-3 px-4 font-medium">Regla y obra</th>
                   <th className="py-3 px-4 font-medium">Modo</th>
                   <th className="py-3 px-4 font-medium">Evaluados → Coinciden</th>
                   <th className="py-3 px-4 font-medium">Resumen</th>
@@ -2195,9 +2203,9 @@ export function AutomationsPanel({
                 {runs.map((r) => (
                   <tr key={r.id}>
                     <td className="py-3 px-4 font-numeric text-[12.5px] text-[#4B525E] whitespace-nowrap">
-                      {new Date(r.createdAt).toLocaleString('es-CL')}
+                      {new Date(r.createdAt).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}
                     </td>
-                    <td className="py-3 px-4 font-medium text-[#17191C]">{r.ruleName}</td>
+                    <td className="py-3 px-4 font-medium text-[#17191C]">{r.ruleName}<br />{r.projectName || 'Sin obra'} · {r.status}</td>
                     <td className="py-3 px-4">
                       <span
                         className={`px-2 py-0.5 rounded-[4px] text-[11.5px] font-medium border whitespace-nowrap ${

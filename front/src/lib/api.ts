@@ -949,6 +949,8 @@ export interface StepExecutionTraceItem {
 }
 
 export interface AutomationRunResult {
+  projectRuns?: Array<Pick<AutomationRunHistoryItem, 'projectId' | 'projectName' | 'itemsEvaluated' |
+    'itemsMatched' | 'mode' | 'status' | 'missionsCreated' | 'summary'> & { runId: string }>;
   runId: string;
   mode: 'DRY_RUN' | 'LIVE';
   status: string;

@@ -70,6 +70,7 @@ export default async function automationEditor(page, origin = 'http://127.0.0.1:
   await btn('Obra para simulación').click();
   await page.getByRole('option', { name: /Segunda obra/ }).click();
   const preview = await submit('Simular', 'automations/preview');
+  await page.getByTestId('project-run').filter({ hasText: 'Segunda obra' }).waitFor();
   assert.equal(preview.request().postDataJSON().projectId, second.id);
   assert.equal((await get('automations')).length, 5);
   assert.equal((await get('automations/runs')).length, 0);
