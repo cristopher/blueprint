@@ -1,0 +1,882 @@
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  ClipboardList,
+  ShieldCheck,
+  SlidersHorizontal,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
+import {
+  api,
+  type ProjectItem,
+  type RealPlanningConstraint,
+  type RealPlanningProject,
+  type RealScenario,
+} from '../lib/api';
+import { WeeklyPlanPanel } from '../components/WeeklyPlanPanel';
+
+interface Props {
+  projects: ProjectItem[];
+  path: string;
+  navigate: (next: string, section?: 'projects' | 'planning' | 'decisions' | 'whatsapp' | 'calls' | 'users' | 'assistant') => void;
+}
+
+function formatClpString(val: string | null | undefined): string {
+  if (!val) return 'Sin datos';
+  const n = Number(val);
+  if (!Number.isFinite(n)) return `$${val}`;
+  const sign = n < 0 ? '-' : '';
+  return `${sign}$${Math.abs(n).toLocaleString('es-CL')}`;
+}
+
+function formatUf(val: string | null | undefined): string {
+  return val ? `${val.replace('.', ',')} UF` : 'UF pendiente';
+}
+
+// js-cache-function-results + js-hoist-regexp: module-level formatters & route regexes
+const SHORT_DATE_FMT = new Intl.DateTimeFormat('es-CL', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
+const COST_CLP_RE = /^(0|[1-9]\d{0,14})$/;
+const DECISION_PATH_RE = /^\/obras\/([^/]+)\/decisiones\/([^/]+)\/?$/;
+const PROJECT_PATH_RE = /^\/obras\/([^/]+)\/?$/;
+
+function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return 'Sin fecha';
+  const d = new Date(`${iso}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return SHORT_DATE_FMT.format(d);
+}
+
+function daysText(n: number): string {
+  return n === 1 ? '1 día' : `${n} días`;
+}
+
+function dayIndex(iso: string): number {
+  return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
+}
+
+const RealGantt = memo(function RealGantt({
+  scenario,
+  taskNames,
+}: {
+  scenario: RealScenario;
+  taskNames: Record<string, string>;
+}) {
+  const { baseMap, minDay, span } = useMemo(() => {
+    const map = new Map<string, RealScenario['baseline']['tasks'][number]>();
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+
+    for (const t of scenario.baseline.tasks) {
+      map.set(t.wbs, t);
+      const s = dayIndex(t.earlyStart);
+      const e = dayIndex(t.earlyEndExclusive);
+      if (s < min) min = s;
+      if (e > max) max = e;
+    }
+    for (const t of scenario.forecast.tasks) {
+      const s = dayIndex(t.earlyStart);
+      const e = dayIndex(t.earlyEndExclusive);
+      if (s < min) min = s;
+      if (e > max) max = e;
+    }
+
+    if (!Number.isFinite(min)) min = 0;
+    const safeMax = Math.max(Number.isFinite(max) ? max : min + 1, min + 1);
+    return { baseMap: map, minDay: min, span: Math.max(1, safeMax - min) };
+  }, [scenario]);
+
+  return (
+    <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#4B525E]">
+        <span className="font-semibold text-[#17191C] text-[14px]">Carta Gantt (Motor CPM)</span>
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-xs bg-[#CBD5E1]" />
+            Base
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-xs bg-[#132347]" />
+            Previsto
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-xs bg-[#B42318]" />
+            Ruta crítica con atraso
+          </span>
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        {scenario.forecast.tasks.map((task) => {
+          const base = baseMap.get(task.wbs);
+          const fStart = dayIndex(task.earlyStart);
+          const fEnd = dayIndex(task.earlyEndExclusive);
+          const fLeft = ((fStart - minDay) / span) * 100;
+          const fWidth = Math.max(4, ((fEnd - fStart) / span) * 100);
+
+          const bStart = base ? dayIndex(base.earlyStart) : fStart;
+          const bEnd = base ? dayIndex(base.earlyEndExclusive) : fEnd;
+          const bLeft = ((bStart - minDay) / span) * 100;
+          const bWidth = Math.max(4, ((bEnd - bStart) / span) * 100);
+          const delayed = fEnd > bEnd;
+
+          return (
+            <div key={task.wbs} className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-2 items-center">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-[#17191C] truncate">
+                  <span className="font-mono text-[12px] text-[#1C3D8C] mr-1.5">{task.wbs}</span>
+                  {taskNames[task.wbs] || task.wbs}
+                </div>
+                <div className="text-[11px] text-[#6B7280] flex items-center gap-2">
+                  <span>
+                    {formatShortDate(task.earlyStart)} → {formatShortDate(new Date((fEnd - 1) * 86_400_000).toISOString().slice(0, 10))}
+                  </span>
+                  {task.critical ? (
+                    <span className="text-[#B42318] font-medium">Crítica</span>
+                  ) : (
+                    <span>Holgura: {daysText(task.floatDays)}</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="relative h-8 bg-[#F6F5F1] rounded-[5px] border border-[#ECEAE3] overflow-hidden">
+                <div
+                  style={{ left: `${bLeft}%`, width: `${bWidth}%` }}
+                  className="absolute top-1 h-2 rounded-xs bg-[#CBD5E1]"
+                  title="Línea base"
+                />
+                <div
+                  style={{ left: `${fLeft}%`, width: `${fWidth}%` }}
+                  className={`absolute bottom-1 h-3.5 rounded-xs ${
+                    delayed && task.critical
+                      ? 'bg-[#B42318]'
+                      : task.critical
+                        ? 'bg-[#132347]'
+                        : 'bg-[#3B82F6]'
+                  }`}
+                  title={`Previsto ${task.earlyStart}`}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
+function DecisionEvaluator({
+  project,
+  constraint,
+  onBack,
+  onResolved,
+}: {
+  project: RealPlanningProject;
+  constraint: RealPlanningConstraint;
+  onBack: (message?: string) => void;
+  onResolved: () => Promise<void>;
+}) {
+  const [costClp, setCostClp] = useState('180000');
+  const [recoverDays, setRecoverDays] = useState(Math.max(1, Math.min(2, constraint.slipDays || 1)));
+  const [title, setTitle] = useState(
+    constraint.erpPoNumber
+      ? `Despacho urgente ${constraint.erpPoNumber} (${constraint.materialName || constraint.taskName})`
+      : `Medida de recuperación para ${constraint.taskName}`,
+  );
+  const [simScenario, setSimScenario] = useState<RealScenario | null>(project.scenario);
+  const [simulating, setSimulating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const validCost = COST_CLP_RE.test(costClp);
+
+  useEffect(() => {
+    if (!validCost) return;
+    let active = true;
+    setSimulating(true);
+    setError(null);
+    api
+      .planningSimulate(project.id, {
+        constraintId: constraint.id,
+        costClp,
+        recoverDays,
+      })
+      .then((res) => {
+        if (active) setSimScenario(res.scenario);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Error al simular.');
+      })
+      .finally(() => {
+        if (active) setSimulating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [project.id, constraint.id, costClp, recoverDays, validCost]);
+
+  async function submitDecision(status: 'APPROVED' | 'REJECTED') {
+    if (!validCost) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await api.planningDecide(project.id, {
+        constraintId: constraint.id,
+        costClp,
+        recoverDays,
+        title,
+        status,
+      });
+      const latestFolio = updated.decisions[0]?.folio;
+      await onResolved();
+      onBack(
+        status === 'APPROVED'
+          ? `Decisión aprobada y registrada en bitácora${latestFolio ? ` (${latestFolio})` : ''}.`
+          : `Alternativa rechazada y registrada en bitácora${latestFolio ? ` (${latestFolio})` : ''}.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar la decisión.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const maxRecover = Math.max(1, constraint.slipDays);
+  const benefitPositive = simScenario ? BigInt(simScenario.projectedBenefitClp) >= 0n : true;
+
+  return (
+    <div className="space-y-5">
+      <button
+        type="button"
+        onClick={() => onBack()}
+        className="text-[13px] font-medium text-[#1C3D8C] hover:underline inline-flex items-center gap-1.5"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        <span>Volver a Trabas y Decisiones</span>
+      </button>
+
+      <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[17px] font-semibold text-[#17191C]">
+              Evaluar destrabe · {project.name}
+            </h2>
+            <p className="text-[13px] text-[#4B525E] mt-0.5">
+              {constraint.wbsCode} · {constraint.taskName} — {constraint.cause}
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded bg-[#FEF2F2] text-[#B42318] text-[12px] font-semibold">
+            Atraso inicial: {daysText(constraint.slipDays)}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2">
+          <div className="space-y-3 bg-[#FAF9F6] border border-[#E2E0D8] rounded-[8px] p-4">
+            <div>
+              <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+                Medida de mitigación
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="w-full h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+                Costo extraordinario de la medida (CLP)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={costClp}
+                onChange={(e) => setCostClp(e.target.value.replace(/[^\d]/g, ''))}
+                className="w-full h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[14px] font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+                Días por recuperar: <strong>{daysText(recoverDays)}</strong> (máx {daysText(maxRecover)})
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={maxRecover}
+                value={recoverDays}
+                onChange={(e) => setRecoverDays(Number(e.target.value))}
+                className="w-full accent-[#132347]"
+              />
+            </div>
+
+            <div className="text-[11.5px] text-[#6B7280] pt-1">
+              Gasto fijo diario de obra: <strong>{formatClpString(project.siteFixedDailyClp)} CLP/día</strong>
+              {project.ufRate ? ` · UF ${formatClpString(project.ufRate.clpPerUf)}` : ''}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {simScenario && (
+              <>
+                <div className="border border-[#E2E0D8] rounded-[8px] overflow-hidden text-[13px]">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-[#F6F5F1] text-[#4B525E] text-[12px]">
+                      <tr>
+                        <th className="py-2 px-3 font-medium">Concepto</th>
+                        <th className="py-2 px-3 font-medium">Sin mitigar</th>
+                        <th className="py-2 px-3 font-medium">Con medida</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#ECEAE3]">
+                      <tr>
+                        <td className="py-2 px-3 text-[#4B525E]">Atraso final</td>
+                        <td className="py-2 px-3">{daysText(simScenario.withoutAction.delayDays)}</td>
+                        <td className="py-2 px-3 font-semibold">{daysText(simScenario.delayDays)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 text-[#4B525E]">Gasto fijo adicional</td>
+                        <td className="py-2 px-3">{formatClpString(simScenario.withoutAction.riskClp)}</td>
+                        <td className="py-2 px-3">{formatClpString(simScenario.riskClp)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 text-[#4B525E]">Costo medida</td>
+                        <td className="py-2 px-3">$0</td>
+                        <td className="py-2 px-3">{formatClpString(simScenario.interventionClp)}</td>
+                      </tr>
+                      <tr className="bg-[#FAF9F6] font-semibold">
+                        <td className="py-2.5 px-3">Sobrecosto total</td>
+                        <td className="py-2.5 px-3">{formatClpString(simScenario.withoutAction.totalClp)}</td>
+                        <td className="py-2.5 px-3">
+                          {formatClpString(simScenario.totalClp)}{' '}
+                          <span className="text-[11px] font-normal text-[#6B7280]">
+                            ({formatUf(simScenario.totalUf)})
+                          </span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div
+                  className={`p-3.5 rounded-[8px] border flex items-center justify-between ${
+                    benefitPositive
+                      ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                      : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[12px] font-semibold">Beneficio neto proyectado</div>
+                    <div className="text-[11.5px] opacity-80">
+                      {simScenario.recoveredDays > 0
+                        ? `Recupera ${daysText(simScenario.recoveredDays)} en la entrega`
+                        : 'La fecha de entrega no cambia'}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[16px] font-bold">
+                      {formatClpString(simScenario.projectedBenefitClp)}
+                    </div>
+                    <div className="text-[11px]">{formatUf(simScenario.projectedBenefitUf)}</div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {error && (
+              <div className="p-2.5 rounded bg-[#FEF2F2] text-[#991B1B] text-[12.5px]">{error}</div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={saving || simulating}
+                onClick={() => void submitDecision('REJECTED')}
+                className="h-9 px-3.5 rounded-[6px] border border-[#D4D2C9] hover:bg-[#F3F4F6] text-[#374151] text-[13px] font-medium inline-flex items-center gap-1.5"
+              >
+                <X className="w-4 h-4" />
+                <span>Rechazar</span>
+              </button>
+              <button
+                type="button"
+                disabled={saving || simulating || !validCost}
+                onClick={() => void submitDecision('APPROVED')}
+                className="h-9 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                <span>{saving ? 'Registrando folio...' : 'Aprobar y registrar folio'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {simScenario && <RealGantt scenario={simScenario} taskNames={project.taskNames} />}
+    </div>
+  );
+}
+
+export function RealPlanningView({ projects, path, navigate }: Props) {
+  const [portfolio, setPortfolio] = useState<RealPlanningProject[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+
+  const loadPortfolio = useCallback(async () => {
+    try {
+      const data = await api.planningPortfolio();
+      setPortfolio(data);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPortfolio();
+    const onSse = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string }>).detail;
+      if (detail?.type === 'constraint_created') {
+        void loadPortfolio();
+      }
+    };
+    window.addEventListener('destraba:sse-event', onSse);
+    return () => window.removeEventListener('destraba:sse-event', onSse);
+  }, [loadPortfolio]);
+
+  const projectById = useMemo(
+    () => new Map(portfolio.map((p) => [p.id, p])),
+    [portfolio],
+  );
+
+  const decisionMatch = path.match(DECISION_PATH_RE);
+  const projectMatch = !decisionMatch ? path.match(PROJECT_PATH_RE) : null;
+  const isTrabas = path === '/trabas' || path === '/trabas/';
+
+  if (loading) {
+    return <div className="text-[14px] text-[#4B525E]">Cargando planificación real desde Postgres...</div>;
+  }
+
+  if (error) {
+    return (
+      <div className="p-4 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[14px]">
+        {error}
+      </div>
+    );
+  }
+
+  // 1. Decision Simulator Page (/obras/:projectId/decisiones/:constraintId)
+  if (decisionMatch) {
+    const [, projId, constraintId] = decisionMatch;
+    const proj = projectById.get(projId);
+    const constraint = proj?.constraints.find((c) => c.id === constraintId);
+    if (!proj || !constraint) {
+      return (
+        <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
+          <div className="font-semibold text-[#17191C]">Traba no encontrada</div>
+          <button
+            type="button"
+            onClick={() => navigate('/trabas', 'decisions')}
+            className="text-[13px] text-[#1C3D8C] hover:underline"
+          >
+            Volver a Trabas y Decisiones
+          </button>
+        </div>
+      );
+    }
+    return (
+      <DecisionEvaluator
+        project={proj}
+        constraint={constraint}
+        onBack={(msg) => {
+          if (msg) setBanner(msg);
+          navigate('/trabas', 'decisions');
+        }}
+        onResolved={loadPortfolio}
+      />
+    );
+  }
+
+  // 2. Trabas y Decisiones (/trabas)
+  if (isTrabas) {
+    const openConstraints = portfolio.flatMap((p) =>
+      p.constraints
+        .filter((c) => c.status === 'OPEN' || c.status === 'CONFIRMED')
+        .map((c) => ({ project: p, constraint: c })),
+    );
+
+    return (
+      <div className="space-y-6">
+        {banner && (
+          <div className="px-4 py-3 rounded-[8px] bg-[#F0FDF4] border border-[#BBF7D0] text-[#166534] text-[13px] flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              {banner}
+            </span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="text-[12px] text-[#157347] hover:underline"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+        <WeeklyPlanPanel projects={projects} onChanged={() => void loadPortfolio()} />
+
+        <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[15px] font-semibold text-[#17191C]">
+              Restricciones activas en Planificación ({openConstraints.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => void loadPortfolio()}
+              className="text-[12px] text-[#1C3D8C] hover:underline"
+            >
+              Actualizar
+            </button>
+          </div>
+
+          {openConstraints.length === 0 ? (
+            <p className="text-[13px] text-[#6B7280]">
+              Sin restricciones abiertas impactando el Gantt. Al subir una planificación semanal con quiebres, aparecerán aquí automáticamente.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#ECEAE3]">
+              {openConstraints.map(({ project, constraint }) => (
+                <div
+                  key={constraint.id}
+                  className="py-3 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-[14px] font-semibold text-[#17191C]">
+                      <TriangleAlert className="w-4 h-4 text-[#B42318]" />
+                      <span>
+                        {project.name} · {constraint.wbsCode} ({constraint.taskName})
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#4B525E]">
+                      <span className="px-2 py-0.5 rounded bg-[#FEF2F2] text-[#B42318] font-medium">
+                        +{daysText(constraint.slipDays)}
+                      </span>
+                      {project.scenario && (
+                        <span className="font-semibold text-[#17191C]">
+                          {formatClpString(project.scenario.totalClp)} ({formatUf(project.scenario.totalUf)})
+                        </span>
+                      )}
+                      {constraint.erpPoNumber && (
+                        <span className="px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E]">
+                          {constraint.erpPoNumber}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(`/obras/${project.id}/decisiones/${constraint.id}`, 'decisions')
+                    }
+                    className="h-9 px-3.5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-1.5"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Evaluar destrabe</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  // 3. Project Detail (/obras/:id)
+  if (projectMatch) {
+    const [, projId] = projectMatch;
+    const proj = projectById.get(projId);
+    if (!proj) {
+      return (
+        <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
+          <div className="font-semibold text-[#17191C]">Obra no disponible</div>
+          <button
+            type="button"
+            onClick={() => navigate('/portafolio', 'planning')}
+            className="text-[13px] text-[#1C3D8C] hover:underline"
+          >
+            Volver a Planificación
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-5">
+        <button
+          type="button"
+          onClick={() => navigate('/portafolio', 'planning')}
+          className="text-[13px] font-medium text-[#1C3D8C] hover:underline inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Portafolio de obras</span>
+        </button>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[19px] font-semibold text-[#17191C]">
+              {proj.code} · {proj.name}
+            </h2>
+            <p className="text-[13px] text-[#6B7280]">
+              {proj.location || 'Chile'} · Gasto fijo diario: {formatClpString(proj.siteFixedDailyClp)}
+            </p>
+          </div>
+          {proj.ufRate && (
+            <span className="px-2.5 py-1 rounded bg-white border border-[#E2E0D8] text-[12px] text-[#4B525E]">
+              UF {formatClpString(proj.ufRate.clpPerUf)} ({formatShortDate(proj.ufRate.date)})
+            </span>
+          )}
+        </div>
+
+        {!proj.scenario ? (
+          <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 text-[14px] text-[#4B525E]">
+            Esta obra aún no tiene una planificación base publicada.
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-3.5">
+                <div className="text-[11.5px] text-[#6B7280]">Fin línea base</div>
+                <div className="text-[16px] font-semibold text-[#17191C] mt-0.5">
+                  {formatShortDate(proj.scenario.baseline.lastWorkDay)}
+                </div>
+              </div>
+              <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-3.5">
+                <div className="text-[11.5px] text-[#6B7280]">Fin previsto</div>
+                <div className="text-[16px] font-semibold text-[#17191C] mt-0.5">
+                  {formatShortDate(proj.scenario.forecast.lastWorkDay)}
+                </div>
+              </div>
+              <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-3.5">
+                <div className="text-[11.5px] text-[#6B7280]">Días extra</div>
+                <div
+                  className={`text-[16px] font-semibold mt-0.5 ${
+                    proj.scenario.delayDays > 0 ? 'text-[#B42318]' : 'text-[#157347]'
+                  }`}
+                >
+                  {daysText(proj.scenario.delayDays)}
+                </div>
+              </div>
+              <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-3.5">
+                <div className="text-[11.5px] text-[#6B7280]">Sobrecosto proyectado</div>
+                <div className="text-[16px] font-semibold text-[#17191C] mt-0.5">
+                  {formatClpString(proj.scenario.totalClp)}
+                </div>
+                <div className="text-[11px] text-[#6B7280]">{formatUf(proj.scenario.totalUf)}</div>
+              </div>
+            </div>
+
+            <RealGantt scenario={proj.scenario} taskNames={proj.taskNames} />
+          </>
+        )}
+
+        {/* 7 Budget Accounts */}
+        <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-3">
+          <h3 className="text-[14px] font-semibold text-[#17191C]">
+            Presupuesto de obra (7 cuentas · CLP)
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead className="bg-[#F6F5F1] text-[#4B525E] text-[12px]">
+                <tr>
+                  <th className="py-2 px-3 font-medium">Cuenta</th>
+                  <th className="py-2 px-3 font-medium">Presupuesto</th>
+                  <th className="py-2 px-3 font-medium">Comprometido</th>
+                  <th className="py-2 px-3 font-medium">Devengado</th>
+                  <th className="py-2 px-3 font-medium">Saldo</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#ECEAE3]">
+                {proj.accounts.map((acc) => (
+                  <tr key={acc.code}>
+                    <td className="py-2 px-3 font-medium text-[#17191C]">
+                      {acc.code} · {acc.name}
+                    </td>
+                    <td className="py-2 px-3">{formatClpString(acc.budgetClp)}</td>
+                    <td className="py-2 px-3">{formatClpString(acc.committedClp)}</td>
+                    <td className="py-2 px-3">{formatClpString(acc.spentClp)}</td>
+                    <td className="py-2 px-3 font-semibold">{formatClpString(acc.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Action Items & Chained AuditLog */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-2.5">
+            <h3 className="text-[14px] font-semibold text-[#17191C] inline-flex items-center gap-1.5">
+              <ClipboardList className="w-4 h-4 text-[#1C3D8C]" />
+              Tareas de seguimiento ({proj.actionItems.length})
+            </h3>
+            {proj.actionItems.length === 0 ? (
+              <p className="text-[12.5px] text-[#6B7280]">Sin tareas pendientes generadas.</p>
+            ) : (
+              <div className="space-y-2">
+                {proj.actionItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-2.5 rounded bg-[#FAF9F6] border border-[#ECEAE3] text-[12.5px]"
+                  >
+                    <div className="font-medium text-[#17191C]">{item.title}</div>
+                    <div className="text-[11px] text-[#6B7280] mt-0.5">
+                      {item.ownerRole} · Vence {formatShortDate(item.dueDate)} ·{' '}
+                      {item.status === 'PENDING'
+                        ? 'Pendiente'
+                        : item.status === 'DONE'
+                          ? 'Completada'
+                          : item.status}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-2.5">
+            <h3 className="text-[14px] font-semibold text-[#17191C] inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#157347]" />
+              Bitácora auditable (SHA-256)
+            </h3>
+            {proj.auditLogs.length === 0 ? (
+              <p className="text-[12.5px] text-[#6B7280]">Sin eventos registrados aún.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                {proj.auditLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="p-2 rounded bg-[#FAF9F6] border border-[#ECEAE3] text-[11.5px] flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold text-[#132347] mr-1.5">
+                        {log.folio || 'LOG'}
+                      </span>
+                      <span className="text-[#17191C]">{log.action}</span>
+                      {log.entryHash && (
+                        <div className="font-mono text-[10px] text-[#6B7280] truncate">
+                          hash: {log.entryHash.slice(0, 16)}…
+                        </div>
+                      )}
+                    </div>
+                    <span className="text-[10.5px] text-[#9CA3AF] shrink-0">
+                      {new Date(log.createdAt).toLocaleTimeString('es-CL', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. Portfolio View (/portafolio)
+  return (
+    <div className="space-y-6">
+      <section className="bg-white border border-[#E2E0D8] rounded-[8px] overflow-hidden">
+        <div className="px-4 py-3 bg-[#F6F5F1] border-b border-[#E2E0D8] grid grid-cols-12 text-[12px] font-medium text-[#4B525E]">
+          <span className="col-span-5">Obra</span>
+          <span className="col-span-2">Fin previsto</span>
+          <span className="col-span-2">Atraso</span>
+          <span className="col-span-3 text-right">Sobrecosto</span>
+        </div>
+        <div className="divide-y divide-[#ECEAE3]">
+          {portfolio.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => navigate(`/obras/${p.id}`, 'planning')}
+              className="w-full px-4 py-3.5 grid grid-cols-12 items-center text-left hover:bg-[#FAF9F6] transition-colors"
+            >
+              <div className="col-span-5 min-w-0 pr-2">
+                <div className="font-semibold text-[14px] text-[#17191C] truncate">
+                  {p.code} · {p.name}
+                </div>
+                <div className="text-[12px] text-[#6B7280] truncate">
+                  {p.location || 'Chile'} · Fijo diario {formatClpString(p.siteFixedDailyClp)}
+                </div>
+              </div>
+              {p.scenario ? (
+                <>
+                  <div className="col-span-2 text-[13px] text-[#17191C]">
+                    {formatShortDate(p.scenario.forecast.lastWorkDay)}
+                  </div>
+                  <div className="col-span-2">
+                    <span
+                      className={`inline-flex items-center gap-1 text-[12.5px] font-medium ${
+                        p.scenario.delayDays > 0 ? 'text-[#B42318]' : 'text-[#157347]'
+                      }`}
+                    >
+                      {p.scenario.delayDays > 0 ? (
+                        <TriangleAlert className="w-3.5 h-3.5" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      {daysText(p.scenario.delayDays)}
+                    </span>
+                  </div>
+                  <div className="col-span-3 text-right">
+                    <div className="font-semibold text-[13.5px] text-[#17191C]">
+                      {formatClpString(p.scenario.totalClp)}
+                    </div>
+                    <div className="text-[11px] text-[#6B7280]">{formatUf(p.scenario.totalUf)}</div>
+                  </div>
+                </>
+              ) : (
+                <div className="col-span-7 text-[13px] text-[#9CA3AF]">
+                  Sin planificación base cargada
+                </div>
+              )}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {portfolio
+        .filter((p) => p.scenario)
+        .map((p) => (
+          <div key={p.id} className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[15px] font-semibold text-[#17191C]">
+                {p.code} · {p.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => navigate(`/obras/${p.id}`, 'planning')}
+                className="text-[13px] font-medium text-[#1C3D8C] hover:underline inline-flex items-center gap-1"
+              >
+                <span>Ver detalle y presupuesto</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <RealGantt scenario={p.scenario!} taskNames={p.taskNames} />
+          </div>
+        ))}
+    </div>
+  );
+}

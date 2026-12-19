@@ -78,8 +78,20 @@ model Tenant {
   resources      ResourceItem[]
   stocks         InventoryStock[]
   purchaseOrders PurchaseOrder[]
-  siteEvents     SiteEvent[]
-  auditLogs      AuditLog[]
+  siteEvents       SiteEvent[]
+  auditLogs        AuditLog[]
+  externalContacts    ExternalContact[]
+  qrPoints            QrPoint[]
+  planVersions        PlanVersion[]
+  ganttTasks          GanttTask[]
+  planningConstraints PlanningConstraint[]
+  planningDecisions   PlanningDecision[]
+  actionItems         ActionItem[]
+  notificationRules   NotificationRule[]
+  automationRules     AutomationRule[]
+  automationRuns      AutomationRun[]
+  agentMissions       AgentMission[]
+  missionAttempts     MissionAttempt[]
 }
 
 model User {
@@ -94,9 +106,10 @@ model User {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
-  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  projectRoles  UserProjectRole[]
-  refreshTokens RefreshToken[]
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projectRoles      UserProjectRole[]
+  refreshTokens     RefreshToken[]
+  notificationRules NotificationRule[]
 
   @@index([tenantId])
 }
@@ -133,8 +146,18 @@ model Project {
   resources      ResourceItem[]
   stocks         InventoryStock[]
   purchaseOrders PurchaseOrder[]
-  siteEvents     SiteEvent[]
-  auditLogs      AuditLog[]
+  siteEvents       SiteEvent[]
+  auditLogs        AuditLog[]
+  externalContacts    ExternalContact[]
+  qrPoints            QrPoint[]
+  planVersions        PlanVersion[]
+  ganttTasks          GanttTask[]
+  planningConstraints PlanningConstraint[]
+  planningDecisions   PlanningDecision[]
+  actionItems         ActionItem[]
+  automationRules     AutomationRule[]
+  automationRuns      AutomationRun[]
+  agentMissions       AgentMission[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -280,6 +303,9 @@ model AuditLog {
   projectId   String?
   actorUserId String?
   actorEmail  String?
+  folio       String?
+  prevHash    String?
+  entryHash   String?
   action      String
   payloadJson Json?
   createdAt   DateTime @default(now())
@@ -288,4 +314,302 @@ model AuditLog {
   project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, createdAt])
+  @@index([tenantId, projectId, createdAt])
+}
+
+model ExternalContact {
+  id               String   @id @default(cuid())
+  tenantId         String
+  projectId        String?
+  name             String
+  company          String?
+  contactType      String   @default("SUPPLIER")
+  specialty        String?
+  roleLabel        String?
+  phone            String?
+  email            String?
+  preferredChannel String   @default("CALL")
+  slaMinutes       Int      @default(30)
+  erpSupplierMatch String?
+  agentNotes       String?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  agentMissions AgentMission[]
+
+  @@index([tenantId, projectId])
+  @@index([tenantId, contactType, isActive])
+}
+
+model QrPoint {
+  id          String    @id @default(cuid())
+  tenantId    String
+  projectId   String
+  code        String
+  label       String
+  floor       String?
+  sector      String?
+  machineRef  String?
+  tokenHash   String    @unique
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, code])
+  @@index([tenantId, projectId])
+}
+
+model PlanVersion {
+  id                String   @id @default(cuid())
+  tenantId          String
+  projectId         String
+  versionNumber     Int
+  kind              String   @default("BASE")
+  label             String
+  calendarJson      Json
+  siteFixedDailyClp Int
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks   GanttTask[]
+
+  @@unique([projectId, versionNumber])
+  @@index([tenantId, projectId])
+}
+
+model GanttTask {
+  id               String    @id @default(cuid())
+  tenantId         String
+  projectId        String
+  planVersionId    String
+  wbsCode          String
+  name             String
+  durationDays     Int
+  predecessorsJson Json
+  plannedStart     String?
+  plannedEnd       String?
+  actualEnd        String?
+  status           String    @default("PENDING")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  planVersion PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([planVersionId, wbsCode])
+  @@index([tenantId, projectId, planVersionId])
+}
+
+model UfDailyRate {
+  id        String   @id @default(cuid())
+  rateDate  String   @unique
+  valueClp  Float
+  source    String   @default("SEED")
+  createdAt DateTime @default(now())
+}
+
+model PlanningConstraint {
+  id                String   @id @default(cuid())
+  tenantId          String
+  projectId         String
+  wbsCode           String
+  taskName          String
+  cause             String
+  sourceRef         String
+  sourceText        String
+  slipDays          Int      @default(2)
+  materialName      String?
+  requiredQty       Float?
+  availableQty      Float?
+  shortageQty       Float?
+  unit              String?
+  erpPoNumber       String?
+  erpSummary        String?
+  status            String   @default("OPEN")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project   Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  decisions PlanningDecision[]
+
+  @@index([tenantId, projectId, status])
+}
+
+model PlanningDecision {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  projectId           String
+  constraintId        String
+  folio               String
+  wbsCode             String
+  title               String
+  costClp             String
+  recoverDays         Int
+  projectedBenefitClp String
+  status              String
+  decidedByUserId     String
+  decidedByEmail      String
+  createdAt           DateTime @default(now())
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  constraint  PlanningConstraint @relation(fields: [constraintId], references: [id], onDelete: Cascade)
+  actionItems ActionItem[]
+
+  @@index([tenantId, projectId, createdAt])
+}
+
+model ActionItem {
+  id         String   @id @default(cuid())
+  tenantId   String
+  projectId  String
+  decisionId String?
+  title      String
+  ownerRole  String
+  dueDate    String
+  status     String   @default("PENDING")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  decision PlanningDecision? @relation(fields: [decisionId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, projectId, status])
+}
+
+model NotificationRule {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  eventType String
+  channel   String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventType, channel])
+  @@index([tenantId, eventType, enabled])
+}
+
+model AutomationRule {
+  id                  String    @id @default(cuid())
+  tenantId            String
+  projectId           String?
+  name                String
+  description         String?
+  enabled             Boolean   @default(true)
+  isStarter           Boolean   @default(false)
+  starterKey          String?
+  respectWorkingHours Boolean   @default(true)
+  triggerJson         Json
+  conditionsJson      Json
+  actionsJson         Json
+  lastRunAt           DateTime?
+  runCount            Int       @default(0)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  runs     AutomationRun[]
+  missions AgentMission[]
+
+  @@index([tenantId, enabled])
+  @@index([tenantId, projectId])
+}
+
+model AutomationRun {
+  id              String   @id @default(cuid())
+  tenantId        String
+  projectId       String?
+  ruleId          String
+  mode            String   @default("DRY_RUN")
+  triggerSource   String   @default("MANUAL")
+  status          String   @default("COMPLETED")
+  itemsEvaluated  Int      @default(0)
+  itemsMatched    Int      @default(0)
+  missionsCreated Int      @default(0)
+  summary         String
+  traceJson       Json
+  createdAt       DateTime @default(now())
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  rule     AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  missions AgentMission[]
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, ruleId, createdAt])
+}
+
+model AgentMission {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  projectId          String?
+  ruleId             String?
+  runId              String?
+  contactId          String?
+  targetName         String
+  targetRoleOrType   String
+  targetPhone        String?
+  targetEmail        String?
+  entityType         String
+  entityId           String
+  entityTitle        String
+  objectivePrompt    String
+  expectedFieldsJson Json
+  channelLadderJson  Json
+  currentStepIndex   Int       @default(0)
+  currentChannel     String    @default("CALL")
+  slaMinutes         Int       @default(30)
+  status             String    @default("IN_PROGRESS")
+  outcomeSummary     String?
+  extractedDataJson  Json?
+  nextRetryAt        DateTime?
+  resolvedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  rule     AutomationRule?  @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  run      AutomationRun?   @relation(fields: [runId], references: [id], onDelete: SetNull)
+  contact  ExternalContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  attempts MissionAttempt[]
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, projectId, createdAt])
+}
+
+model MissionAttempt {
+  id              String   @id @default(cuid())
+  tenantId        String
+  missionId       String
+  stepIndex       Int
+  channel         String
+  recipient       String
+  outboundPayload String
+  status          String   @default("SENT")
+  responseSummary String?
+  transcriptJson  Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  mission AgentMission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, missionId, stepIndex])
 }

@@ -37,7 +37,6 @@ function Portfolio({ client, navigate }: Pick<Props, 'client' | 'navigate'>) {
         <h3>{p.name} <span className="muted">/ Diciembre 2026</span></h3>
         <div className="inline">
           <button className="outline-btn" onClick={() => navigate('/obras/' + p.id)}>Ver obra<ArrowRight size={15} /></button>
-          <DecisionLink view={p} navigate={navigate} />
         </div>
       </div>
       <Gantt result={p.scenario} />
@@ -47,8 +46,42 @@ function Portfolio({ client, navigate }: Pick<Props, 'client' | 'navigate'>) {
 
 function DecisionLink({ view, navigate }: { view: ProjectView; navigate: Navigate }) {
   return <button className="primary-btn" onClick={() => navigate('/obras/' + view.id + '/decisiones/flete')}>
-    <SlidersHorizontal size={16} />{view.decision ? 'Ver decisión' : 'Simular flete'}
+    <SlidersHorizontal size={16} />{view.decision ? 'Ver decisión' : 'Evaluar destrabe'}
   </button>;
+}
+
+function TrabasInbox({ client, navigate }: Pick<Props, 'client' | 'navigate'>) {
+  const projects = client.portfolio().filter(p => p.scenario);
+  if (!projects.length) {
+    return <div className="sheet note">No hay trabas ni decisiones pendientes en tus obras.</div>;
+  }
+  return <section className="sheet portfolio" aria-label="Trabas activas y decisiones">
+    <div className="risk-row risk-head">
+      <span>Obra y traba</span>
+      <span>Impacto en plazo</span>
+      <span>Sobrecosto</span>
+      <span>Acción</span>
+    </div>
+    {projects.map(p => (
+      <div key={p.id} className="risk-row">
+        <div>
+          <strong>{p.name}</strong>
+          <small>{reports[p.wbs].cause} · Partida {p.wbs} ({reports[p.wbs].name})</small>
+        </div>
+        <span className={p.scenario!.delayDays ? 'warning' : 'positive'}>
+          {p.scenario!.delayDays ? <TriangleAlert size={15} /> : <CheckCircle2 size={15} />}
+          {days(p.scenario!.delayDays)}
+        </span>
+        <div>
+          <b>{pesos(p.scenario!.totalClp)}</b>
+          <small>{uf(p.scenario!.totalUf)}</small>
+        </div>
+        <div>
+          <DecisionLink view={p} navigate={navigate} />
+        </div>
+      </div>
+    ))}
+  </section>;
 }
 
 function Budget({ view }: { view: ProjectView }) {
@@ -139,7 +172,7 @@ function Project({ client, path, navigate, id, decisionPage }: Props & { id: str
     refresh();
   }
   return <>
-    <Heading title={decisionPage ? 'Simulador de flete' : name} />
+    <Heading title={decisionPage ? 'Evaluar destrabe' : name} />
     <Outcome view={view} reset={reset} />
     <section className="sheet situation">
       <div className="row">
@@ -154,7 +187,6 @@ function Project({ client, path, navigate, id, decisionPage }: Props & { id: str
                 }}>{key} · {reports[key].name}</button>)}
           </div>
         </div>
-        {!decisionPage && <DecisionLink view={view} navigate={navigate} />}
       </div>
       <div className="report-line">
         <span><TriangleAlert size={15} />{report.cause} · {days(report.slip)} de atraso inicial</span>
@@ -228,12 +260,15 @@ export function Planning(props: Props) {
   const id = match?.[1];
   const decisionPage = !!match?.[2];
   return <div className="planning plan-stack" ref={root} tabIndex={-1}>
-    {path === '/portafolio' || path === '/portafolio/' ? <>
+    {path === '/trabas' || path === '/trabas/' ? <>
+      <Heading title="Trabas y Decisiones" />
+      <TrabasInbox client={client} navigate={navigate} />
+    </> : path === '/portafolio' || path === '/portafolio/' ? <>
       <Heading title="Portafolio de obras" />
       <Portfolio client={client} navigate={navigate} />
     </> : id ? <>
-      <button className="text-btn back-link" onClick={() => navigate(decisionPage ? '/obras/' + id : '/portafolio')}>
-        <ArrowLeft size={15} />{decisionPage ? 'Volver a la obra' : 'Portafolio'}
+      <button className="text-btn back-link" onClick={() => navigate(decisionPage ? '/trabas' : '/portafolio')}>
+        <ArrowLeft size={15} />{decisionPage ? 'Trabas y Decisiones' : 'Portafolio'}
       </button>
       <Project key={id} {...props} id={id} decisionPage={decisionPage} />
     </> : <Unavailable navigate={navigate} />}

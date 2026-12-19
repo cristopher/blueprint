@@ -69,6 +69,12 @@ export interface ProjectItem {
   }>;
 }
 
+export interface UserNotificationRule {
+  eventType: 'HSE_CRITICAL' | 'STOCK_SHORTAGE' | 'SCHEDULE_BLOCKER' | 'DECISION_APPROVED';
+  channel: 'WHATSAPP' | 'CALL';
+  enabled: boolean;
+}
+
 export interface TenantUserItem {
   id: string;
   email: string;
@@ -77,6 +83,7 @@ export interface TenantUserItem {
   tenantRole: 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER';
   isActive: boolean;
   projectRoles: ProjectRoleItem[];
+  notificationRules?: UserNotificationRule[];
 }
 
 export interface WaStatusResponse {
@@ -310,9 +317,22 @@ export const api = {
     payload: {
       tenantRole?: 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER';
       isActive?: boolean;
+      phone?: string | null;
       projectAssignments?: Array<{ projectId: string; role: string }>;
     },
   ) => request(`/users/${userId}/roles`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  updateUserNotifications: (
+    userId: string,
+    rules: Array<{
+      eventType: 'HSE_CRITICAL' | 'STOCK_SHORTAGE' | 'SCHEDULE_BLOCKER' | 'DECISION_APPROVED';
+      channel: 'WHATSAPP' | 'CALL';
+      enabled: boolean;
+    }>,
+  ) =>
+    request<{ ok: boolean; notificationRules: UserNotificationRule[] }>(
+      `/users/${userId}/notifications`,
+      { method: 'PATCH', body: JSON.stringify({ rules }) },
+    ),
   waStatus: (signal?: AbortSignal) => request<WaStatusResponse>('/whatsapp/status', { signal }),
   waMessages: (signal?: AbortSignal) => request<WaMessageItem[]>('/whatsapp/messages', { signal }),
   waMediaBlob: (eventId: string, signal?: AbortSignal) =>
@@ -326,7 +346,17 @@ export const api = {
     }),
   aiStatus: () => request<{ configured: boolean; provider: string; model: string }>('/ai/status'),
   aiAsk: (question: string, projectId?: string) =>
-    request<{ answer: string; model: string; contextProjectCount: number }>('/ai/ask', {
+    request<{
+      answer: string;
+      model: string;
+      contextProjectCount: number;
+      citations?: Array<{
+        label: string;
+        path: string;
+        section: 'planning' | 'decisions';
+        detail: string;
+      }>;
+    }>('/ai/ask', {
       method: 'POST',
       body: JSON.stringify({ question, projectId }),
     }),
@@ -346,6 +376,7 @@ export const api = {
   voiceStatus: () =>
     request<{
       configured: boolean;
+      transportMode?: 'real' | 'sim';
       openaiConfigured: boolean;
       accountSid: string | null;
       twimlAppSid: string | null;
@@ -404,7 +435,575 @@ export const api = {
     request<{ id: string; status: string }>(`/voice/calls/${id}/hangup`, {
       method: 'POST',
     }),
+  voiceSetMode: (mode: 'real' | 'sim') =>
+    request<{ transportMode: 'real' | 'sim' }>('/voice/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
+  waSetMode: (mode: 'real' | 'sim') =>
+    request<{ transportMode: 'real' | 'sim' }>('/whatsapp/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
+  listWeeklyAlerts: (projectId?: string) =>
+    request<WeeklyUploadRecord[]>(
+      `/planning/weekly/alerts${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
+    ),
+  uploadWeeklyPlan: async (projectId: string, file: File, autoDispatch: boolean) => {
+    const form = new FormData();
+    form.append('projectId', projectId);
+    form.append('autoDispatch', String(autoDispatch));
+    form.append('file', file);
+    const { res, signal } = await fetchAuthorized('/planning/weekly/upload', {
+      method: 'POST',
+      body: form,
+    });
+    const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
+    signal.throwIfAborted();
+    currentSession();
+    if (!res.ok) {
+      const msg = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+      throw new Error(msg || 'No se pudo procesar la planificación semanal.');
+    }
+    return data as WeeklyUploadRecord;
+  },
+  executeWeeklyAlertAction: (
+    alertId: string,
+    action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager' | 'approve' | 'dismiss',
+  ) =>
+    request<AlertActionLog>(`/planning/weekly/alerts/${encodeURIComponent(alertId)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  planningPortfolio: () => request<RealPlanningProject[]>('/planning/portfolio'),
+  planningProject: (projectId: string) =>
+    request<RealPlanningProject>(`/planning/projects/${encodeURIComponent(projectId)}`),
+  planningSimulate: (
+    projectId: string,
+    payload: { constraintId: string; costClp: string; recoverDays: number },
+  ) =>
+    request<{ projectId: string; scenario: RealScenario | null }>(
+      `/planning/projects/${encodeURIComponent(projectId)}/simulate`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  planningDecide: (
+    projectId: string,
+    payload: {
+      constraintId: string;
+      costClp: string;
+      recoverDays: number;
+      title?: string;
+      status: 'APPROVED' | 'REJECTED';
+    },
+  ) =>
+    request<RealPlanningProject>(
+      `/planning/projects/${encodeURIComponent(projectId)}/decisions`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  recentHseAlerts: () => request<LiveHseEvent[]>('/events/hse'),
+  dismissHseAlert: (id: string) =>
+    request<{ ok: boolean }>(`/events/hse/${encodeURIComponent(id)}/dismiss`, {
+      method: 'POST',
+    }),
+  contactTypes: () =>
+    request<Array<{ value: string; label: string; category4m: string }>>('/contacts/types'),
+  listContacts: (params?: { projectId?: string; contactType?: string; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.contactType) qs.set('contactType', params.contactType);
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<ExternalContactItem[]>(`/contacts${suffix}`);
+  },
+  createContact: (payload: UpsertContactPayload) =>
+    request<ExternalContactItem>('/contacts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateContact: (id: string, payload: Partial<UpsertContactPayload>) =>
+    request<ExternalContactItem>(`/contacts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteContact: (id: string) =>
+    request<{ ok: boolean }>(`/contacts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  automationsCatalog: () => request<AutomationCatalogResponse>('/automations/catalog'),
+  listAutomations: (projectId?: string) =>
+    request<AutomationRuleItem[]>(
+      `/automations${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
+    ),
+  createAutomation: (payload: UpsertAutomationPayload) =>
+    request<AutomationRuleItem>('/automations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAutomation: (id: string, payload: Partial<UpsertAutomationPayload>) =>
+    request<AutomationRuleItem>(`/automations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteAutomation: (id: string) =>
+    request<{ ok: boolean }>(`/automations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  runAutomation: (
+    id: string,
+    payload: {
+      dryRun: boolean;
+      projectId?: string;
+      ignoreWorkingHours?: boolean;
+      autoSimulateReply?: boolean;
+    },
+  ) =>
+    request<AutomationRunResult>(`/automations/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listAutomationRuns: (params?: { ruleId?: string; projectId?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.ruleId) qs.set('ruleId', params.ruleId);
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<AutomationRunHistoryItem[]>(`/automations/runs${suffix}`);
+  },
+  listMissions: (params?: { projectId?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<AgentMissionItem[]>(`/automations/missions${suffix}`);
+  },
+  advanceMission: (
+    id: string,
+    payload: {
+      action:
+        | 'NO_ANSWER_NEXT_CHANNEL'
+        | 'SIMULATE_CONTACT_REPLY'
+        | 'RETRY_CURRENT_CHANNEL'
+        | 'CANCEL';
+      replyText?: string;
+    },
+  ) =>
+    request<AgentMissionItem>(`/automations/missions/${encodeURIComponent(id)}/advance`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
+
+export interface LiveHseEvent {
+  id: string;
+  tenantId: string;
+  projectId?: string | null;
+  projectName?: string;
+  type:
+    | 'hse_alert'
+    | 'constraint_created'
+    | 'decision_resolved'
+    | 'notifications_dispatched'
+    | 'mission_updated';
+  folio?: string;
+  title: string;
+  detail: string;
+  createdAt: string;
+}
+
+export type MissionChannelType = 'CALL' | 'WHATSAPP' | 'EMAIL' | 'ESCALATE_INTERNAL';
+
+export interface LinkedOpenPoSummary {
+  id: string;
+  poNumber: string;
+  supplierName: string;
+  resourceName: string;
+  remainingQty: number;
+  unit: string;
+  dispatchRequested: boolean;
+  projectName: string;
+}
+
+export interface ExternalContactItem {
+  id: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectCode: string | null;
+  name: string;
+  company: string | null;
+  contactType: string;
+  contactTypeLabel: string;
+  category4m: string;
+  specialty: string | null;
+  roleLabel: string | null;
+  phone: string | null;
+  email: string | null;
+  preferredChannel: 'CALL' | 'WHATSAPP' | 'EMAIL';
+  slaMinutes: number;
+  erpSupplierMatch: string | null;
+  agentNotes: string | null;
+  isActive: boolean;
+  linkedOpenPos: LinkedOpenPoSummary[];
+  activeMissionsCount: number;
+  createdAt: string;
+}
+
+export interface UpsertContactPayload {
+  projectId?: string | null;
+  name: string;
+  company?: string | null;
+  contactType: string;
+  specialty?: string | null;
+  roleLabel?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  preferredChannel: 'CALL' | 'WHATSAPP' | 'EMAIL';
+  slaMinutes: number;
+  erpSupplierMatch?: string | null;
+  agentNotes?: string | null;
+}
+
+export type SentenceTokenSpec =
+  | { kind: 'text'; text: string }
+  | {
+      kind: 'param';
+      key: string;
+      label: string;
+      inputType: 'select' | 'number' | 'text' | 'toggle' | 'textarea' | 'ladder';
+      placeholder?: string;
+      min?: number;
+      max?: number;
+      step?: number;
+      suffix?: string;
+      options?: Array<{ value: string; label: string }>;
+    };
+
+export interface CatalogBlockItem {
+  type: string;
+  title: string;
+  summary: string;
+  defaultParams: Record<string, unknown>;
+  tokens: SentenceTokenSpec[];
+  governanceNote?: string;
+}
+
+export interface AutomationStepItem {
+  id: string;
+  type: string;
+  params: Record<string, unknown>;
+}
+
+export interface StarterTemplateItem {
+  key: string;
+  name: string;
+  description: string;
+  categoryLabel: string;
+  respectWorkingHours: boolean;
+  trigger: AutomationStepItem;
+  conditions: AutomationStepItem[];
+  actions: AutomationStepItem[];
+}
+
+export interface AutomationCatalogResponse {
+  triggers: CatalogBlockItem[];
+  conditions: CatalogBlockItem[];
+  actions: CatalogBlockItem[];
+  templates: StarterTemplateItem[];
+  variables: Array<{ token: string; label: string; example: string }>;
+  channels: Array<{ value: MissionChannelType; label: string }>;
+}
+
+export interface AutomationRuleItem {
+  id: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectCode: string | null;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  isStarter: boolean;
+  starterKey: string | null;
+  respectWorkingHours: boolean;
+  trigger: AutomationStepItem;
+  conditions: AutomationStepItem[];
+  actions: AutomationStepItem[];
+  lastRunAt: string | null;
+  runCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertAutomationPayload {
+  projectId?: string | null;
+  name: string;
+  description?: string | null;
+  enabled?: boolean;
+  respectWorkingHours?: boolean;
+  trigger: AutomationStepItem;
+  conditions: AutomationStepItem[];
+  actions: AutomationStepItem[];
+}
+
+export interface StepExecutionTraceItem {
+  stepId: string;
+  stepKind: 'TRIGGER' | 'CONDITION' | 'ACTION';
+  stepType: string;
+  label: string;
+  countBefore: number;
+  countAfter: number;
+  passed: boolean;
+  detail: string;
+  sampleItems: Array<{
+    id: string;
+    title: string;
+    subtitle: string;
+    badge?: string;
+  }>;
+  simulatedPreviews?: string[];
+}
+
+export interface AutomationRunResult {
+  runId: string;
+  mode: 'DRY_RUN' | 'LIVE';
+  status: string;
+  summary: string;
+  itemsEvaluated: number;
+  itemsMatched: number;
+  missionsCreated: number;
+  deferredByWorkingHours: boolean;
+  workingHoursReason?: string;
+  bypassedWorkingHoursForHse: boolean;
+  traces: StepExecutionTraceItem[];
+  createdAt: string;
+}
+
+export interface AutomationRunHistoryItem {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  projectId: string | null;
+  projectName: string | null;
+  mode: 'DRY_RUN' | 'LIVE';
+  triggerSource: string;
+  status: string;
+  itemsEvaluated: number;
+  itemsMatched: number;
+  missionsCreated: number;
+  summary: string;
+  traces: StepExecutionTraceItem[];
+  createdAt: string;
+}
+
+export interface MissionAttemptItem {
+  id: string;
+  stepIndex: number;
+  channel: MissionChannelType;
+  channelLabel: string;
+  recipient: string;
+  outboundPayload: string;
+  status: string;
+  responseSummary: string | null;
+  transcript: Array<{
+    role: 'assistant' | 'user';
+    text: string;
+    timestamp: string;
+  }> | null;
+  createdAt: string;
+}
+
+export interface AgentMissionItem {
+  id: string;
+  projectId: string | null;
+  projectName: string | null;
+  ruleId: string | null;
+  ruleName: string;
+  contactId: string | null;
+  targetName: string;
+  targetRoleOrType: string;
+  targetPhone: string | null;
+  targetEmail: string | null;
+  entityType: string;
+  entityId: string;
+  entityTitle: string;
+  objectivePrompt: string;
+  expectedFields: string[];
+  channelLadder: MissionChannelType[];
+  currentStepIndex: number;
+  currentChannel: MissionChannelType;
+  slaMinutes: number;
+  status: string;
+  outcomeSummary: string | null;
+  extractedData: Record<string, string> | null;
+  nextRetryAt: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  attempts: MissionAttemptItem[];
+}
+
+export interface RealScheduledTask {
+  wbs: string;
+  earlyStart: string;
+  earlyEndExclusive: string;
+  lateStart: string;
+  lateEndExclusive: string;
+  floatDays: number;
+  critical: boolean;
+}
+
+export interface RealSchedule {
+  version: number;
+  endExclusive: string;
+  lastWorkDay: string | null;
+  tasks: RealScheduledTask[];
+  criticalWbs: string[];
+  floatDays: Record<string, number>;
+}
+
+export interface RealScenario {
+  baseline: RealSchedule;
+  current: RealSchedule;
+  forecast: RealSchedule;
+  delayDays: number;
+  riskClp: string;
+  interventionClp: string;
+  totalClp: string;
+  totalUf: string | null;
+  recoveredDays: number;
+  projectedBenefitClp: string;
+  projectedBenefitUf: string | null;
+  withoutAction: {
+    endExclusive: string;
+    delayDays: number;
+    riskClp: string;
+    interventionClp: string;
+    totalClp: string;
+  };
+}
+
+export interface RealPlanningConstraint {
+  id: string;
+  projectId: string;
+  wbsCode: string;
+  taskName: string;
+  cause: string;
+  sourceRef: string;
+  sourceText: string;
+  slipDays: number;
+  materialName?: string | null;
+  requiredQty?: number | null;
+  availableQty?: number | null;
+  shortageQty?: number | null;
+  unit?: string | null;
+  erpPoNumber?: string | null;
+  erpSummary?: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface RealPlanningProject {
+  id: string;
+  code: string;
+  name: string;
+  location: string | null;
+  siteFixedDailyClp: string;
+  buildingsCount: number;
+  canDecide?: boolean;
+  ufRate: { date: string; clpPerUf: string; source: string } | null;
+  taskNames: Record<string, string>;
+  scenario: RealScenario | null;
+  accounts: Array<{
+    code: string;
+    name: string;
+    budgetClp: string | null;
+    committedClp: string | null;
+    spentClp: string | null;
+    balance: string | null;
+  }>;
+  constraints: RealPlanningConstraint[];
+  decisions: Array<{
+    id: string;
+    folio: string;
+    wbsCode: string;
+    title: string;
+    costClp: string;
+    recoverDays: number;
+    projectedBenefitClp: string;
+    status: string;
+    decidedByEmail: string;
+    createdAt: string;
+  }>;
+  actionItems: Array<{
+    id: string;
+    title: string;
+    ownerRole: string;
+    dueDate: string;
+    status: string;
+    createdAt: string;
+  }>;
+  auditLogs: Array<{
+    id: string;
+    folio: string | null;
+    action: string;
+    actorEmail: string | null;
+    prevHash: string | null;
+    entryHash: string | null;
+    createdAt: string;
+  }>;
+}
+
+export interface AlertActionLog {
+  id: string;
+  action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager';
+  targetName: string;
+  targetPhone: string;
+  status: 'ok' | 'error';
+  detail: string;
+  summary?: string;
+  replyText?: string;
+  transcript?: Array<{ role: 'user' | 'assistant'; text: string; timestamp: string }>;
+  timestamp: string;
+}
+
+export interface PreventiveAlert {
+  id: string;
+  projectId: string;
+  projectName: string;
+  planVersionNumber: number;
+  wbsCode: string;
+  taskName: string;
+  plannedStart: string;
+  materialName: string;
+  requiredQty: number;
+  availableQty: number;
+  shortageQty: number;
+  unit: string;
+  severity: 'HIGH' | 'MEDIUM';
+  reason: string;
+  erpCheck: {
+    poNumber?: string;
+    supplierName?: string;
+    remainingQty?: number;
+    dispatchRequested?: boolean;
+    summary: string;
+  };
+  warehouseContact?: { name: string; phone: string };
+  managerContact?: { name: string; phone: string };
+  resolutionStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'DISMISSED';
+  resolvedAt?: string;
+  actions: AlertActionLog[];
+  createdAt: string;
+}
+
+export interface WeeklyUploadRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  filename: string;
+  planVersionNumber: number;
+  rowCount: number;
+  alertCount: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  alerts: PreventiveAlert[];
+}
 
 export const TENANT_ROLE_TEXT: Record<string, string> = {
   TENANT_ADMIN: 'Administrador de Constructora',

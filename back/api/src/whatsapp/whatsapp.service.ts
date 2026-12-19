@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -11,6 +12,7 @@ import {
   OnModuleInit,
   Optional,
   ServiceUnavailableException,
+  forwardRef,
 } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
@@ -29,6 +31,15 @@ import {
 } from '@destraba/shared';
 import { EventChannel, type Prisma } from '@destraba/database';
 import { AiService } from '../ai/ai.service';
+import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
+import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
+import { AutomationsService } from '../automations/automations.service';
+import { GovernanceService } from '../governance/governance.service';
+import {
+  RealtimeEventsService,
+  detectBlockerSignal,
+  detectHseCritical,
+} from '../governance/realtime-events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -71,11 +82,195 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private redis: Redis;
   private outboundQueue: Queue<WaOutboundJob>;
   private inboundWorker: Worker<WaInboundJob>;
+  private transportMode: 'real' | 'sim' =
+    process.env.WA_TRANSPORT === 'sim' ? 'sim' : 'real';
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly aiService?: AiService,
+    @Optional() private readonly roleSimulator?: RoleSimulatorService,
+    @Optional() private readonly governance?: GovernanceService,
+    @Optional() private readonly realtimeEvents?: RealtimeEventsService,
+    @Optional()
+    @Inject(forwardRef(() => NotificationDispatcherService))
+    private readonly notificationDispatcher?: NotificationDispatcherService,
+    @Optional()
+    @Inject(forwardRef(() => AutomationsService))
+    private readonly automationsService?: AutomationsService,
   ) {}
+
+  private async evaluateOperationalSignal(params: {
+    tenantId: string;
+    projectId?: string | null;
+    senderName: string;
+    text: string;
+    sourceRef: string;
+    actorEmail?: string;
+  }) {
+    const { tenantId, senderName, text, sourceRef, actorEmail } = params;
+    if (!text.trim()) return { isHseCritical: false };
+    // Avoid re-triggering on Destraba's own preventive alert template
+    if (text.includes('Alerta Preventiva Destraba')) {
+      return { isHseCritical: false };
+    }
+
+    const isHse = detectHseCritical(text);
+
+    // Resolve target project (explicit or preferred project with BASE plan)
+    let targetProject = params.projectId
+      ? await this.prisma.project.findFirst({
+          where: { id: params.projectId, tenantId },
+          include: {
+            planVersions: {
+              where: { kind: 'BASE' },
+              orderBy: { versionNumber: 'asc' },
+              include: { tasks: { orderBy: { wbsCode: 'asc' } } },
+            },
+          },
+        })
+      : null;
+
+    if (!targetProject) {
+      targetProject =
+        (await this.prisma.project.findFirst({
+          where: { tenantId, code: 'OBRA-CL-2026-01' },
+          include: {
+            planVersions: {
+              where: { kind: 'BASE' },
+              orderBy: { versionNumber: 'asc' },
+              include: { tasks: { orderBy: { wbsCode: 'asc' } } },
+            },
+          },
+        })) ||
+        (await this.prisma.project.findFirst({
+          where: { tenantId },
+          include: {
+            planVersions: {
+              where: { kind: 'BASE' },
+              orderBy: { versionNumber: 'asc' },
+              include: { tasks: { orderBy: { wbsCode: 'asc' } } },
+            },
+          },
+        }));
+    }
+
+    if (isHse) {
+      const audit = this.governance
+        ? await this.governance
+            .appendAuditEntry(this.prisma, {
+              tenantId,
+              projectId: targetProject?.id ?? null,
+              actorEmail: actorEmail || senderName,
+              folioPrefix: 'HSE',
+              action: 'HSE_PRIORITY_ALERT',
+              payload: { senderName, sourceRef, text: text.slice(0, 300) },
+            })
+            .catch(() => null)
+        : null;
+
+      this.realtimeEvents?.emit({
+        tenantId,
+        projectId: targetProject?.id ?? null,
+        projectName: targetProject?.name,
+        type: 'hse_alert',
+        folio: audit?.folio || 'HSE-001',
+        title: `Alerta de Seguridad (HSE) · ${senderName}`,
+        detail: text.slice(0, 240),
+      });
+
+      // Notify every configured person (WhatsApp / Call) for HSE_CRITICAL
+      void this.notificationDispatcher
+        ?.dispatch({
+          tenantId,
+          projectId: targetProject?.id ?? null,
+          projectName: targetProject?.name,
+          eventType: 'HSE_CRITICAL',
+          whatsappMessage: `🚨 *ALERTA SEGURIDAD (HSE) · ${audit?.folio || 'HSE'}*\nObra: ${targetProject?.name || 'Constructora'}\nReportado por: ${senderName}\nDetalle: ${text.slice(0, 240)}`,
+          voiceObjective: `Alerta crítica de seguridad HSE (${audit?.folio || 'HSE'}) en ${targetProject?.name || 'la obra'}: ${text.slice(0, 220)}. Confirma recepción inmediata y activación de protocolo de seguridad.`,
+        })
+        .catch(() => undefined);
+
+      return { isHseCritical: true };
+    }
+
+    if (detectBlockerSignal(text) && targetProject) {
+      const basePlan = targetProject.planVersions.find((v) => v.tasks.length > 0);
+      const targetTask =
+        basePlan?.tasks.find((t) => t.wbsCode === 'G-04' || t.wbsCode === 'B') ||
+        basePlan?.tasks[0];
+
+      if (targetTask) {
+        const slipMatch = text.match(/(\d+)\s*d[ií]a/i);
+        const slipDays = Math.min(10, Math.max(1, Number(slipMatch?.[1] || 2)));
+
+        const constraint = await this.prisma.planningConstraint.create({
+          data: {
+            tenantId,
+            projectId: targetProject.id,
+            wbsCode: targetTask.wbsCode,
+            taskName: targetTask.name,
+            cause: `Reporte WhatsApp (${senderName}): ${text.slice(0, 180)}`,
+            sourceRef,
+            sourceText: text.slice(0, 500),
+            slipDays,
+            status: 'OPEN',
+          },
+        });
+
+        const audit = this.governance
+          ? await this.governance
+              .appendAuditEntry(this.prisma, {
+                tenantId,
+                projectId: targetProject.id,
+                actorEmail: actorEmail || senderName,
+                folioPrefix: 'OBS',
+                action: 'OMNICHANNEL_CONSTRAINT_CREATED',
+                payload: {
+                  constraintId: constraint.id,
+                  wbsCode: targetTask.wbsCode,
+                  slipDays,
+                  senderName,
+                  sourceRef,
+                },
+              })
+              .catch(() => null)
+          : null;
+
+        this.realtimeEvents?.emit({
+          tenantId,
+          projectId: targetProject.id,
+          projectName: targetProject.name,
+          type: 'constraint_created',
+          folio: audit?.folio || 'OBS-001',
+          title: `Nueva traba detectada vía WhatsApp (${targetTask.wbsCode})`,
+          detail: text.slice(0, 200),
+        });
+
+        // Notify configured recipients for SCHEDULE_BLOCKER according to their channel rules
+        void this.notificationDispatcher
+          ?.dispatch({
+            tenantId,
+            projectId: targetProject.id,
+            projectName: targetProject.name,
+            eventType: 'SCHEDULE_BLOCKER',
+            whatsappMessage: `⚠️ *Nueva Traba Detectada · ${audit?.folio || 'OBS'}*\nObra: ${targetProject.name}\nPartida afectada: ${targetTask.wbsCode} · ${targetTask.name} (+${slipDays} días)\nReporte (${senderName}): ${text.slice(0, 200)}`,
+            voiceObjective: `Informar nueva traba de obra (${audit?.folio || 'OBS'}) en ${targetProject.name}, partida ${targetTask.wbsCode} (${targetTask.name}) con atraso estimado de ${slipDays} días: ${text.slice(0, 200)}.`,
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    return { isHseCritical: false };
+  }
+
+  getTransportMode(): 'real' | 'sim' {
+    return this.transportMode;
+  }
+
+  setTransportMode(mode: 'real' | 'sim') {
+    this.transportMode = mode;
+    return { transportMode: this.transportMode };
+  }
 
   private getMediaRoot() {
     return path.resolve(process.env.WA_MEDIA_PATH || '.wa_media');
@@ -218,7 +413,11 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       extracted.media = storedMedia;
     }
 
-    await this.prisma.siteEvent.upsert({
+    const isHse = detectHseCritical(rawText);
+    const resolvedSenderName =
+      matchedUser?.fullName || (msg.isGroup ? senderRef : msg.chatName) || senderRef;
+
+    const savedEvent = await this.prisma.siteEvent.upsert({
       where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
       update: {},
       create: {
@@ -227,12 +426,42 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         channel,
         externalId: msg.externalId,
         senderRef,
-        senderName: matchedUser?.fullName || (msg.isGroup ? senderRef : msg.chatName) || senderRef,
+        senderName: resolvedSenderName,
+        isHseCritical: isHse,
         extractedJson: Object.keys(extracted).length > 0 ? (extracted as Prisma.InputJsonObject) : undefined,
         rawText,
         capturedAt: new Date(msg.timestampIso),
       },
     });
+
+    if (digits) {
+      await this.automationsService
+        ?.handleInboundWhatsappReply({
+          tenantId,
+          fromPhone: digits,
+          text: rawText,
+        })
+        .catch(() => false);
+    }
+
+    if (savedEvent?.id) {
+      void this.automationsService
+        ?.triggerByEvent({
+          tenantId,
+          projectId,
+          triggerType: 'INBOUND_FIELD_REPORT',
+          scopedEntityIds: [savedEvent.id],
+        })
+        .catch(() => []);
+    }
+
+    await this.evaluateOperationalSignal({
+      tenantId,
+      projectId,
+      senderName: resolvedSenderName,
+      text: rawText,
+      sourceRef: `WA-${msg.externalId.slice(-6)}`,
+    }).catch(() => undefined);
 
     this.logger.log(
       `Mensaje WA guardado (${channel}) de ${senderRef}` +
@@ -293,8 +522,20 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     const configured = ctx.tenantSlug === this.config.tenantSlug;
     const state = configured ? await this.readStatus() : null;
     const canLink = configured && ctx.tenantRole === 'TENANT_ADMIN';
+    if (this.transportMode === 'sim') {
+      return {
+        status: 'CONNECTED' as const,
+        transportMode: this.transportMode,
+        qrDataUrl: null,
+        info: { pushname: 'Destraba (Simulador LLM)', phone: 'simulado' },
+        updatedAt: new Date().toISOString(),
+        canLink,
+        canSend: this.canSend(ctx),
+      };
+    }
     return {
       status: configured ? state?.status ?? 'OFFLINE' : 'NOT_CONFIGURED',
+      transportMode: this.transportMode,
       qrDataUrl: canLink && state?.status === 'QR_READY' ? state.qrDataUrl : null,
       info: state?.status === 'CONNECTED' && this.canSend(ctx) ? state.info : null,
       updatedAt: state?.updatedAt ?? null,
@@ -303,18 +544,108 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async sendMessage(ctx: AuthUserContext, input: unknown) {
+  async sendMessage(
+    ctx: AuthUserContext,
+    input: unknown,
+    opts?: { skipOperationalSignals?: boolean },
+  ) {
     if (!this.canSend(ctx)) throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
     const parsed = WaSendSchema.safeParse(input);
     if (!parsed.success) {
       throw new BadRequestException('Ingresa un número con código de país y un mensaje de hasta 2000 caracteres.');
     }
-    const { to, projectId } = parsed.data;
+    const { to, message, projectId } = parsed.data;
     if (projectId && !await this.prisma.project.findFirst({
       where: { id: projectId, tenantId: ctx.tenantId },
       select: { id: true },
     })) {
       throw new BadRequestException('La obra no pertenece a tu constructora.');
+    }
+
+    // Channel-agnostic LLM Role Simulator transport (saves identical SiteEvent inbound reply)
+    if (this.transportMode === 'sim') {
+      const simJobId = `sim_${Date.now()}`;
+      const simReply = this.roleSimulator
+        ? await this.roleSimulator.simulateWhatsappReply({
+            tenantId: ctx.tenantId,
+            projectId,
+            toPhone: to,
+            outboundMessage: message,
+          })
+        : {
+            senderName: 'Contacto de Obra',
+            replyText: 'Recibido, reviso ahora mismo y te confirmo.',
+            usedLlm: false,
+          };
+
+      const now = new Date();
+      const outIsHse = detectHseCritical(message);
+      const inIsHse = detectHseCritical(simReply.replyText);
+
+      await this.prisma.siteEvent.create({
+        data: {
+          tenantId: ctx.tenantId,
+          projectId: projectId ?? null,
+          channel: EventChannel.WHATSAPP_DM,
+          externalId: `sim_out_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          senderRef: 'Destraba (Saliente)',
+          senderName: `Destraba → ${simReply.senderName}`,
+          rawText: message,
+          isHseCritical: outIsHse,
+          capturedAt: now,
+          extractedJson: { simulated: true, direction: 'outbound', to },
+        },
+      });
+
+      await this.prisma.siteEvent.create({
+        data: {
+          tenantId: ctx.tenantId,
+          projectId: projectId ?? null,
+          channel: EventChannel.WHATSAPP_DM,
+          externalId: `sim_in_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          senderRef: to,
+          senderName: simReply.senderName,
+          rawText: simReply.replyText,
+          isHseCritical: inIsHse,
+          capturedAt: new Date(now.getTime() + 1000),
+          extractedJson: { simulated: true, direction: 'inbound', usedLlm: simReply.usedLlm },
+        },
+      });
+
+      // Evaluate HSE priority & operational blocker signals immediately (real-time SSE + Postgres constraint)
+      if (!opts?.skipOperationalSignals) {
+        const outIsBlocker = detectBlockerSignal(message);
+        const signalText = outIsHse || outIsBlocker ? message : simReply.replyText;
+        const signalSender = outIsHse || outIsBlocker ? ctx.fullName : simReply.senderName;
+        await this.evaluateOperationalSignal({
+          tenantId: ctx.tenantId,
+          projectId: projectId ?? null,
+          senderName: signalSender,
+          text: signalText,
+          sourceRef: `WA-${simJobId.slice(-6)}`,
+          actorEmail: ctx.email,
+        });
+      }
+
+      await this.prisma.auditLog.create({
+        data: {
+          tenantId: ctx.tenantId,
+          projectId,
+          actorUserId: ctx.userId,
+          actorEmail: ctx.email,
+          action: 'WA_MESSAGE_SIMULATED',
+          payloadJson: { to, jobId: simJobId, replyFrom: simReply.senderName },
+        },
+      }).catch(() => undefined);
+
+      return {
+        queued: true,
+        jobId: simJobId,
+        simulatedReply: {
+          senderName: simReply.senderName,
+          text: simReply.replyText,
+        },
+      };
     }
 
     const state = await this.readStatus();
@@ -347,6 +678,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
 
   async getSendStatus(ctx: AuthUserContext, jobId: string) {
     if (!this.canSend(ctx)) throw new ForbiddenException();
+    if (jobId.startsWith('sim_')) {
+      return { status: 'SENT' as const };
+    }
     const job = /^\d+$/.test(jobId) ? await this.outboundQueue.getJob(jobId) : null;
     if (!job || job.data.tenantId !== ctx.tenantId || job.data.requestedByUserId !== ctx.userId) {
       throw new NotFoundException('Envío de WhatsApp no encontrado.');
@@ -366,7 +700,11 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       take: 30,
     });
     if (!Array.isArray(rows)) return rows;
-    return rows.map((row) => {
+    const filtered =
+      this.transportMode === 'sim'
+        ? rows.filter((row) => Boolean((row.extractedJson as { simulated?: boolean } | null)?.simulated))
+        : rows;
+    return filtered.map((row) => {
       const extracted = row.extractedJson as { chatId?: string; chatName?: string; media?: StoredMediaMetadata } | null;
       if (!extracted?.media) return row;
       const { storageKey: _hidden, ...publicMedia } = extracted.media;

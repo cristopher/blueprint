@@ -36,3 +36,24 @@
     outline-offset: 2px;
   }
 }
+
+.destraba-select {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+  line-height: 1.2 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+.destraba-dot-canvas {
+  background-color: #FAF9F6;
+  background-image: radial-gradient(#D5D2C8 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 72px;
+}
