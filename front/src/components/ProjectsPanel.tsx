@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Building2, Clock, Package, Plus, AlertTriangle, Pencil, Trash2, ChevronDown } from 'lucide-react';
 import { DAY_LABELS, formatQuantity, ProjectEditor, workingShift, type Editor } from './ProjectEditor';
+import { InternalDispatches } from './InternalDispatches';
 import { formatClp, type AuthUser, type ProjectItem } from '../lib/api';
 
 interface ProjectsPanelProps {
@@ -60,6 +61,7 @@ const buildingDate = new Intl.DateTimeFormat('es-CL', { dateStyle: 'medium', tim
 export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps) {
   const canManage =
     user.tenantRole === 'TENANT_ADMIN' || user.tenantRole === 'OPERATIONS_MANAGER';
+  const keeper = !canManage && projects.some(project => project.warehouse?.receive);
 
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saving, setBusy] = useState(false);
@@ -110,7 +112,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
 
   const creating = editor?.kind === 'project' && !editor.project;
   const current = editor && currentEditor(editor, projects);
-  const form = canManage && editor && (
+  const form = editor && (canManage || (editor.kind === 'receipt' && current?.project?.warehouse?.receive)) && (
     <ProjectEditor
       key={editorKey(editor)}
       editor={editor}
@@ -133,7 +135,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
 
   return (
     <div className="space-y-6 [overflow-wrap:anywhere]">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {!keeper && <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5">
           <div className="text-[13px] text-[#4B525E]">Obras activas</div>
           <div className="text-[28px] font-semibold font-numeric text-[#17191C] mt-1">
@@ -161,7 +163,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
             Requieren seguimiento en horario laboral
           </div>
         </div>
-      </div>
+      </div>}
 
       {feedback && (
         <div role="status" className="px-4 py-3 rounded-[6px] bg-[#EBF0FA] border border-[#C5D4F2] text-[#1C3D8C] text-[14px]">
@@ -174,7 +176,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
         </div>
       )}
 
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {!keeper && <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-[#17191C]">Obras de tu constructora</h2>
           <p className="text-[13px] text-[#4B525E]">
@@ -192,7 +194,7 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
             Nueva obra
           </button>
         )}
-      </div>
+      </div>}
 
       {creating && form}
 
@@ -204,6 +206,8 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
         <div className="space-y-4">
           {projects.map((project) => {
             const active = editor?.project?.id === project.id ? editor : null;
+            const canReceive = canManage || !!project.warehouse?.receive;
+            const prioritizeWarehouse = !canManage && canReceive;
             const wh = workingShift(project);
             const daysText = wh.days
               .map((d) => DAY_LABELS[d] || d)
@@ -317,19 +321,21 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
                     )}
                   </div>
 
-                  <div className="min-w-0 p-2.5 sm:p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8]">
+                  <div className={`min-w-0 p-2.5 sm:p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] ${prioritizeWarehouse ? 'order-first' : ''}`}>
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                       <h4 className="flex items-center gap-2 text-[13px] font-semibold">
                         <Package className="w-4 h-4 shrink-0 text-[#1C3D8C]" strokeWidth={1.75} />
                         Bodega compartida y órdenes de compra
                       </h4>
-                      {canManage && (
-                        <button type="button" disabled={busy} onClick={() => open({ kind: 'receipt', project })}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-[13px] font-medium text-[#1C3D8C] hover:bg-[#EBF0FA]">
-                          <Plus className="w-4 h-4" /> Registrar material
+                      {canReceive && (
+                        <button type="button" disabled={busy || (!canManage && !project.resources?.length)} onClick={() => open({ kind: 'receipt', project })}
+                          className="min-h-11 inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-[13px] font-medium text-white bg-[#1C3D8C] hover:bg-[#153070] disabled:opacity-60">
+                          <Plus className="w-4 h-4" /> {canManage ? 'Registrar material' : 'Recibir material'}
                         </button>
                       )}
                     </div>
+                    {prioritizeWarehouse && !project.resources?.length && <p className="text-[13px]">Solicita el alta de materiales a administración.</p>}
+                    {project.erpReadOnly && <p className="mb-2 text-[13px] text-[#4B525E]">Inventario local. Las recepciones se concilian por separado con el ERP de solo lectura.</p>}
                     {active?.kind === 'receipt' && form}
                     {project.stocks.length === 0 && project.purchaseOrders.length === 0 && (
                       <p className="text-[13px] text-[#6B7280]">Sin datos cargados todavía.</p>
@@ -344,8 +350,12 @@ export function ProjectsPanel({ user, projects, onRefresh }: ProjectsPanelProps)
                           <span className="font-numeric font-medium text-[#157347]">
                             {formatQuantity(s.availableQty, s.resource.unit)} en bodega
                           </span>
+                          {!!s.pendingErpReceiptQty && <p className="w-full text-amber-800">
+                            Conciliación ERP pendiente · {formatQuantity(s.pendingErpReceiptQty, s.resource.unit)} de ingreso local
+                          </p>}
                         </div>
                       ))}
+                      <InternalDispatches project={project} refresh={onRefresh} busy={busy} />
                       {project.purchaseOrders.map(po => (
                         <div key={po.id} role="group" aria-label={po.poNumber} className="space-y-2 pt-2 border-t border-[#E2E0D8]">
                           <div className="flex flex-wrap gap-2 items-center justify-between">

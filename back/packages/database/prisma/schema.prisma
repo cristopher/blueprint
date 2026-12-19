@@ -241,6 +241,7 @@ model ResourceItem {
   project        Project          @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
   stocks         InventoryStock[]
   purchaseOrders PurchaseOrder[]
+  internalDispatches InternalDispatch[]
 
   @@unique([projectId, sku])
   @@unique([tenantId, projectId, id])
@@ -255,6 +256,7 @@ model InventoryStock {
   onHandQty    Float    @default(0)
   reservedQty  Float    @default(0)
   availableQty Float    @default(0)
+  pendingErpReceiptQty Float @default(0)
   syncedAt     DateTime @default(now())
 
   tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -680,6 +682,26 @@ model UserTenantRole {
 model AuditCounter {
   id       String @id
   sequence Int
+}
+
+// A request from a work front to the local warehouse, independent of supplier orders.
+model InternalDispatch {
+  id           String   @id @default(cuid())
+  tenantId     String
+  projectId    String
+  resourceId   String
+  front        String
+  unit         String
+  quantity     Decimal  @db.Decimal(15, 3)
+  fulfilledQty Decimal  @default(0) @db.Decimal(15, 3)
+  version      Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  lastFolio    String
+
+  resource ResourceItem @relation(fields: [tenantId, projectId, resourceId], references: [tenantId, projectId, id], onDelete: Cascade)
+
+  @@index([tenantId, projectId, createdAt])
 }
 
 model HseAlert {

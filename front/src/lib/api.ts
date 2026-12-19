@@ -52,6 +52,22 @@ export type MaterialReceipt = {
     | { kind: 'existing'; resourceId: string };
 };
 
+export interface InternalDispatch {
+  id: string;
+  resourceId: string;
+  front: string;
+  unit: string;
+  quantity: number;
+  fulfilledQty: number;
+  remainingQty: number;
+  version: number;
+  folio: string;
+  status: 'PENDING' | 'PARTIAL' | 'FULFILLED';
+  updatedAt: string;
+}
+
+type WarehouseMovement = { idempotencyKey: string; quantity: number; unit: string };
+
 type BuildingInput = { code: string; name: string; floors: number };
 
 export interface ErpPreview {
@@ -83,6 +99,8 @@ export interface ErpPreview {
 export interface ProjectItem {
   id: string;
   erpName?: string;
+  erpReadOnly?: boolean;
+  warehouse?: { receive: boolean; fulfill: boolean; request: boolean; read: boolean; catalog: boolean };
   updatedAt: string;
   code: string;
   name: string;
@@ -104,6 +122,7 @@ export interface ProjectItem {
     onHandQty: number;
     reservedQty: number;
     availableQty: number;
+    pendingErpReceiptQty?: number;
     resource: { id: string; sku: string; name: string; resourceType: string; unit: string };
   }>;
   purchaseOrders: Array<{
@@ -431,8 +450,18 @@ export const api = {
   addBuilding: (projectId: string, payload: BuildingInput) =>
     request('/projects/' + projectId + '/buildings', { method: 'POST', body: JSON.stringify(payload) }),
   receiveMaterial: (projectId: string, payload: MaterialReceipt, idempotencyKey?: string) =>
-    request(`/projects/${projectId}/material-receipts`, {
+    request<{ folio: string }>(`/projects/${projectId}/material-receipts`, {
       method: 'POST', body: JSON.stringify({ ...payload, idempotencyKey }),
+    }),
+  internalDispatches: (projectId: string, signal: AbortSignal) =>
+    request<InternalDispatch[]>(`/projects/${projectId}/internal-dispatches?includeCompleted=true`, { signal }),
+  requestFromWarehouse: (projectId: string, data: WarehouseMovement & { resourceId: string; front: string }) =>
+    request<{ id: string; folio: string }>(`/projects/${projectId}/internal-dispatches`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  issueMaterial: (projectId: string, requestId: string, data: WarehouseMovement & { version: number }) =>
+    request<{ id: string; folio: string }>(`/projects/${projectId}/internal-dispatches/${requestId}`, {
+      method: 'PATCH', body: JSON.stringify(data),
     }),
   dispatchPreview: (projectId: string, orderId: string) =>
     request<DispatchPreview>(`/projects/${projectId}/purchase-orders/${orderId}/dispatch-preview`),
