@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, FileText, Image as ImageIcon, MessageSquare, Mic, RefreshCw, Send, Sparkles } from 'lucide-react';
+import { Radio, ExternalLink, FileText, Image as ImageIcon, MessageSquare, Mic, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { api, type ProjectItem, type WaMediaInfo, type WaMessageItem, type WaStatusResponse } from '../lib/api';
 
 export function waDeliveryText(result: Awaited<ReturnType<typeof api.waSendStatus>>, mode?: 'real' | 'sim') {
@@ -295,28 +295,16 @@ export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projec
   const badge = STATUS_BADGE[status?.status || 'OFFLINE'] || STATUS_BADGE.OFFLINE;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-[17px] font-semibold text-[#17191C]">WhatsApp de la obra</h2>
-          <p className="text-[13px] text-[#4B525E]">
-            Consulta la conexión y los mensajes recibidos por tu constructora.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setRefresh(value => value + 1)}
-          className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#F6F5F1] text-[13px] inline-flex shrink-0 items-center gap-1.5"
-        >
-          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-          Actualizar
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-4">
-          <div className="flex flex-wrap gap-2 items-center justify-between">
-            <span className="text-[14px] font-semibold text-[#17191C]">Estado de la conexión</span>
+    <div className="dx-dev-stack">
+      <div className="dx-dev-columns dx-wa-columns">
+        <div className="dx-card dx-dev-panel">
+          <div className="dx-panel-heading">
+            <h2><Radio size={19}/>Estado de la conexión</h2>
+            <button type="button" className="dx-refresh" onClick={() => setRefresh(value => value + 1)}>
+              <RefreshCw size={15} /> Actualizar
+            </button>
+          </div>
+          <div>
             <span className={`px-2.5 py-1 rounded-[4px] border text-[12px] font-medium ${badge.style}`}>
               {status?.transportMode === 'sim' ? 'Simulador' : badge.label}
             </span>
@@ -361,9 +349,10 @@ export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projec
           )}
 
           {status?.canSend && (
-            <form onSubmit={handleSend} className="pt-4 border-t border-[#E2E0D8] space-y-3">
-              <div className="text-[14px] font-semibold text-[#17191C]">Enviar mensaje de prueba</div>
-              <select aria-label="Obra del mensaje" required disabled={busy} value={projectId}
+            <form onSubmit={handleSend} className="dx-dev-form pt-4 border-t border-[#E2E0D8]">
+              <h2>Enviar mensaje de prueba</h2>
+              <label htmlFor="wa-project" className="text-xs font-medium text-[#4B525E] -mb-2">Obra del mensaje</label>
+              <select id="wa-project" required disabled={busy} value={projectId}
                 onChange={event => setProjectId(event.target.value)} className="w-full h-10 border rounded text-sm">
                 <option value="">Selecciona la obra del mensaje</option>
                 {projects.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
@@ -407,7 +396,7 @@ export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projec
               <button
                 type="submit"
                 disabled={!canSend}
-                className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex shrink-0 items-center gap-2 disabled:opacity-60"
+                className="dx-action"
               >
                 <Send className="w-4 h-4" strokeWidth={1.75} />
                 {busy ? 'Enviando...' : 'Enviar por WhatsApp'}
@@ -416,10 +405,9 @@ export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projec
           )}
         </div>
 
-        <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 flex flex-col">
-          <div className="flex items-center gap-2 text-[14px] font-semibold text-[#17191C] mb-4">
-            <MessageSquare className="w-4 h-4 text-[#1C3D8C]" strokeWidth={1.75} />
-            <span>Últimos mensajes recibidos ({messages.length})</span>
+        <div className="dx-card dx-dev-panel">
+          <div className="dx-panel-heading">
+            <h2><MessageSquare size={19}/>Últimos mensajes recibidos ({messages.length})</h2>
           </div>
           {messagesError && (
             <p role="alert" className="text-[13px] text-[#B42318]">No se pudo actualizar la bandeja de mensajes.</p>
@@ -429,11 +417,11 @@ export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projec
               No hay mensajes de WhatsApp disponibles para tu cuenta.
             </div>
           ) : (
-            <div className="space-y-3 overflow-y-auto max-h-[480px]">
+            <div className="dx-dev-messages">
               {messages.map((m) => (
                 <div
                   key={m.id}
-                  className="p-3.5 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] space-y-1"
+                  className="space-y-1"
                 >
                   <div className="flex flex-wrap gap-2 items-center justify-between text-[12px] text-[#4B525E]">
                     <span className="font-medium text-[#17191C]">

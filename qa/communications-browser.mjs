@@ -230,6 +230,23 @@ export default async function communicationsQA(page, origin = 'http://127.0.0.1:
     await page.getByText(/TWILIO_PHONE_NUMBER/).waitFor();
     await page.getByText('Voz real · No disponible').first().waitFor();
     assert.ok(await call.isDisabled());
+    const previousViewport = page.viewportSize();
+    const channels = page.getByRole('group',{name:'Canal de prueba'});
+    const controls = page.getByRole('group',{name:/^(Modo de (Voz|WhatsApp)|Canal de prueba)$/}).getByRole('button');
+    for (const name of ['WhatsApp de obra','Twilio Voice (GPT Live)']) {
+      const tab = channels.getByRole('button',{name,exact:true});
+      await tab.click();
+      await (name === 'WhatsApp de obra' ? page.locator('#wa-to') : call).waitFor();
+      assert.equal(await tab.getAttribute('aria-pressed'),'true');
+      assert.equal(await controls.count(),4);
+      for (const width of [320,390,768,1280]) {
+        await page.setViewportSize({width,height:844});
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),name+' overflow at '+width);
+        assert.ok(await controls.evaluateAll(buttons => buttons.every(b => b.offsetHeight >= 44)),name+' touch targets at '+width);
+      }
+    }
+    if (previousViewport) await page.setViewportSize(previousViewport);
+    await page.getByText(/TWILIO_PHONE_NUMBER/).waitFor();
     // Render a configured channel without ever requesting a real call.
     const readyVoice = route => route.fulfill({ json: {
       ...initial, configured: true, canCall: true, blockedReason: null, missingFields: [],

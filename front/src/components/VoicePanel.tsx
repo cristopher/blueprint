@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { PhoneCall, PhoneForwarded, PhoneOff, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Activity, History, ChevronRight, PhoneCall, PhoneForwarded, PhoneOff, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { api, type ProjectItem } from '../lib/api';
 import { VoiceAvailability, voiceCallLabel, trialObjective } from './VoiceAvailability';
 
@@ -93,31 +93,30 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 bg-white border border-[#E2E0D8] rounded-[8px] p-6">
-          <div className="flex items-center justify-between mb-4">
+    <div className="dx-dev-stack">
+      <div className="dx-dev-columns">
+        <div className="dx-card dx-dev-panel">
+          <div className="dx-panel-heading">
             <div>
-              <h2 className="text-[16px] font-semibold text-[#17191C]">
+              <h2><PhoneCall size={19}/>
                 {mode === 'sim' ? 'Simular llamada' : 'Iniciar llamada con GPT Live'}
               </h2>
               <p className="text-[13px] text-[#6B7280] mt-0.5">
                 {mode === 'sim' ? 'Simulación de diálogo sin marcar el número.' : 'Llamada por Twilio en español de Chile.'}
               </p>
             </div>
-            <PhoneCall className="w-5 h-5 text-[#132347]" />
           </div>
 
-          <form onSubmit={handleCall} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <form onSubmit={handleCall} className="dx-dev-form">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+                <label htmlFor="voice-to" className="block text-[12px] font-medium text-[#4B525E] mb-1">
                   Número destino (E.164)
                 </label>
                 <input
                   type="tel"
                   required
-                  value={to}
+                  id="voice-to" value={to}
                   onChange={(e) => setTo(e.target.value)}
                   placeholder="+56912345678"
                   className="w-full h-10 px-3 rounded-[6px] border border-[#D4D2C9] text-[14px] focus:outline-none focus:border-[#132347]"
@@ -125,11 +124,11 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
               </div>
 
               <div>
-                <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+                <label htmlFor="voice-projectId" className="block text-[12px] font-medium text-[#4B525E] mb-1">
                   Obra / Proyecto (contexto)
                 </label>
                 <select
-                  value={projectId}
+                  id="voice-projectId" value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
                   className="w-full h-10 px-3 rounded-[6px] border border-[#D4D2C9] text-[14px] bg-white focus:outline-none focus:border-[#132347]"
                 >
@@ -144,12 +143,12 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
             </div>
 
             <div>
-              <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+              <label htmlFor="voice-objective" className="block text-[12px] font-medium text-[#4B525E] mb-1">
                 Objetivo de la llamada
               </label>
               <textarea
                 rows={3}
-                value={objective}
+                id="voice-objective" value={objective}
                 onChange={(e) => setObjective(e.target.value)}
                 placeholder="Ej: Consultar por entrega de hormigón en Torre A y si requieren destrabe de permiso."
                 className="w-full px-3 py-2 rounded-[6px] border border-[#D4D2C9] text-[14px] focus:outline-none focus:border-[#132347]"
@@ -158,9 +157,9 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex items-center gap-2">
-                <label className="text-[12px] font-medium text-[#4B525E]">Voz IA:</label>
+                <label htmlFor="voice-voice" className="text-[12px] font-medium text-[#4B525E]">Voz IA:</label>
                 <select
-                  value={voice}
+                  id="voice-voice" value={voice}
                   onChange={(e) => setVoice(e.target.value)}
                   className="h-9 px-2.5 rounded-[6px] border border-[#D4D2C9] text-[13px] bg-white"
                 >
@@ -175,7 +174,7 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
               <button
                 type="submit"
                 disabled={!canCall}
-                className="h-10 px-5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 transition-colors"
+                className="dx-action"
               >
                 <PhoneForwarded className="w-4 h-4" />
                 <span>{calling ? 'Llamando...' : 'Llamar ahora'}</span>
@@ -199,13 +198,13 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
           </form>
         </div>
 
-        <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-[15px] font-semibold text-[#17191C]">Estado de voz</h3>
+        <div className="dx-card dx-dev-panel dx-voice-status">
+          <div className="dx-panel-heading">
+            <h2><Activity size={19}/>Estado de voz</h2>
             <button
               type="button"
               onClick={loadStatus}
-              className="p-1.5 rounded-[6px] text-[#6B7280] hover:bg-[#F3F4F6]"
+              className="dx-icon"
               title="Actualizar estado"
             >
               <RefreshCw className="w-4 h-4" />
@@ -268,15 +267,13 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
         </div>
       </div>
 
-      <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-6">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-[15px] font-semibold text-[#17191C]">
-            Intentos de llamada, transcripciones y eventos
-          </h3>
+      <div className="dx-card dx-dev-panel dx-history">
+        <div className="dx-panel-heading">
+          <h2><History size={19}/>Intentos de llamada, transcripciones y eventos</h2>
           <button
             type="button"
             onClick={loadStatus}
-            className="text-[12px] text-[#132347] hover:underline inline-flex items-center gap-1"
+            className="dx-refresh"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Actualizar</span>
@@ -291,10 +288,11 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
             {status.recentCalls.map((c) => (
               <details
                 key={c.id}
-                className="border border-[#E2E0D8] rounded-[6px] p-3.5 bg-[#FAF9F6]"
+                className="dx-call"
                 open={status.recentCalls[0]?.id === c.id}
               >
-                <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                <summary>
+                  <ChevronRight size={17} aria-hidden="true"/>
                   <div>
                     <span className="font-medium text-[#17191C]">
                       {c.direction === 'inbound' ? 'Entrante' : c.to}
@@ -315,7 +313,7 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
                           e.preventDefault();
                           void handleHangup(c.id);
                         }}
-                        className="px-2.5 py-1 rounded-[5px] bg-[#FEE2E2] hover:bg-[#FECACA] text-[#991B1B] text-[11px] font-medium inline-flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-[5px] min-h-11 bg-[#FEE2E2] hover:bg-[#FECACA] text-[#991B1B] text-[13px] font-medium inline-flex items-center gap-1"
                       >
                         <PhoneOff className="w-3 h-3" />
                         <span>Colgar</span>
@@ -328,12 +326,12 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
                             ? 'bg-[#DCFCE7] text-[#166534]'
                             : c.status === 'failed'
                               ? 'bg-[#FEE2E2] text-[#991B1B]'
-                              : 'bg-[#EEF2FF] text-[#1E3A8A]'
+                              : 'bg-[#e7f1f8] text-[#245e80]'
                         }`}
                       >
                         {voiceCallLabel(c.status)}
                       </span>
-                      <div className="text-[11px] text-[#9CA3AF] mt-1">
+                      <div className="text-[11px] text-[#536b7a] mt-1">
                         {new Date(c.createdAt).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}
                       </div>
                     </div>
@@ -371,7 +369,7 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
                             key={idx}
                             className={`p-2 rounded-[6px] text-[12px] ${
                               t.role === 'assistant'
-                                ? 'bg-[#EEF2FF] text-[#1E3A8A]'
+                                ? 'bg-[#e7f1f8] text-[#245e80]'
                                 : 'bg-white border border-[#E2E0D8] text-[#17191C]'
                             }`}
                           >
@@ -393,15 +391,15 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
                     {!c.logs?.length ? (
                       <div className="text-[12px] text-[#6B7280]">Sin eventos registrados.</div>
                     ) : (
-                      <div className="font-mono text-[11px] bg-[#111827] text-[#E5E7EB] p-2.5 rounded-[6px] max-h-64 overflow-y-auto space-y-1">
+                      <div className="font-mono text-[11px] bg-[#edf5fa] text-[#162e3e] p-2.5 rounded-[6px] max-h-64 overflow-y-auto space-y-1">
                         {c.logs.map((l, idx) => (
                           <div key={idx} className="break-all">
-                            <span className="text-[#9CA3AF]">
+                            <span className="text-[#536b7a]">
                               {new Date(l.timestamp).toLocaleTimeString('es-CL')}
                             </span>{' '}
-                            <span className="text-[#93C5FD]">[{l.source}]</span>{' '}
-                            <span className="text-[#FDE68A]">{l.event}</span>
-                            {l.detail ? <span className="text-[#D1D5DB]"> — {l.detail}</span> : null}
+                            <span className="text-[#245e80]">[{l.source}]</span>{' '}
+                            <span className="text-[#a14000]">{l.event}</span>
+                            {l.detail ? <span className="text-[#405866]"> — {l.detail}</span> : null}
                           </div>
                         ))}
                       </div>
