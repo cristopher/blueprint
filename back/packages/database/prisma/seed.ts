@@ -700,6 +700,50 @@ async function main() {
     }
   }
 
+  // Reglas de notificación configurables por persona (eventType × channel)
+  const defaultRules: Array<{
+    userId: string;
+    eventType: string;
+    channel: 'WHATSAPP' | 'CALL';
+  }> = [
+    // Carlos Méndez (Admin / Gerente): HSE por llamada+WA, Bloqueos y Decisiones por WA
+    { userId: adminAndes.id, eventType: 'HSE_CRITICAL', channel: 'CALL' },
+    { userId: adminAndes.id, eventType: 'HSE_CRITICAL', channel: 'WHATSAPP' },
+    { userId: adminAndes.id, eventType: 'SCHEDULE_BLOCKER', channel: 'WHATSAPP' },
+    { userId: adminAndes.id, eventType: 'DECISION_APPROVED', channel: 'WHATSAPP' },
+    // Rodrigo Valdés (Jefe de Obra): Quiebres de material por WA, Bloqueos por WA+Llamada, HSE por WA
+    { userId: jefeObra.id, eventType: 'STOCK_SHORTAGE', channel: 'WHATSAPP' },
+    { userId: jefeObra.id, eventType: 'SCHEDULE_BLOCKER', channel: 'WHATSAPP' },
+    { userId: jefeObra.id, eventType: 'SCHEDULE_BLOCKER', channel: 'CALL' },
+    { userId: jefeObra.id, eventType: 'HSE_CRITICAL', channel: 'WHATSAPP' },
+    // Luis Paredes (Bodeguero): Quiebres de material por Llamada+WA
+    { userId: bodeguero.id, eventType: 'STOCK_SHORTAGE', channel: 'CALL' },
+    { userId: bodeguero.id, eventType: 'STOCK_SHORTAGE', channel: 'WHATSAPP' },
+    // Marcela Rojas (Prevencionista HSE): HSE crítica por Llamada+WA
+    { userId: hse.id, eventType: 'HSE_CRITICAL', channel: 'CALL' },
+    { userId: hse.id, eventType: 'HSE_CRITICAL', channel: 'WHATSAPP' },
+  ];
+
+  for (const rule of defaultRules) {
+    await prisma.notificationRule.upsert({
+      where: {
+        userId_eventType_channel: {
+          userId: rule.userId,
+          eventType: rule.eventType,
+          channel: rule.channel,
+        },
+      },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        userId: rule.userId,
+        eventType: rule.eventType,
+        channel: rule.channel,
+        enabled: true,
+      },
+    });
+  }
+
   console.log('Seed completado con éxito.');
 }
 

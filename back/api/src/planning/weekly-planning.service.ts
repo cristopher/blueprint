@@ -4,10 +4,12 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import * as XLSX from 'xlsx';
 import { PrismaService } from '../prisma/prisma.service';
 import { GovernanceService } from '../governance/governance.service';
+import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
 import { VoiceService } from '../voice/voice.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import type { AuthUserContext } from '../common/tenant-context';
@@ -100,6 +102,7 @@ export class WeeklyPlanningService {
     private readonly governance: GovernanceService,
     private readonly voiceService: VoiceService,
     private readonly whatsappService: WhatsappService,
+    @Optional() private readonly notificationDispatcher?: NotificationDispatcherService,
   ) {
     this.storagePath =
       process.env.WEEKLY_PLAN_LOG_PATH ||
@@ -535,14 +538,56 @@ export class WeeklyPlanningService {
       },
     });
 
-    // Autonomous agent always operates on detected alerts (up to 3 to keep response fast)
+    // Autonomous agent operates using configured NotificationRules for STOCK_SHORTAGE (with fallback)
     if (autoDispatch && alerts.length > 0) {
       for (const alert of alerts.slice(0, 3)) {
-        if (alert.warehouseContact) {
-          await this.executeAlertAction(ctx, alert.id, 'call_warehouse').catch(() => undefined);
-        }
-        if (alert.managerContact) {
-          await this.executeAlertAction(ctx, alert.id, 'whatsapp_manager').catch(() => undefined);
+        const waText = [
+          `⚠️ *Alerta Preventiva Destraba · ${alert.projectName}*`,
+          `Planificación semanal (v${alert.planVersionNumber}) — quiebre de material detectado:`,
+          `• *Partida:* ${alert.wbsCode} · ${alert.taskName} (inicio ${alert.plannedStart})`,
+          `• *Material:* ${alert.materialName}`,
+          `• *Requerido vs Bodega:* ${alert.requiredQty} ${alert.unit} requeridos / ${alert.availableQty} disponibles (faltan ${alert.shortageQty})`,
+          `• *Consulta ERP:* ${alert.erpCheck.summary}`,
+        ].join('\n');
+        const voiceObjective = `Verificar stock físico y coordinar quiebre de "${alert.materialName}" en ${alert.projectName}. La partida "${alert.taskName}" (${alert.plannedStart}) requiere ${alert.requiredQty} ${alert.unit}, en bodega hay ${alert.availableQty}. ${alert.erpCheck.summary}`;
+
+        const deliveries = this.notificationDispatcher
+          ? await this.notificationDispatcher
+              .dispatch({
+                ctx,
+                tenantId: ctx.tenantId,
+                projectId: alert.projectId,
+                projectName: alert.projectName,
+                eventType: 'STOCK_SHORTAGE',
+                whatsappMessage: waText,
+                voiceObjective,
+              })
+              .catch(() => [])
+          : [];
+
+        if (deliveries.length > 0) {
+          for (const d of deliveries) {
+            alert.actions.unshift({
+              id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              action: d.channel === 'CALL' ? 'call_warehouse' : 'whatsapp_manager',
+              targetName: d.userName,
+              targetPhone: d.phone,
+              status: d.status,
+              detail: d.detail,
+              summary: d.summary,
+              replyText: d.replyText,
+              transcript: d.transcript,
+              timestamp: d.timestamp,
+            });
+          }
+          this.persistToDisk();
+        } else {
+          if (alert.warehouseContact) {
+            await this.executeAlertAction(ctx, alert.id, 'call_warehouse').catch(() => undefined);
+          }
+          if (alert.managerContact) {
+            await this.executeAlertAction(ctx, alert.id, 'whatsapp_manager').catch(() => undefined);
+          }
         }
       }
     }

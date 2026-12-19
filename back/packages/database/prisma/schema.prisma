@@ -87,6 +87,7 @@ model Tenant {
   planningConstraints PlanningConstraint[]
   planningDecisions   PlanningDecision[]
   actionItems         ActionItem[]
+  notificationRules   NotificationRule[]
 }
 
 model User {
@@ -101,9 +102,10 @@ model User {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
-  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  projectRoles  UserProjectRole[]
-  refreshTokens RefreshToken[]
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projectRoles      UserProjectRole[]
+  refreshTokens     RefreshToken[]
+  notificationRules NotificationRule[]
 
   @@index([tenantId])
 }
@@ -468,4 +470,21 @@ model ActionItem {
   decision PlanningDecision? @relation(fields: [decisionId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, projectId, status])
+}
+
+model NotificationRule {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  eventType String
+  channel   String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventType, channel])
+  @@index([tenantId, eventType, enabled])
 }

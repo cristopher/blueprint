@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   budgetBalanceClp,
@@ -13,6 +14,7 @@ import {
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { GovernanceService } from '../governance/governance.service';
+import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -51,6 +53,7 @@ export class PlanningApiService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly governance: GovernanceService,
+    @Optional() private readonly notificationDispatcher?: NotificationDispatcherService,
   ) {}
 
   private async getLatestUfRate() {
@@ -369,7 +372,7 @@ export class PlanningApiService {
         ? `Gestionar despacho urgente para ${constraint.taskName}`
         : `Rechazar medida sobre ${constraint.taskName}`);
 
-    await this.prisma.$transaction(async (tx) => {
+    const savedFolio = await this.prisma.$transaction(async (tx) => {
       const existingDecCount = await tx.planningDecision.count({
         where: { tenantId: ctx.tenantId, projectId },
       });
@@ -435,7 +438,23 @@ export class PlanningApiService {
           projectedBenefitClp: simulated.scenario!.projectedBenefitClp ?? '0',
         },
       });
+
+      return folio;
     });
+
+    if (parsed.data.status === 'APPROVED') {
+      void this.notificationDispatcher
+        ?.dispatch({
+          ctx,
+          tenantId: ctx.tenantId,
+          projectId,
+          projectName: simulated.name,
+          eventType: 'DECISION_APPROVED',
+          whatsappMessage: `✅ *Decisión Aprobada · ${savedFolio}*\nObra: ${simulated.name}\nMedida: ${title}\nCosto autorizado: $${Number(parsed.data.costClp).toLocaleString('es-CL')} CLP · Recupera ${parsed.data.recoverDays} día(s).`,
+          voiceObjective: `Informar que jefatura aprobó la decisión ${savedFolio} en ${simulated.name}: ${title}, recuperando ${parsed.data.recoverDays} días.`,
+        })
+        .catch(() => undefined);
+    }
 
     return this.getProjectDetail(ctx, projectId);
   }

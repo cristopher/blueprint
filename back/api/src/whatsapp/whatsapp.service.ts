@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -11,6 +12,7 @@ import {
   OnModuleInit,
   Optional,
   ServiceUnavailableException,
+  forwardRef,
 } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
@@ -30,6 +32,13 @@ import {
 import { EventChannel, type Prisma } from '@destraba/database';
 import { AiService } from '../ai/ai.service';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
+import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
+import { GovernanceService } from '../governance/governance.service';
+import {
+  RealtimeEventsService,
+  detectBlockerSignal,
+  detectHseCritical,
+} from '../governance/realtime-events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -79,7 +88,176 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     @Optional() private readonly aiService?: AiService,
     @Optional() private readonly roleSimulator?: RoleSimulatorService,
+    @Optional() private readonly governance?: GovernanceService,
+    @Optional() private readonly realtimeEvents?: RealtimeEventsService,
+    @Optional()
+    @Inject(forwardRef(() => NotificationDispatcherService))
+    private readonly notificationDispatcher?: NotificationDispatcherService,
   ) {}
+
+  private async evaluateOperationalSignal(params: {
+    tenantId: string;
+    projectId?: string | null;
+    senderName: string;
+    text: string;
+    sourceRef: string;
+    actorEmail?: string;
+  }) {
+    const { tenantId, senderName, text, sourceRef, actorEmail } = params;
+    if (!text.trim()) return { isHseCritical: false };
+    // Avoid re-triggering on Destraba's own preventive alert template
+    if (text.includes('Alerta Preventiva Destraba')) {
+      return { isHseCritical: false };
+    }
+
+    const isHse = detectHseCritical(text);
+
+    // Resolve target project (explicit or preferred project with BASE plan)
+    let targetProject = params.projectId
+      ? await this.prisma.project.findFirst({
+          where: { id: params.projectId, tenantId },
+          include: {
+            planVersions: {
+              where: { kind: 'BASE' },
+              orderBy: { versionNumber: 'asc' },
+              include: { tasks: { orderBy: { wbsCode: 'asc' } } },
+            },
+          },
+        })
+      : null;
+
+    if (!targetProject) {
+      targetProject =
+        (await this.prisma.project.findFirst({
+          where: { tenantId, code: 'OBRA-CL-2026-01' },
+          include: {
+            planVersions: {
+              where: { kind: 'BASE' },
+              orderBy: { versionNumber: 'asc' },
+              include: { tasks: { orderBy: { wbsCode: 'asc' } } },
+            },
+          },
+        })) ||
+        (await this.prisma.project.findFirst({
+          where: { tenantId },
+          include: {
+            planVersions: {
+              where: { kind: 'BASE' },
+              orderBy: { versionNumber: 'asc' },
+              include: { tasks: { orderBy: { wbsCode: 'asc' } } },
+            },
+          },
+        }));
+    }
+
+    if (isHse) {
+      const audit = this.governance
+        ? await this.governance
+            .appendAuditEntry(this.prisma, {
+              tenantId,
+              projectId: targetProject?.id ?? null,
+              actorEmail: actorEmail || senderName,
+              folioPrefix: 'HSE',
+              action: 'HSE_PRIORITY_ALERT',
+              payload: { senderName, sourceRef, text: text.slice(0, 300) },
+            })
+            .catch(() => null)
+        : null;
+
+      this.realtimeEvents?.emit({
+        tenantId,
+        projectId: targetProject?.id ?? null,
+        projectName: targetProject?.name,
+        type: 'hse_alert',
+        folio: audit?.folio || 'HSE-001',
+        title: `Alerta de Seguridad (HSE) · ${senderName}`,
+        detail: text.slice(0, 240),
+      });
+
+      // Notify every configured person (WhatsApp / Call) for HSE_CRITICAL
+      void this.notificationDispatcher
+        ?.dispatch({
+          tenantId,
+          projectId: targetProject?.id ?? null,
+          projectName: targetProject?.name,
+          eventType: 'HSE_CRITICAL',
+          whatsappMessage: `🚨 *ALERTA SEGURIDAD (HSE) · ${audit?.folio || 'HSE'}*\nObra: ${targetProject?.name || 'Constructora'}\nReportado por: ${senderName}\nDetalle: ${text.slice(0, 240)}`,
+          voiceObjective: `Alerta crítica de seguridad HSE (${audit?.folio || 'HSE'}) en ${targetProject?.name || 'la obra'}: ${text.slice(0, 220)}. Confirma recepción inmediata y activación de protocolo de seguridad.`,
+        })
+        .catch(() => undefined);
+
+      return { isHseCritical: true };
+    }
+
+    if (detectBlockerSignal(text) && targetProject) {
+      const basePlan = targetProject.planVersions.find((v) => v.tasks.length > 0);
+      const targetTask =
+        basePlan?.tasks.find((t) => t.wbsCode === 'G-04' || t.wbsCode === 'B') ||
+        basePlan?.tasks[0];
+
+      if (targetTask) {
+        const slipMatch = text.match(/(\d+)\s*d[ií]a/i);
+        const slipDays = Math.min(10, Math.max(1, Number(slipMatch?.[1] || 2)));
+
+        const constraint = await this.prisma.planningConstraint.create({
+          data: {
+            tenantId,
+            projectId: targetProject.id,
+            wbsCode: targetTask.wbsCode,
+            taskName: targetTask.name,
+            cause: `Reporte WhatsApp (${senderName}): ${text.slice(0, 180)}`,
+            sourceRef,
+            sourceText: text.slice(0, 500),
+            slipDays,
+            status: 'OPEN',
+          },
+        });
+
+        const audit = this.governance
+          ? await this.governance
+              .appendAuditEntry(this.prisma, {
+                tenantId,
+                projectId: targetProject.id,
+                actorEmail: actorEmail || senderName,
+                folioPrefix: 'OBS',
+                action: 'OMNICHANNEL_CONSTRAINT_CREATED',
+                payload: {
+                  constraintId: constraint.id,
+                  wbsCode: targetTask.wbsCode,
+                  slipDays,
+                  senderName,
+                  sourceRef,
+                },
+              })
+              .catch(() => null)
+          : null;
+
+        this.realtimeEvents?.emit({
+          tenantId,
+          projectId: targetProject.id,
+          projectName: targetProject.name,
+          type: 'constraint_created',
+          folio: audit?.folio || 'OBS-001',
+          title: `Nueva traba detectada vía WhatsApp (${targetTask.wbsCode})`,
+          detail: text.slice(0, 200),
+        });
+
+        // Notify configured recipients for SCHEDULE_BLOCKER according to their channel rules
+        void this.notificationDispatcher
+          ?.dispatch({
+            tenantId,
+            projectId: targetProject.id,
+            projectName: targetProject.name,
+            eventType: 'SCHEDULE_BLOCKER',
+            whatsappMessage: `⚠️ *Nueva Traba Detectada · ${audit?.folio || 'OBS'}*\nObra: ${targetProject.name}\nPartida afectada: ${targetTask.wbsCode} · ${targetTask.name} (+${slipDays} días)\nReporte (${senderName}): ${text.slice(0, 200)}`,
+            voiceObjective: `Informar nueva traba de obra (${audit?.folio || 'OBS'}) en ${targetProject.name}, partida ${targetTask.wbsCode} (${targetTask.name}) con atraso estimado de ${slipDays} días: ${text.slice(0, 200)}.`,
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    return { isHseCritical: false };
+  }
 
   getTransportMode(): 'real' | 'sim' {
     return this.transportMode;
@@ -231,6 +409,10 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       extracted.media = storedMedia;
     }
 
+    const isHse = detectHseCritical(rawText);
+    const resolvedSenderName =
+      matchedUser?.fullName || (msg.isGroup ? senderRef : msg.chatName) || senderRef;
+
     await this.prisma.siteEvent.upsert({
       where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
       update: {},
@@ -240,12 +422,21 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         channel,
         externalId: msg.externalId,
         senderRef,
-        senderName: matchedUser?.fullName || (msg.isGroup ? senderRef : msg.chatName) || senderRef,
+        senderName: resolvedSenderName,
+        isHseCritical: isHse,
         extractedJson: Object.keys(extracted).length > 0 ? (extracted as Prisma.InputJsonObject) : undefined,
         rawText,
         capturedAt: new Date(msg.timestampIso),
       },
     });
+
+    await this.evaluateOperationalSignal({
+      tenantId,
+      projectId,
+      senderName: resolvedSenderName,
+      text: rawText,
+      sourceRef: `WA-${msg.externalId.slice(-6)}`,
+    }).catch(() => undefined);
 
     this.logger.log(
       `Mensaje WA guardado (${channel}) de ${senderRef}` +
@@ -328,7 +519,11 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async sendMessage(ctx: AuthUserContext, input: unknown) {
+  async sendMessage(
+    ctx: AuthUserContext,
+    input: unknown,
+    opts?: { skipOperationalSignals?: boolean },
+  ) {
     if (!this.canSend(ctx)) throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
     const parsed = WaSendSchema.safeParse(input);
     if (!parsed.success) {
@@ -359,6 +554,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           };
 
       const now = new Date();
+      const outIsHse = detectHseCritical(message);
+      const inIsHse = detectHseCritical(simReply.replyText);
+
       await this.prisma.siteEvent.create({
         data: {
           tenantId: ctx.tenantId,
@@ -368,6 +566,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           senderRef: 'Destraba (Saliente)',
           senderName: `Destraba → ${simReply.senderName}`,
           rawText: message,
+          isHseCritical: outIsHse,
           capturedAt: now,
           extractedJson: { simulated: true, direction: 'outbound', to },
         },
@@ -382,10 +581,26 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           senderRef: to,
           senderName: simReply.senderName,
           rawText: simReply.replyText,
+          isHseCritical: inIsHse,
           capturedAt: new Date(now.getTime() + 1000),
           extractedJson: { simulated: true, direction: 'inbound', usedLlm: simReply.usedLlm },
         },
       });
+
+      // Evaluate HSE priority & operational blocker signals immediately (real-time SSE + Postgres constraint)
+      if (!opts?.skipOperationalSignals) {
+        const outIsBlocker = detectBlockerSignal(message);
+        const signalText = outIsHse || outIsBlocker ? message : simReply.replyText;
+        const signalSender = outIsHse || outIsBlocker ? ctx.fullName : simReply.senderName;
+        await this.evaluateOperationalSignal({
+          tenantId: ctx.tenantId,
+          projectId: projectId ?? null,
+          senderName: signalSender,
+          text: signalText,
+          sourceRef: `WA-${simJobId.slice(-6)}`,
+          actorEmail: ctx.email,
+        });
+      }
 
       await this.prisma.auditLog.create({
         data: {

@@ -91,7 +91,12 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
   useEffect(() => {
     void loadData();
     const timer = setInterval(() => void loadData(), 5000);
-    return () => clearInterval(timer);
+    const onSse = () => void loadData();
+    window.addEventListener('destraba:sse-event', onSse);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('destraba:sse-event', onSse);
+    };
   }, [loadData]);
 
   const threads = useMemo<ChatThread[]>(() => {

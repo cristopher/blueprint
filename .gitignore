@@ -4,6 +4,7 @@ build/
 .wwebjs_auth/
 .wwebjs_cache/
 .wa_media/
+.dev-data/
 .env
 !.env.example
 *.log

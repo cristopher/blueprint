@@ -36,6 +36,21 @@ const UpdateRolesSchema = z.object({
   projectAssignments: AssignmentsSchema.optional(),
 });
 
+const UpdateNotificationsSchema = z.object({
+  rules: z.array(
+    z.object({
+      eventType: z.enum([
+        'HSE_CRITICAL',
+        'STOCK_SHORTAGE',
+        'SCHEDULE_BLOCKER',
+        'DECISION_APPROVED',
+      ]),
+      channel: z.enum(['WHATSAPP', 'CALL']),
+      enabled: z.boolean(),
+    }),
+  ),
+});
+
 @Injectable()
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
@@ -47,6 +62,10 @@ export class UsersService {
       include: {
         projectRoles: {
           include: { project: { select: { id: true, name: true, code: true } } },
+        },
+        notificationRules: {
+          where: { enabled: true },
+          select: { eventType: true, channel: true, enabled: true },
         },
       },
     });
@@ -65,6 +84,7 @@ export class UsersService {
         projectCode: r.project.code,
         role: r.role,
       })),
+      notificationRules: u.notificationRules,
     }));
   }
 
@@ -213,5 +233,48 @@ export class UsersService {
     });
 
     return { ok: true };
+  }
+
+  async updateNotificationRules(ctx: AuthUserContext, userId: string, input: unknown) {
+    const parsed = UpdateNotificationsSchema.safeParse(input);
+    if (!parsed.success) {
+      throw validationError(parsed.error);
+    }
+
+    const target = await this.prisma.user.findFirst({
+      where: { id: userId, tenantId: ctx.tenantId },
+    });
+    if (!target) {
+      throw new NotFoundException('Usuario no encontrado en tu constructora.');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const r of parsed.data.rules) {
+        await tx.notificationRule.upsert({
+          where: {
+            userId_eventType_channel: {
+              userId: target.id,
+              eventType: r.eventType,
+              channel: r.channel,
+            },
+          },
+          update: { enabled: r.enabled },
+          create: {
+            tenantId: ctx.tenantId,
+            userId: target.id,
+            eventType: r.eventType,
+            channel: r.channel,
+            enabled: r.enabled,
+          },
+        });
+      }
+    });
+
+    const updated = await this.prisma.notificationRule.findMany({
+      where: { userId: target.id, tenantId: ctx.tenantId, enabled: true },
+      select: { eventType: true, channel: true, enabled: true },
+    });
+
+    return { ok: true, notificationRules: updated };
   }
 }

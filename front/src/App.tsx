@@ -8,6 +8,8 @@ import {
   Users,
   Search,
   LogOut,
+  ShieldAlert,
+  X,
 } from 'lucide-react';
 import {
   api,
@@ -15,6 +17,7 @@ import {
   getAccessToken,
   TENANT_ROLE_TEXT,
   type AuthUser,
+  type LiveHseEvent,
   type ProjectItem,
   type TenantUserItem,
 } from './lib/api';
@@ -57,6 +60,51 @@ export function App() {
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [hseAlerts, setHseAlerts] = useState<LiveHseEvent[]>([]);
+  const [liveToast, setLiveToast] = useState<{
+    text: string;
+    kind: 'constraint' | 'notification';
+  } | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setHseAlerts([]);
+      return;
+    }
+
+    void api.recentHseAlerts().then(setHseAlerts).catch(() => undefined);
+
+    const token = getAccessToken();
+    if (!token) return;
+    const es = new EventSource(`/api/v1/events/stream?token=${encodeURIComponent(token)}`);
+    es.onmessage = (ev) => {
+      try {
+        const evt = JSON.parse(ev.data) as LiveHseEvent;
+        window.dispatchEvent(new CustomEvent('destraba:sse-event', { detail: evt }));
+        if (evt.type === 'hse_alert') {
+          setHseAlerts((prev) => [evt, ...prev.filter((p) => p.id !== evt.id)].slice(0, 5));
+        } else if (evt.type === 'constraint_created') {
+          setLiveToast({
+            text: `${evt.folio ? `[${evt.folio}] ` : ''}${evt.title}`,
+            kind: 'constraint',
+          });
+        } else if (evt.type === 'notifications_dispatched') {
+          setLiveToast({
+            text: `${evt.folio ? `[${evt.folio}] ` : ''}${evt.title}`,
+            kind: 'notification',
+          });
+        }
+      } catch {
+        // ignore malformed SSE event
+      }
+    };
+    return () => es.close();
+  }, [user]);
+
+  async function handleDismissHse(id: string) {
+    setHseAlerts((prev) => prev.filter((a) => a.id !== id));
+    await api.dismissHseAlert(id).catch(() => undefined);
+  }
 
   function navigate(next: string, section: NavTab = 'projects') {
     if (next !== window.location.pathname) history.pushState({ section }, '', next);
@@ -224,6 +272,89 @@ export function App() {
           </div>
         </header>
 
+        {hseAlerts.length > 0 && (
+          <div
+            role="alert"
+            className="bg-[#991B1B] text-white px-4 lg:px-6 py-2.5 shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-[#7F1D1D]"
+          >
+            <div className="flex items-center gap-2.5 min-w-0 text-[13px]">
+              <ShieldAlert className="w-5 h-5 shrink-0 text-[#FDE68A]" />
+              <div className="min-w-0">
+                <span className="font-bold uppercase tracking-wide mr-2">
+                  Alerta Seguridad (HSE){hseAlerts[0].folio ? ` · ${hseAlerts[0].folio}` : ''}
+                </span>
+                <span className="text-[#FEE2E2]">
+                  {hseAlerts[0].projectName ? `[${hseAlerts[0].projectName}] ` : ''}
+                  {hseAlerts[0].detail}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigate('/', 'whatsapp')}
+                className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-[12px] font-medium"
+              >
+                Ver chat
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDismissHse(hseAlerts[0].id)}
+                className="p-1 rounded hover:bg-white/15"
+                title="Acusar recibo"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {liveToast && (
+          <div className="bg-[#132347] text-white px-4 lg:px-6 py-2 shrink-0 flex items-center justify-between gap-3 text-[12.5px]">
+            <span className="min-w-0 truncate">{liveToast.text}</span>
+            <div className="flex items-center gap-3 shrink-0">
+              {liveToast.kind === 'notification' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLiveToast(null);
+                      navigate('/', 'calls');
+                    }}
+                    className="underline text-[#93C5FD]"
+                  >
+                    Ver Llamadas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLiveToast(null);
+                      navigate('/', 'whatsapp');
+                    }}
+                    className="underline text-[#86EFAC]"
+                  >
+                    Ver WhatsApp
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLiveToast(null);
+                    navigate('/trabas', 'decisions');
+                  }}
+                  className="underline text-[#93C5FD]"
+                >
+                  Ver en Trabas
+                </button>
+              )}
+              <button type="button" onClick={() => setLiveToast(null)}>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <main
           className={
             isFullBleed
@@ -257,7 +388,10 @@ export function App() {
             />
           )}
           {activeTab === 'assistant' && (
-            <AssistantPanel defaultProjectName={projects[0]?.name} />
+            <AssistantPanel
+              defaultProjectName={projects[0]?.name}
+              onNavigate={(nextPath, section) => navigate(nextPath, section)}
+            />
           )}
         </main>
       </div>

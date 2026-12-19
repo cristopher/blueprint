@@ -69,6 +69,12 @@ export interface ProjectItem {
   }>;
 }
 
+export interface UserNotificationRule {
+  eventType: 'HSE_CRITICAL' | 'STOCK_SHORTAGE' | 'SCHEDULE_BLOCKER' | 'DECISION_APPROVED';
+  channel: 'WHATSAPP' | 'CALL';
+  enabled: boolean;
+}
+
 export interface TenantUserItem {
   id: string;
   email: string;
@@ -77,6 +83,7 @@ export interface TenantUserItem {
   tenantRole: 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER';
   isActive: boolean;
   projectRoles: ProjectRoleItem[];
+  notificationRules?: UserNotificationRule[];
 }
 
 export interface WaStatusResponse {
@@ -314,6 +321,18 @@ export const api = {
       projectAssignments?: Array<{ projectId: string; role: string }>;
     },
   ) => request(`/users/${userId}/roles`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  updateUserNotifications: (
+    userId: string,
+    rules: Array<{
+      eventType: 'HSE_CRITICAL' | 'STOCK_SHORTAGE' | 'SCHEDULE_BLOCKER' | 'DECISION_APPROVED';
+      channel: 'WHATSAPP' | 'CALL';
+      enabled: boolean;
+    }>,
+  ) =>
+    request<{ ok: boolean; notificationRules: UserNotificationRule[] }>(
+      `/users/${userId}/notifications`,
+      { method: 'PATCH', body: JSON.stringify({ rules }) },
+    ),
   waStatus: (signal?: AbortSignal) => request<WaStatusResponse>('/whatsapp/status', { signal }),
   waMessages: (signal?: AbortSignal) => request<WaMessageItem[]>('/whatsapp/messages', { signal }),
   waMediaBlob: (eventId: string, signal?: AbortSignal) =>
@@ -327,7 +346,17 @@ export const api = {
     }),
   aiStatus: () => request<{ configured: boolean; provider: string; model: string }>('/ai/status'),
   aiAsk: (question: string, projectId?: string) =>
-    request<{ answer: string; model: string; contextProjectCount: number }>('/ai/ask', {
+    request<{
+      answer: string;
+      model: string;
+      contextProjectCount: number;
+      citations?: Array<{
+        label: string;
+        path: string;
+        section: 'planning' | 'decisions';
+        detail: string;
+      }>;
+    }>('/ai/ask', {
       method: 'POST',
       body: JSON.stringify({ question, projectId }),
     }),
@@ -471,7 +500,24 @@ export const api = {
       `/planning/projects/${encodeURIComponent(projectId)}/decisions`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
+  recentHseAlerts: () => request<LiveHseEvent[]>('/events/hse'),
+  dismissHseAlert: (id: string) =>
+    request<{ ok: boolean }>(`/events/hse/${encodeURIComponent(id)}/dismiss`, {
+      method: 'POST',
+    }),
 };
+
+export interface LiveHseEvent {
+  id: string;
+  tenantId: string;
+  projectId?: string | null;
+  projectName?: string;
+  type: 'hse_alert' | 'constraint_created' | 'decision_resolved' | 'notifications_dispatched';
+  folio?: string;
+  title: string;
+  detail: string;
+  createdAt: string;
+}
 
 export interface RealScheduledTask {
   wbs: string;

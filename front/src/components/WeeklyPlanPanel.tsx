@@ -154,11 +154,8 @@ export function WeeklyPlanPanel({ projects, onChanged }: WeeklyPlanPanelProps) {
           ) : (
             <div className="space-y-3">
               {latestUpload.alerts.map((alert) => {
-                const callAction = alert.actions.find(
-                  (a) => a.action === 'call_warehouse' || a.action === 'call_manager',
-                );
-                const waAction = alert.actions.find(
-                  (a) => a.action === 'whatsapp_manager' && a.targetPhone !== 'Plataforma',
+                const visibleActions = alert.actions.filter(
+                  (a) => a.targetPhone !== 'Plataforma',
                 );
                 const status = alert.resolutionStatus || 'PENDING_APPROVAL';
 
@@ -242,59 +239,67 @@ export function WeeklyPlanPanel({ projects, onChanged }: WeeklyPlanPanelProps) {
                       </div>
                     </div>
 
-                    {/* Compact Autonomous Agent Activity Strip */}
-                    {(callAction || waAction) && (
-                      <div className="pt-2.5 border-t border-[#ECEAE3] grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[12.5px]">
-                        {callAction && (
-                          <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-[6px] px-3 py-2 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-[#132347] inline-flex items-center gap-1.5">
-                                <PhoneCall className="w-3.5 h-3.5 text-[#1C3D8C]" />
-                                Bodega · {callAction.targetName}
-                              </span>
-                              <span className="text-[11px] text-[#157347] font-medium">
-                                ✓ Verificado
-                              </span>
+                    {/* Compact Autonomous Agent Activity Strip (all configured recipients) */}
+                    {visibleActions.length > 0 && (
+                      <div className="pt-2.5 border-t border-[#ECEAE3] grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-[12.5px]">
+                        {visibleActions.map((act) => {
+                          const isCall =
+                            act.action === 'call_warehouse' || act.action === 'call_manager';
+                          return isCall ? (
+                            <div
+                              key={act.id}
+                              className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-[6px] px-3 py-2 space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-[#132347] inline-flex items-center gap-1.5">
+                                  <PhoneCall className="w-3.5 h-3.5 text-[#1C3D8C] shrink-0" />
+                                  Llamada · {act.targetName}
+                                </span>
+                                <span className="text-[11px] text-[#157347] font-medium whitespace-nowrap">
+                                  {act.status === 'ok' ? '✓ Verificado' : 'Error'}
+                                </span>
+                              </div>
+                              <p className="text-[#374151] line-clamp-2">
+                                {act.summary || act.detail}
+                              </p>
+                              {act.transcript && act.transcript.length > 0 && (
+                                <details className="text-[11.5px] pt-0.5">
+                                  <summary className="cursor-pointer text-[#1C3D8C] hover:underline font-medium">
+                                    Ver diálogo ({act.transcript.length})
+                                  </summary>
+                                  <div className="mt-1.5 space-y-1 pl-2 border-l-2 border-[#C5D4F2]">
+                                    {act.transcript.map((turn, idx) => (
+                                      <div key={idx}>
+                                        <strong className="text-[#17191C]">
+                                          {turn.role === 'assistant' ? 'Destraba' : act.targetName}:
+                                        </strong>{' '}
+                                        <span className="text-[#374151]">{turn.text}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </details>
+                              )}
                             </div>
-                            <p className="text-[#374151] line-clamp-2">
-                              {callAction.summary || callAction.detail}
-                            </p>
-                            {callAction.transcript && callAction.transcript.length > 0 && (
-                              <details className="text-[11.5px] pt-0.5">
-                                <summary className="cursor-pointer text-[#1C3D8C] hover:underline font-medium">
-                                  Ver diálogo ({callAction.transcript.length})
-                                </summary>
-                                <div className="mt-1.5 space-y-1 pl-2 border-l-2 border-[#C5D4F2]">
-                                  {callAction.transcript.map((turn, idx) => (
-                                    <div key={idx}>
-                                      <strong className="text-[#17191C]">
-                                        {turn.role === 'assistant' ? 'Destraba' : callAction.targetName}:
-                                      </strong>{' '}
-                                      <span className="text-[#374151]">{turn.text}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </details>
-                            )}
-                          </div>
-                        )}
-
-                        {waAction && (
-                          <div className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-[6px] px-3 py-2 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-[#166534] inline-flex items-center gap-1.5">
-                                <MessageSquare className="w-3.5 h-3.5" />
-                                WhatsApp · {waAction.targetName}
-                              </span>
-                              <span className="text-[11px] text-[#157347] font-medium">
-                                ✓ Avisado
-                              </span>
+                          ) : (
+                            <div
+                              key={act.id}
+                              className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-[6px] px-3 py-2 space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-[#166534] inline-flex items-center gap-1.5">
+                                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                                  WhatsApp · {act.targetName}
+                                </span>
+                                <span className="text-[11px] text-[#157347] font-medium whitespace-nowrap">
+                                  {act.status === 'ok' ? '✓ Avisado' : 'Error'}
+                                </span>
+                              </div>
+                              <p className="text-[#14532D] line-clamp-2">
+                                {act.replyText ? `“${act.replyText}”` : act.detail}
+                              </p>
                             </div>
-                            <p className="text-[#14532D] line-clamp-2">
-                              {waAction.replyText ? `“${waAction.replyText}”` : waAction.detail}
-                            </p>
-                          </div>
-                        )}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

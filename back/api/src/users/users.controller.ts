@@ -30,4 +30,14 @@ export class UsersController {
   ) {
     return this.usersService.updateRoles(user, id, body);
   }
+
+  @Patch(':id/notifications')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  updateNotifications(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.usersService.updateNotificationRules(user, id, body);
+  }
 }

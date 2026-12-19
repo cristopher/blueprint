@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, AlertTriangle, Send, ClipboardList } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, AlertTriangle, Send, ClipboardList } from 'lucide-react';
 import { api } from '../lib/api';
+
+const QUICK_PROMPTS = [
+  '¿Qué obra tiene mayor exposición hoy en días, CLP y UF?',
+  '¿Qué trabas activas tenemos y qué decisiones con folio aprobó jefatura?',
+  '¿Cuál es el saldo de las 7 cuentas presupuestarias de Edificio Oficinas Cordillera?',
+];
 
 const CATEGORY_LABELS: Record<string, string> = {
   MATERIALES: 'Materiales',
@@ -11,6 +17,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 interface AssistantPanelProps {
   defaultProjectName?: string;
+  onNavigate?: (path: string, section: 'planning' | 'decisions') => void;
 }
 
 function renderFormattedAnswer(text: string) {
@@ -32,14 +39,17 @@ function renderFormattedAnswer(text: string) {
   });
 }
 
-export function AssistantPanel({ defaultProjectName }: AssistantPanelProps) {
+export function AssistantPanel({ defaultProjectName, onNavigate }: AssistantPanelProps) {
   const [status, setStatus] = useState<{ configured: boolean; model: string } | null>(null);
   const [question, setQuestion] = useState(
     defaultProjectName
-      ? `¿Qué tenemos en bodega hoy en ${defaultProjectName} y qué órdenes de compra faltan por despachar?`
+      ? `¿Qué obra tiene mayor exposición hoy en CLP y UF y qué órdenes de compra faltan por despachar?`
       : '¿Qué obras activas tenemos hoy y qué alertas de bodega o compras están pendientes?',
   );
   const [answer, setAnswer] = useState<string | null>(null);
+  const [citations, setCitations] = useState<
+    Array<{ label: string; path: string; section: 'planning' | 'decisions'; detail: string }>
+  >([]);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
 
@@ -62,19 +72,25 @@ export function AssistantPanel({ defaultProjectName }: AssistantPanelProps) {
       .catch(() => setStatus(null));
   }, []);
 
-  async function handleAsk(e: React.FormEvent) {
-    e.preventDefault();
+  async function runAsk(q: string) {
     setAsking(true);
     setAskError(null);
     setAnswer(null);
+    setCitations([]);
     try {
-      const res = await api.aiAsk(question);
+      const res = await api.aiAsk(q);
       setAnswer(res.answer);
+      setCitations(res.citations || []);
     } catch (err) {
       setAskError(err instanceof Error ? err.message : 'No pudimos obtener respuesta.');
     } finally {
       setAsking(false);
     }
+  }
+
+  async function handleAsk(e: React.FormEvent) {
+    e.preventDefault();
+    await runAsk(question);
   }
 
   async function handleClassify(e: React.FormEvent) {
@@ -124,6 +140,22 @@ export function AssistantPanel({ defaultProjectName }: AssistantPanelProps) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-4">
           <h3 className="text-[15px] font-semibold text-[#17191C]">Preguntar sobre mi constructora</h3>
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={asking}
+                onClick={() => {
+                  setQuestion(prompt);
+                  void runAsk(prompt);
+                }}
+                className="px-2.5 py-1 rounded-full bg-[#F6F5F1] hover:bg-[#EBF0FA] border border-[#E2E0D8] text-[11.5px] text-[#132347] transition-colors text-left"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
           <form onSubmit={handleAsk} className="space-y-3">
             <textarea
               required
@@ -149,8 +181,33 @@ export function AssistantPanel({ defaultProjectName }: AssistantPanelProps) {
           )}
 
           {answer && (
-            <div className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] text-[14px] text-[#17191C] leading-relaxed space-y-1">
-              {renderFormattedAnswer(answer)}
+            <div className="space-y-3">
+              <div className="p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] text-[14px] text-[#17191C] leading-relaxed space-y-1">
+                {renderFormattedAnswer(answer)}
+              </div>
+              {citations.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                    Fuentes verificables del motor y bitácora
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {citations.map((c, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => onNavigate?.(c.path, c.section)}
+                        className="px-2.5 py-1.5 rounded-[6px] bg-white hover:bg-[#EBF0FA] border border-[#C5D4F2] text-left text-[12px] inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <div>
+                          <div className="font-semibold text-[#132347]">{c.label}</div>
+                          <div className="text-[11px] text-[#4B525E]">{c.detail}</div>
+                        </div>
+                        <ArrowUpRight className="w-3.5 h-3.5 text-[#1C3D8C] shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
