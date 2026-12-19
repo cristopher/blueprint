@@ -1,3 +1,4 @@
+import { initializeBudget } from '@destraba/database';
 import {
   BadRequestException,
   ConflictException,
@@ -181,6 +182,8 @@ export class AuthService {
           workingHoursJson: DEFAULT_WORKING_HOURS,
         },
       });
+
+      await initializeBudget(tx, project);
 
       await tx.projectBuilding.create({
         data: {

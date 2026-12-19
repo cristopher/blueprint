@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { DEFAULT_WORKING_HOURS, WorkingHoursSchema } from '@destraba/shared';
-import { BudgetAccountType } from '@destraba/database';
+import { initializeBudget } from '@destraba/database';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -69,26 +69,7 @@ export class ProjectsService {
         },
       });
 
-      const types: Array<{ code: string; type: BudgetAccountType }> = [
-        { code: '01', type: BudgetAccountType.MATERIALES },
-        { code: '02', type: BudgetAccountType.SUBCONTRATOS },
-        { code: '03', type: BudgetAccountType.PERSONAL },
-        { code: '04', type: BudgetAccountType.MAQUINARIA_PROPIA },
-        { code: '05', type: BudgetAccountType.OTROS_EXPLOTACION },
-        { code: '06', type: BudgetAccountType.GASTOS_GENERALES },
-        { code: '07', type: BudgetAccountType.OTROS_ADMIN },
-      ];
-
-      for (const acc of types) {
-        await tx.budgetAccount.create({
-          data: {
-            tenantId: ctx.tenantId,
-            projectId: p.id,
-            code: acc.code,
-            accountType: acc.type,
-          },
-        });
-      }
+      await initializeBudget(tx, p);
 
       await tx.auditLog.create({
         data: {

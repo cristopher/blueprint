@@ -5,3 +5,5 @@ export * from '@prisma/client';
 export function createPrismaClient(): PrismaClient {
   return new PrismaClient();
 }
+
+export { initializeBudget } from './budgets';

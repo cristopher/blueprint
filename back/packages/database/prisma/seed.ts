@@ -1,4 +1,5 @@
-import { PrismaClient, TenantRole, ProjectRole, BudgetAccountType, ResourceType } from '@prisma/client';
+import { initializeBudget } from '../src/budgets';
+import { PrismaClient, TenantRole, ProjectRole, ResourceType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -54,7 +55,7 @@ async function main() {
     },
   });
 
-  await prisma.project.upsert({
+  const poniente = await prisma.project.upsert({
     where: { tenantId_code: { tenantId: andes.id, code: 'PON-02' } },
     update: {},
     create: {
@@ -92,32 +93,17 @@ async function main() {
     },
   });
 
-  // 7 Cuentas presupuestarias compartidas en Conjunto Cordillera
-  const accounts: Array<{ code: string; type: BudgetAccountType; budget?: number; committed?: number; spent?: number }> = [
-    { code: '01', type: BudgetAccountType.MATERIALES, budget: 20000000, committed: 18000000, spent: 0 },
-    { code: '02', type: BudgetAccountType.SUBCONTRATOS },
-    { code: '03', type: BudgetAccountType.PERSONAL },
-    { code: '04', type: BudgetAccountType.MAQUINARIA_PROPIA },
-    { code: '05', type: BudgetAccountType.OTROS_EXPLOTACION },
-    { code: '06', type: BudgetAccountType.GASTOS_GENERALES },
-    { code: '07', type: BudgetAccountType.OTROS_ADMIN },
-  ];
-
-  for (const acc of accounts) {
-    await prisma.budgetAccount.upsert({
-      where: { projectId_code: { projectId: cordillera.id, code: acc.code } },
-      update: {},
-      create: {
-        tenantId: andes.id,
-        projectId: cordillera.id,
-        code: acc.code,
-        accountType: acc.type,
-        budgetClp: acc.budget ?? null,
-        committedClp: acc.committed ?? null,
-        spentClp: acc.spent ?? null,
-      },
-    });
-  }
+  // Keep the example amounts on first creation and preserve later edits.
+  await prisma.budgetAccount.upsert({
+    where: { projectId_code: { projectId: cordillera.id, code: '01' } },
+    update: {},
+    create: {
+      tenantId: andes.id, projectId: cordillera.id, code: '01', accountType: 'MATERIALES',
+      budgetClp: 20000000, committedClp: 18000000, spentClp: 0,
+    },
+  });
+  await initializeBudget(prisma, cordillera);
+  await initializeBudget(prisma, poniente);
 
   // Recursos compartidos en bodega (caso WC + Taladro)
   const wcItem = await prisma.resourceItem.upsert({
@@ -282,6 +268,8 @@ async function main() {
     },
   });
 
+  await initializeBudget(prisma, puerto);
+
   const adminLitoral = await prisma.user.upsert({
     where: { email: 'admin@litoral.cl' },
     update: {},
@@ -312,9 +300,7 @@ async function main() {
     },
   });
 
-  console.log('Seed completado con éxito:');
-  console.log('  - Constructora Andes: admin@andes.cl / jefe@andes.cl / bodega@andes.cl (pass: Destraba2026!)');
-  console.log('  - Constructora Litoral: admin@litoral.cl (pass: Destraba2026!)');
+  console.log('Seed completado con éxito.');
 }
 
 main()
