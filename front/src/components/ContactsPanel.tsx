@@ -27,6 +27,7 @@ import {
   type UpsertContactPayload,
 } from '../lib/api';
 import { DropdownSelect } from './DropdownSelect';
+import { contactChannels } from '@shared/contact-phone';
 
 interface ContactsPanelProps {
   currentUser: AuthUser;
@@ -120,7 +121,7 @@ const EMPTY_FORM: UpsertContactPayload = {
   contactType: 'SUPPLIER',
   specialty: '',
   roleLabel: '',
-  phone: '+569',
+  phone: '',
   email: '',
   preferredChannel: 'CALL',
   slaMinutes: 30,
@@ -160,6 +161,7 @@ export function ContactsPanel({
   const [contacts, setContacts] = useState<ExternalContactItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showChannelErrors, setShowChannelErrors] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [smartFilter, setSmartFilter] = useState<SmartFilter>('ALL');
@@ -286,6 +288,7 @@ export function ContactsPanel({
   }
 
   function openCreateForm() {
+    setShowChannelErrors(false);
     setActiveContact(null);
     setForm({
       ...EMPTY_FORM,
@@ -297,6 +300,7 @@ export function ContactsPanel({
 
   function openEditForm(item: ExternalContactItem) {
     if (!canWrite(item.projectId)) return;
+    setShowChannelErrors(true);
     setActiveContact(item);
     setForm({
       projectId: item.projectId || '',
@@ -315,8 +319,12 @@ export function ContactsPanel({
     setDrawerMode('form');
   }
 
+  const channels = contactChannels(form);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setShowChannelErrors(true);
+    if (channels.phoneError || channels.emailError) return;
     setSaving(true);
     setNotice(null);
     setError(null);
@@ -328,9 +336,9 @@ export function ContactsPanel({
       contactType: form.contactType,
       specialty: form.specialty?.trim() || null,
       roleLabel: form.roleLabel?.trim() || null,
-      phone: form.phone?.trim() && form.phone.trim() !== '+569' ? form.phone.trim() : null,
-      email: form.email?.trim() || null,
-      preferredChannel: form.preferredChannel,
+      phone: channels.phone,
+      email: channels.email,
+      preferredChannel: channels.preferredChannel,
       slaMinutes: Number(form.slaMinutes) || 30,
       erpSupplierMatch: form.erpSupplierMatch?.trim() || form.company?.trim() || null,
       agentNotes: form.agentNotes?.trim() || null,
@@ -685,6 +693,7 @@ export function ContactsPanel({
                           <span className="text-[13px] text-[#4B525E] font-numeric truncate block">
                             {c.email || '—'}
                           </span>
+                          {contactChannels(c).emailError && <p className="text-xs text-red-800">Corregir correo</p>}
                         </td>
 
                         {/* Teléfono */}
@@ -692,6 +701,7 @@ export function ContactsPanel({
                           <span className="text-[13px] text-[#4B525E] font-numeric">
                             {c.phone || '—'}
                           </span>
+                          {contactChannels(c).phoneError && <p className="text-xs text-red-800">Corregir teléfono</p>}
                         </td>
 
                         {/* Etiqueta + Acciones discretas al hacer hover */}
@@ -993,7 +1003,7 @@ export function ContactsPanel({
                   </button>
                 </div>
 
-                <form onSubmit={handleSubmit} className="p-6 space-y-5 flex-1">
+                <form onSubmit={handleSubmit} onInvalid={() => setShowChannelErrors(true)} className="p-6 space-y-5 flex-1">
                   {/* Avatar preview en vivo */}
                   <div className="flex items-center gap-4">
                     <span
@@ -1057,11 +1067,16 @@ export function ContactsPanel({
                       </label>
                       <input
                         type="tel"
+                        aria-label="Teléfono"
+                        aria-invalid={showChannelErrors && !!channels.phoneError}
+                        aria-describedby="contact-phone-error"
                         value={form.phone || ''}
                         onChange={(e) => setForm({ ...form, phone: e.target.value })}
                         placeholder="+56912345678"
                         className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] focus:border-[#1C3D8C] text-[14px] font-numeric focus:outline-none"
                       />
+                      {showChannelErrors && channels.phoneError &&
+                        <p id="contact-phone-error" role="alert" className="text-xs text-red-800 mt-1">{channels.phoneError}</p>}
                     </div>
 
                     <div>
@@ -1070,11 +1085,16 @@ export function ContactsPanel({
                       </label>
                       <input
                         type="email"
+                        aria-label="Correo electrónico"
+                        aria-invalid={showChannelErrors && !!channels.emailError}
+                        aria-describedby="contact-email-error"
                         value={form.email || ''}
                         onChange={(e) => setForm({ ...form, email: e.target.value })}
                         placeholder="despacho@proveedor.cl"
                         className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] focus:border-[#1C3D8C] text-[14px] font-numeric focus:outline-none"
                       />
+                      {showChannelErrors && channels.emailError &&
+                        <p id="contact-email-error" role="alert" className="text-xs text-red-800 mt-1">{channels.emailError}</p>}
                     </div>
 
                     <div className="sm:col-span-2">
@@ -1125,12 +1145,12 @@ export function ContactsPanel({
                       <DropdownSelect
                         fullWidth
                         ariaLabel="Canal preferido"
-                        value={form.preferredChannel}
+                        value={channels.preferredChannel}
                         options={[
                           { value: 'CALL', label: 'Llamada primero' },
                           { value: 'WHATSAPP', label: 'WhatsApp primero' },
                           { value: 'EMAIL', label: 'Correo primero' },
-                        ]}
+                        ].filter(option => option.value === 'EMAIL' ? !!channels.email : !!channels.phone || !channels.email)}
                         onChange={(val) =>
                           setForm({
                             ...form,
