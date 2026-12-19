@@ -1,7 +1,7 @@
 # Publish only the QA web UI on loopback. The fake worker remains on the internal network.
 services:
   web:
-    ports: ['127.0.0.1:55174:80']
+    ports: ['127.0.0.1:${QA_UI_PORT:-55174}:80']
     networks: [default, ui]
 networks:
   ui: {}

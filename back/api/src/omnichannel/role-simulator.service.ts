@@ -81,6 +81,15 @@ export interface MissionOutcomeEvaluation {
   usedLlm: boolean;
 }
 
+function validDateEvidence(value: string): boolean {
+  const first = value.split(/\s/)[0];
+  if (!/^\d/.test(first)) return true;
+  if (/^\d{4}-/.test(first)) return z.string().date().safeParse(first).success;
+  const [day, month, year = '2000'] = first.split(/[/-]/);
+  const iso = [year.length === 2 ? '20' + year : year, month.padStart(2, '0'), day.padStart(2, '0')];
+  return z.string().date().safeParse(iso.join('-')).success;
+}
+
 @Injectable()
 export class RoleSimulatorService {
   private readonly logger = new Logger(RoleSimulatorService.name);
@@ -98,15 +107,15 @@ export class RoleSimulatorService {
   private async resolveRecipientPersona(
     tenantId: string,
     toPhoneOrEmail: string,
+    projectId?: string,
   ): Promise<{ name: string; roleSummary: string; notes?: string }> {
     const raw = (toPhoneOrEmail || '').trim();
-    const cleanedPhone = raw.replace(/[\s\-()]/g, '');
+    const cleanedPhone = raw.replace(/\D/g, '');
     const isEmail = raw.includes('@');
 
     // 1) Check ExternalContacts first (suppliers, transporters, subcontractors, ITO, etc.)
     const externalContacts = await this.prisma.externalContact?.findMany?.({
-      where: { tenantId, isActive: true },
-      include: { project: true },
+      where: { tenantId, isActive: true, OR: [{ projectId: null }, ...(projectId ? [{ projectId }] : [])] },
     });
 
     if (Array.isArray(externalContacts) && externalContacts.length > 0) {
@@ -115,12 +124,7 @@ export class RoleSimulatorService {
           return true;
         }
         if (!isEmail && c.phone && cleanedPhone.length >= 7) {
-          const p = c.phone.replace(/[\s\-()]/g, '');
-          return (
-            p === cleanedPhone ||
-            p.endsWith(cleanedPhone.slice(-8)) ||
-            cleanedPhone.endsWith(p.slice(-8))
-          );
+          return c.phone.replace(/\D/g, '') === cleanedPhone;
         }
         return false;
       });
@@ -140,19 +144,15 @@ export class RoleSimulatorService {
 
     // 2) Check internal Users
     const users = await this.prisma.user.findMany({
-      where: { tenantId },
-      include: { membership: true, projectRoles: { include: { project: true } } },
+      where: { tenantId, isActive: true, membership: { isNot: null },
+        ...(projectId ? { projectRoles: { some: { projectId } } } : {}) },
+      include: { membership: true, projectRoles: { where: { projectId }, include: { project: true } } },
     });
 
     const match = users.find((u) => {
       if (isEmail && u.email.toLowerCase() === raw.toLowerCase()) return true;
       if (!u.phone || cleanedPhone.length < 7) return false;
-      const p = u.phone.replace(/[\s\-()]/g, '');
-      return (
-        p === cleanedPhone ||
-        p.endsWith(cleanedPhone.slice(-8)) ||
-        cleanedPhone.endsWith(p.slice(-8))
-      );
+      return u.phone.replace(/\D/g, '') === cleanedPhone;
     });
 
     if (!match) {
@@ -178,7 +178,7 @@ export class RoleSimulatorService {
     endedReason: string;
     usedLlm: boolean;
   }> {
-    const persona = await this.resolveRecipientPersona(input.tenantId, input.toPhone);
+    const persona = await this.resolveRecipientPersona(input.tenantId, input.toPhone, input.projectId);
     const model = this.getModel();
 
     if (model) {
@@ -242,7 +242,7 @@ export class RoleSimulatorService {
     replyText: string;
     usedLlm: boolean;
   }> {
-    const persona = await this.resolveRecipientPersona(input.tenantId, input.toPhone);
+    const persona = await this.resolveRecipientPersona(input.tenantId, input.toPhone, input.projectId);
     const model = this.getModel();
 
     if (model) {
@@ -278,7 +278,7 @@ export class RoleSimulatorService {
     return {
       senderName: persona.name,
       replyText:
-        'Hola, recibido. Confirmado camión programado para mañana 08:30 hrs en acceso de obra con entrega prioritaria para no atrasar la partida.',
+        'Hola, recibido. Confirmado camión programado para mañana 08:30 hrs en acceso de obra con entrega prioritaria.',
       usedLlm: false,
     };
   }
@@ -289,7 +289,7 @@ export class RoleSimulatorService {
     replyText: string;
     usedLlm: boolean;
   }> {
-    const persona = await this.resolveRecipientPersona(input.tenantId, input.toEmail);
+    const persona = await this.resolveRecipientPersona(input.tenantId, input.toEmail, input.projectId);
     const model = this.getModel();
 
     if (model) {
@@ -334,14 +334,46 @@ export class RoleSimulatorService {
     input: EvaluateMissionInput,
   ): Promise<MissionOutcomeEvaluation> {
     const text = (input.interactionText || '').trim();
-    if (!text) {
-      return {
-        achieved: false,
-        summary: 'Sin respuesta útil del contacto en este intento.',
-        extractedData: {},
-        usedLlm: false,
-      };
+    const incomplete: MissionOutcomeEvaluation = {
+      achieved: false,
+      summary: 'Falta una confirmación verificable del contacto.',
+      extractedData: {},
+      followUpMessage: '¿Puedes confirmar los datos pendientes de la entrega?',
+      usedLlm: false,
+    };
+    // Require direct evidence from the recipient. Never accept dates inferred
+    // from a question, refusal, fallback model output or our own instructions.
+    const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const uncertain = /[?¿]|\b(no|sin|nunca|quizas|posible|pendiente|posiblemente|probablemente|tentativo|intentaremos|ocupado|buzon|cancelad[oa]|falta|dudo|podria|podriamos|tal vez|mas tarde|por confirmar|te aviso|a confirmar|si podemos|si hay|si llega|si consig|si todo|reunion)\b/;
+    if (!text || uncertain.test(normalized) || /\b(?:manana|luego|despues) (?:te |les )?confirm/.test(normalized)) {
+      return incomplete;
     }
+    const evidence: Record<string, string> = {};
+    const date = text.match(/\b(?:hoy|mañana|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}-\d{2}-\d{2})\b(?:\s+(?:a las\s+)?(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:am|pm|hrs))?)?/i);
+    const quantity = text.match(/\b(?:\d{1,3}(?:[.,]\d{3})*|\d+)\s*(?:kg|ton|m3|m2|un|unidades|lt)\b/i);
+    const arrival = /\b(?:entreg\w*|lleg\w*|recepcion)\b/.test(normalized);
+    const dispatch = arrival || /\b(?:despach\w*|camion)\b/.test(normalized);
+    const supply = dispatch || /\bstock\b/.test(normalized);
+    const confirmed = /\b(?:confirmo|confirmamos|confirmad[oa]s?|comprometemos|despacharemos|entregaremos|podemos despachar|hay stock|stock disponible)\b/.test(normalized);
+    if (!supply || !confirmed || (date && !validDateEvidence(date[0]))) return incomplete;
+    evidence.compromiso = text.slice(0, 300);
+    if (date && dispatch) evidence.fecha_despacho = date[0];
+    if (date && arrival) evidence.fecha_llegada = date[0];
+    if (quantity) evidence.cantidad_confirmada = quantity[0];
+    if (quantity && /\bstock\b/.test(normalized)) evidence.stock_confirmado = quantity[0];
+    if (quantity && /\bparcial\b/.test(normalized)) evidence.despacho_parcial = quantity[0];
+    const expected = input.expectedFields.length ? input.expectedFields : ['fecha_despacho', 'compromiso'];
+    const result = (usedLlm: boolean): MissionOutcomeEvaluation => {
+      if (!expected.every(field => Object.hasOwn(evidence, field) && evidence[field])) {
+        return { ...incomplete, usedLlm, extractedData: evidence };
+      }
+      return {
+        achieved: true,
+        summary: `${input.contactName} confirmó por ${input.channel}: ${text.slice(0, 140)}`,
+        extractedData: evidence,
+        usedLlm,
+      };
+    };
 
     const model = this.getModel();
     if (model) {
@@ -366,20 +398,15 @@ export class RoleSimulatorService {
           ].join('\n'),
         });
 
-        const extractedData: Record<string, string> = {};
-        for (const pair of object.extractedPairs) {
-          if (pair.field && pair.value) {
-            extractedData[pair.field] = pair.value;
+        if (!object.achieved) return { ...incomplete, usedLlm: true };
+        for (const { field, value } of object.extractedPairs) {
+          if (expected.includes(field) && !Object.hasOwn(evidence, field)
+            && !['fecha_despacho', 'fecha_llegada', 'stock_confirmado', 'cantidad_confirmada', 'despacho_parcial'].includes(field)
+            && value && text.includes(value)) {
+            evidence[field] = value;
           }
         }
-
-        return {
-          achieved: object.achieved,
-          summary: object.summary,
-          extractedData,
-          followUpMessage: object.followUpMessage,
-          usedLlm: true,
-        };
+        return result(true);
       } catch (err) {
         this.logger.warn(
           `Fallback determinista en evaluación de misión: ${err instanceof Error ? err.message : String(err)}`,
@@ -387,69 +414,6 @@ export class RoleSimulatorService {
       }
     }
 
-    // Deterministic fallback evaluator when OpenAI key is not configured
-    const lower = text.toLowerCase();
-    const evasive =
-      lower.includes('no contest') ||
-      lower.includes('buzon') ||
-      lower.includes('buzón') ||
-      lower.includes('ocupado') ||
-      lower.includes('no se') ||
-      lower.includes('no sé') ||
-      lower.includes('mas tarde') ||
-      lower.includes('más tarde') ||
-      lower.includes('te aviso despues') ||
-      lower.includes('te aviso después');
-
-    const positive =
-      !evasive &&
-      (lower.includes('confirm') ||
-        lower.includes('mañana') ||
-        lower.includes('hoy') ||
-        lower.includes('lunes') ||
-        lower.includes('martes') ||
-        lower.includes('miercoles') ||
-        lower.includes('miércoles') ||
-        lower.includes('jueves') ||
-        lower.includes('viernes') ||
-        lower.includes('despach') ||
-        lower.includes('camion') ||
-        lower.includes('camión') ||
-        lower.includes('stock') ||
-        /\b\d{1,2}:\d{2}\b/.test(lower));
-
-    const timeMatch = text.match(
-      /\b(hoy|mañana|lunes|martes|mi[eé]rcoles|jueves|viernes)?\s*(?:a las\s*)?(\d{1,2}:\d{2}(?:\s*(?:am|pm|hrs))?)/i,
-    );
-    const qtyMatch = text.match(
-      /\b(\d{1,3}(?:[.,]\d{3})*|\d+)\s*(kg|ton|m3|m2|un|unidades|lt)\b/i,
-    );
-
-    const extractedData: Record<string, string> = {};
-    if (timeMatch) {
-      extractedData.fecha_despacho = timeMatch[0].trim();
-    } else if (positive) {
-      extractedData.fecha_despacho = lower.includes('mañana')
-        ? 'Mañana primer turno'
-        : 'Confirmado en jornada hábil';
-    }
-    if (qtyMatch) {
-      extractedData.cantidad_confirmada = `${qtyMatch[1]} ${qtyMatch[2]}`;
-    }
-    if (positive) {
-      extractedData.compromiso = text.slice(0, 160);
-    }
-
-    return {
-      achieved: positive,
-      summary: positive
-        ? `${input.contactName} entregó compromiso concreto vía ${input.channel}: ${text.slice(0, 140)}`
-        : `Respuesta insuficiente o pendiente de ${input.contactName}; requiere siguiente canal o repregunta.`,
-      extractedData,
-      followUpMessage: positive
-        ? undefined
-        : `Hola ${input.contactName}, ¿nos puedes confirmar fecha y hora estimada de entrega para coordinar recepción en obra?`,
-      usedLlm: false,
-    };
+    return result(false);
   }
 }

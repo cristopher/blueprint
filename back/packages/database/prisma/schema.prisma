@@ -470,6 +470,9 @@ model PlanningDecision {
   projectId           String
   constraintId        String
   folio               String
+  legacyFolio         String?
+  idempotencyKey      String?
+  requestFingerprint  String?
   wbsCode             String
   title               String
   costClp             String
@@ -486,6 +489,8 @@ model PlanningDecision {
   actionItems ActionItem[]
 
   @@unique([tenantId, projectId, id])
+  @@unique([tenantId, projectId, folio])
+  @@unique([tenantId, projectId, decidedByUserId, idempotencyKey], map: "PlanningDecision_request_key")
   @@index([tenantId, projectId, createdAt])
 }
 
@@ -531,7 +536,7 @@ model AutomationRule {
   projectId           String?
   name                String
   description         String?
-  enabled             Boolean   @default(true)
+  enabled             Boolean   @default(false)
   isStarter           Boolean   @default(false)
   starterKey          String?
   respectWorkingHours Boolean   @default(true)
@@ -549,6 +554,7 @@ model AutomationRule {
   missions AgentMission[]
 
   @@unique([tenantId, id])
+  @@unique([tenantId, starterKey])
   @@index([tenantId, enabled])
   @@index([tenantId, projectId])
 }
@@ -558,6 +564,9 @@ model AutomationRun {
   tenantId        String
   projectId       String?
   ruleId          String
+  actorUserId       String?
+  deferredEntityIds Json?
+  nextRetryAt       DateTime?
   mode            String   @default("DRY_RUN")
   triggerSource   String   @default("MANUAL")
   status          String   @default("COMPLETED")
@@ -574,6 +583,7 @@ model AutomationRun {
   missions AgentMission[]
 
   @@unique([tenantId, id])
+  @@index([status, nextRetryAt])
   @@index([tenantId, createdAt])
   @@index([tenantId, ruleId, createdAt])
 }
@@ -585,6 +595,10 @@ model AgentMission {
   ruleId             String?
   runId              String?
   contactId          String?
+  targetUserId       String?
+  targetRole         String?
+  actorUserId        String?
+  simulated          Boolean   @default(false)
   targetName         String
   targetRoleOrType   String
   targetPhone        String?
@@ -614,6 +628,8 @@ model AgentMission {
   attempts MissionAttempt[]
 
   @@unique([tenantId, id])
+  // Active rule/entity uniqueness is enforced by the partial index in 0005.
+  @@index([status, nextRetryAt])
   @@index([tenantId, status, createdAt])
   @@index([tenantId, projectId, createdAt])
 }
@@ -626,6 +642,7 @@ model MissionAttempt {
   channel         String
   recipient       String
   outboundPayload String
+  providerJobId   String?
   status          String   @default("SENT")
   responseSummary String?
   transcriptJson  Json?
@@ -646,4 +663,10 @@ model UserTenantRole {
   user         User       @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
 
   @@id([tenantId, userId])
+}
+
+// The stream row serializes writers. Prefix rows allocate receipt numbers.
+model AuditCounter {
+  id       String @id
+  sequence Int
 }

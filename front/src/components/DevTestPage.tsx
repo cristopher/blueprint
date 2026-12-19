@@ -17,32 +17,39 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
   const [voiceMode, setVoiceMode] = useState<'real' | 'sim'>('real');
   const [waMode, setWaMode] = useState<'real' | 'sim'>('real');
   const [switching, setSwitching] = useState(false);
+  const [error, setError] = useState('');
+  const canSwitch = user.tenantRole === 'TENANT_ADMIN';
 
   useEffect(() => {
     void api.voiceStatus().then((s) => {
       if (s.transportMode) setVoiceMode(s.transportMode);
     }).catch(() => undefined);
     void api.waStatus().then((s) => {
-      const m = (s as { transportMode?: 'real' | 'sim' }).transportMode;
-      if (m) setWaMode(m);
+      setWaMode(s.transportMode);
     }).catch(() => undefined);
   }, []);
 
   async function toggleVoiceMode(next: 'real' | 'sim') {
+    setError('');
     setSwitching(true);
     try {
       const res = await api.voiceSetMode(next);
       setVoiceMode(res.transportMode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar de modo.');
     } finally {
       setSwitching(false);
     }
   }
 
   async function toggleWaMode(next: 'real' | 'sim') {
+    setError('');
     setSwitching(true);
     try {
       const res = await api.waSetMode(next);
       setWaMode(res.transportMode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar de modo.');
     } finally {
       setSwitching(false);
     }
@@ -76,7 +83,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
             <span className="text-[#9FB0CE]">Voz:</span>
             <button
               type="button"
-              disabled={switching}
+              disabled={!canSwitch || switching}
               onClick={() => void toggleVoiceMode(voiceMode === 'real' ? 'sim' : 'real')}
               className={`px-2 py-0.5 rounded-[4px] font-medium ${
                 voiceMode === 'sim'
@@ -93,7 +100,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
             <span className="text-[#9FB0CE]">WA:</span>
             <button
               type="button"
-              disabled={switching}
+              disabled={!canSwitch || switching}
               onClick={() => void toggleWaMode(waMode === 'real' ? 'sim' : 'real')}
               className={`px-2 py-0.5 rounded-[4px] font-medium ${
                 waMode === 'sim'
@@ -147,7 +154,10 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
       </div>
 
       <main className="flex-1 px-6 py-7 max-w-[1280px] w-full mx-auto">
-        {channel === 'voice' ? <VoicePanel projects={projects} /> : <WhatsappPanel />}
+        {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+        {channel === 'voice'
+          ? <VoicePanel key={voiceMode} projects={projects} mode={voiceMode} />
+          : <WhatsappPanel key={waMode} mode={waMode} />}
       </main>
     </div>
   );

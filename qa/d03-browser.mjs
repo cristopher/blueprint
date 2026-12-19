@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 export default async function projectQA(page, origin = 'http://127.0.0.1:55176') {
-  assert.match(origin, /^http:\/\/127\.0\.0\.1:5517[46]$/);
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const base = origin + '/api/v1/';
   const request = page.request;
   assert.equal((await (await request.get(base + 'health')).json()).demo, true);
@@ -75,7 +75,7 @@ export default async function projectQA(page, origin = 'http://127.0.0.1:55176')
   assert.equal(await btn('Simular flete').count(), 0);
   assert.equal(await page.getByText('Datos simulados').count(), 0);
   await fits();
-  await page.screenshot({ path:'qa/evidence/d03-publication.png' });
+  await page.screenshot({ path: process.env.QA_SCREENSHOT || 'qa/evidence/d03-publication.png' });
   // Another publisher wins while SSE refreshes the open draft.
   await btn('Nueva versión').click();
   const endpoint = base + 'planning/projects/' + projectId;

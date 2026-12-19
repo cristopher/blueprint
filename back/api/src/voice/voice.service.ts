@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -11,6 +13,7 @@ import type { Request } from 'express';
 import twilio from 'twilio';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
+import { TransportModes } from '../omnichannel/transport-mode';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
@@ -31,6 +34,7 @@ export interface VoiceLogEntry {
 export interface VoiceCallContext {
   id: string;
   tenantId?: string;
+  transportMode?: 'real' | 'sim';
   tenantName: string;
   projectId?: string;
   projectName?: string;
@@ -58,7 +62,7 @@ export interface CreateOutboundCallInput {
 }
 
 const createCallSchema = z.object({
-  to: z.string().min(6, 'Ingresa un número de teléfono válido'),
+  to: z.string().trim().max(40).regex(/^\+?[0-9 ()-]+$/, 'Ingresa un número de teléfono válido'),
   projectId: z.string().min(1).optional(),
   objective: z.string().max(1000).optional(),
   voice: z
@@ -71,8 +75,7 @@ export class VoiceService {
   private readonly callContexts = new Map<string, VoiceCallContext>();
   private readonly recentCalls: VoiceCallContext[] = [];
   private readonly storagePath: string;
-  private transportMode: 'real' | 'sim' =
-    process.env.VOICE_TRANSPORT === 'sim' ? 'sim' : 'real';
+  private readonly modes = new TransportModes(process.env.VOICE_TRANSPORT);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -84,13 +87,12 @@ export class VoiceService {
     this.loadFromDisk();
   }
 
-  getTransportMode(): 'real' | 'sim' {
-    return this.transportMode;
+  getTransportMode(tenantId: string) {
+    return this.modes.get(tenantId);
   }
 
-  setTransportMode(mode: 'real' | 'sim') {
-    this.transportMode = mode;
-    return { transportMode: this.transportMode };
+  setTransportMode(tenantId: string, mode: unknown) {
+    return this.modes.set(tenantId, mode);
   }
 
   private getTwilioClient() {
@@ -165,7 +167,10 @@ export class VoiceService {
       this.accountSid &&
         this.apiKeySid &&
         this.apiKeySecret &&
-        this.phoneNumber,
+        this.phoneNumber &&
+        process.env.TWILIO_AUTH_TOKEN?.trim() &&
+        this.publicBaseUrl.startsWith('https://') &&
+        this.openaiConfigured,
     );
   }
 
@@ -186,18 +191,19 @@ export class VoiceService {
     }
   }
 
-  createInboundContext(streamSid?: string, callSid?: string): VoiceCallContext {
-    const id = `in_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  private createInboundContext(tenant: { id: string; name: string }, callSid: string, from?: string): VoiceCallContext {
+    const id = `in_${randomUUID()}`;
     const ctx: VoiceCallContext = {
       id,
-      tenantName: 'Destraba',
+      tenantId: tenant.id,
+      tenantName: tenant.name,
+      transportMode: 'real',
       voice: process.env.OPENAI_REALTIME_VOICE || 'coral',
       direction: 'inbound',
       to: this.phoneNumber || 'Destraba',
-      from: 'Llamada entrante',
+      from: from || 'Llamada entrante',
       callSid,
-      streamSid,
-      status: 'in-progress',
+      status: 'ringing',
       createdAt: new Date().toISOString(),
       transcript: [],
       logs: [],
@@ -289,11 +295,14 @@ export class VoiceService {
     if (!ctx || !this.canAccessCall(user, ctx, 'write')) {
       throw new NotFoundException('Llamada no encontrada');
     }
-    if (!ctx.callSid) {
+    if (ctx.endedAt) return ctx;
+    if (ctx.transportMode === 'sim') {
       this.markStatus(ctx, 'completed');
       return ctx;
     }
-    await this.hangupCall(ctx.callSid, ctx, 'Colgada manualmente desde panel');
+    if (!ctx.callSid || !(await this.hangupCall(ctx.callSid, ctx, 'Colgada manualmente desde panel'))) {
+      throw new ServiceUnavailableException('No se pudo confirmar el cierre de la llamada.');
+    }
     return ctx;
   }
 
@@ -301,9 +310,10 @@ export class VoiceService {
     const base = this.publicBaseUrl || 'https://<tu-dominio-ngrok>';
     const wsBase = base.replace(/^https?:\/\//, 'wss://');
     const isAdmin = user.tenantRole === 'TENANT_ADMIN';
+    const transportMode = this.getTransportMode(user.tenantId);
     return {
-      configured: this.transportMode === 'sim' ? true : this.isConfigured,
-      transportMode: this.transportMode,
+      configured: transportMode === 'sim' || this.isConfigured,
+      transportMode,
       openaiConfigured: this.openaiConfigured,
       accountSid: isAdmin ? this.accountSid || null : null,
       twimlAppSid: isAdmin ? this.twimlAppSid || null : null,
@@ -312,7 +322,10 @@ export class VoiceService {
       incomingWebhookUrl: `${base}/api/v1/voice/incoming`,
       mediaStreamUrl: `${wsBase}/api/v1/voice/media-stream`,
       realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime',
-      recentCalls: this.recentCalls.filter(call => this.canAccessCall(user, call, 'read')).slice(0, 20),
+      recentCalls: this.recentCalls.filter(call => {
+        const mode = call.transportMode ?? (call.callSid?.startsWith('SIM_') ? 'sim' : 'real');
+        return mode === transportMode && this.canAccessCall(user, call, 'read');
+      }).slice(0, 20),
     };
   }
 
@@ -324,21 +337,8 @@ export class VoiceService {
     return `+${cleaned}`;
   }
 
-  async createOutboundCall(user: AuthUserContext, body: unknown) {
-    if (this.transportMode === 'real') {
-      if (!this.isConfigured) {
-        throw new ServiceUnavailableException(
-          'Twilio no está completamente configurado en el servidor (.env).',
-        );
-      }
-
-      if (!this.publicBaseUrl) {
-        throw new BadRequestException(
-          'Configura PUBLIC_BASE_URL en .env con tu URL pública (ej. ngrok o cloudflared) para que Twilio pueda conectar el audio en tiempo real.',
-        );
-      }
-    }
-
+  async createOutboundCall(user: AuthUserContext, body: unknown, opts?: { forceSim?: boolean }) {
+    const transportMode = this.modes.forRequest(user.tenantId, body, opts?.forceSim);
     const parsed = createCallSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(
@@ -347,6 +347,9 @@ export class VoiceService {
     }
 
     const to = this.normalizePhone(parsed.data.to);
+    if (!/^\+[1-9]\d{7,14}$/.test(to)) {
+      throw new BadRequestException('Ingresa un número de teléfono válido con código de país.');
+    }
     let projectName: string | undefined;
 
     if (!parsed.data.projectId && user.tenantRole !== 'TENANT_ADMIN') {
@@ -362,9 +365,13 @@ export class VoiceService {
       projectName = project.name;
     }
 
-    const contextId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    if (transportMode === 'real' && !this.isConfigured) {
+      throw new ServiceUnavailableException('Verifica la configuración de Twilio, su token, la URL pública HTTPS y OpenAI.');
+    }
+    const contextId = `call_${randomUUID()}`;
     const ctx: VoiceCallContext = {
       id: contextId,
+      transportMode,
       tenantId: user.tenantId,
       tenantName: user.tenantName,
       projectId: parsed.data.projectId,
@@ -387,12 +394,12 @@ export class VoiceService {
       ctx,
       'system',
       'call.initiating',
-      `mode=${this.transportMode} to=${to} project=${projectName || '-'}`,
+      `mode=${transportMode} to=${to} project=${projectName || '-'}`,
     );
 
     // Channel-agnostic LLM Role Simulator transport (identical VoiceCallContext output)
-    if (this.transportMode === 'sim') {
-      ctx.callSid = `SIM_${Date.now()}`;
+    if (transportMode === 'sim') {
+      ctx.callSid = `SIM_${randomUUID()}`;
       this.markStatus(ctx, 'in-progress');
       this.appendLog(ctx, 'system', 'sim.dialogue_start', `to=${to}`);
 
@@ -404,6 +411,9 @@ export class VoiceService {
             projectName,
             toPhone: to,
             objective: ctx.objective,
+          }).catch(() => {
+            this.markStatus(ctx, 'failed');
+            throw new ServiceUnavailableException('No se pudo completar la simulación de voz.');
           })
         : {
             turns: [
@@ -415,6 +425,7 @@ export class VoiceService {
             usedLlm: false,
           };
 
+      if (ctx.endedAt) return ctx;
       for (const turn of simResult.turns) {
         this.appendTranscript(ctx, turn.role, turn.text);
       }
@@ -445,7 +456,7 @@ export class VoiceService {
       });
 
       ctx.callSid = call.sid;
-      ctx.status = call.status || 'queued';
+      if (ctx.status === 'initiating') ctx.status = call.status || 'queued';
       this.appendLog(ctx, 'twilio', 'call.created', `sid=${call.sid} status=${ctx.status}`);
       return ctx;
     } catch (err) {
@@ -456,33 +467,59 @@ export class VoiceService {
     }
   }
 
-  verifyTwilioWebhook(req: Request): boolean {
-    const authToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
-    if (!authToken) {
-      // Only enforce signature verification when TWILIO_AUTH_TOKEN is configured
-      return true;
-    }
-    const signature = req.headers['x-twilio-signature'];
-    if (typeof signature !== 'string' || !signature) {
+  private validateSignature(signature: string | string[] | undefined, urls: string[], params: Record<string, string>) {
+    const token = process.env.TWILIO_AUTH_TOKEN?.trim();
+    if (!token || typeof signature !== 'string' || !signature || !this.publicBaseUrl.startsWith('https://')) {
       return false;
     }
-    const base = this.publicBaseUrl || `https://${req.headers.host || 'localhost'}`;
-    const fullUrl = `${base}${req.originalUrl}`;
-    const params =
-      req.body && typeof req.body === 'object' ? (req.body as Record<string, string>) : {};
-    return twilio.validateRequest(authToken, signature, fullUrl, params);
+    try {
+      return urls.some(url => twilio.validateRequest(token, signature, url, params));
+    } catch {
+      return false;
+    }
   }
 
-  buildIncomingTwiml(requestHost: string | undefined, contextId?: string): string {
-    const safeHost =
-      requestHost && /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(requestHost.trim())
-        ? requestHost.trim()
-        : 'localhost:4000';
-    const publicHost = this.publicBaseUrl
-      ? this.publicBaseUrl.replace(/^https?:\/\//, '')
-      : safeHost;
+  verifyTwilioWebhook(req: Request): boolean {
+    const params = req.method === 'POST' ? req.body ?? {} : {};
+    return this.validateSignature(req.headers['x-twilio-signature'], [this.publicBaseUrl + req.originalUrl], params);
+  }
 
-    const streamUrl = `wss://${publicHost}/api/v1/voice/media-stream`;
+  verifyMediaUpgrade(req: IncomingMessage): boolean {
+    const path = '/api/v1/voice/media-stream';
+    if (req.url !== path) return false;
+    // Twilio documents the trailing-slash variant for Voice WebSocket handshakes.
+    const https = this.publicBaseUrl + path;
+    const wss = https.replace(/^https:/, 'wss:');
+    return this.validateSignature(req.headers['x-twilio-signature'], [https, https + '/', wss, wss + '/'], {});
+  }
+
+  async acceptWebhook(req: Request, contextId?: string) {
+    const params = req.method === 'POST' ? req.body : req.query;
+    const callSid = params?.CallSid;
+    if (!this.accountSid || params?.AccountSid !== this.accountSid || typeof callSid !== 'string' || !callSid) {
+      throw new BadRequestException('Faltan datos de la llamada de Twilio.');
+    }
+    if (contextId) {
+      const call = this.getContext(contextId);
+      if (!call || call.transportMode !== 'real' || call.endedAt || (call.callSid && call.callSid !== callSid)) {
+        throw new NotFoundException('Llamada no disponible.');
+      }
+      this.setCallMetadata(call, { callSid });
+    } else {
+      const slug = process.env.VOICE_DEFAULT_TENANT_SLUG?.trim();
+      const tenant = slug && await this.prisma.tenant.findFirst({
+        where: { slug, status: 'ACTIVE' }, select: { id: true, name: true },
+      });
+      if (!tenant || !this.phoneNumber || params.To !== this.phoneNumber || this.getTransportMode(tenant.id) !== 'real') {
+        throw new ServiceUnavailableException('Sin cuenta de voz entrante disponible.');
+      }
+      contextId = this.createInboundContext(tenant, callSid, params.From).id;
+    }
+    return this.buildIncomingTwiml(contextId);
+  }
+
+  private buildIncomingTwiml(contextId: string): string {
+    const streamUrl = this.publicBaseUrl.replace(/^https:/, 'wss:') + '/api/v1/voice/media-stream';
     const paramTag = contextId
       ? `\n      <Parameter name="contextId" value="${this.escapeXml(contextId)}" />`
       : '';

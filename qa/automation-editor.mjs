@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+// No recipient or inventory is configured for this synthetic company.
+export default async function automationEditor(page, origin = 'http://127.0.0.1:55174') {
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const base = origin + '/api/v1/';
+  assert.equal((await (await page.request.get(base + 'health')).json()).demo, true);
+  const slug = 'ae-' + randomUUID();
+  const password = 'AutoQA-2026!';
+  const email = slug + '@example.test';
+  const setup = await page.request.post(base + 'auth/register-tenant', { data: {
+    companyName: 'QA automatizaciones', companySlug: slug, fullName: 'Admin QA', email, password,
+    initialProjectName: 'Primera obra',
+  }});
+  assert.equal(setup.status(), 201);
+  const { accessToken, user } = await setup.json();
+  const id = user.projectRoles[0].projectId;
+  const headers = { Authorization: 'Bearer ' + accessToken };
+  const get = async path => (await page.request.get(base + path, { headers })).json();
+  const post = async (path, data) => {
+    const res = await page.request.post(base + path, { headers, data });
+    assert.equal(res.status(), 201);
+    return res.json();
+  };
+  const second = await post('projects', { code: 'OTRA', name: 'Segunda obra' });
+  const editor = await post('users', { fullName: 'Encargado terreno', email: 'm-' + email, password,
+    projectAssignments: [{ projectId: id, role: 'SITE_CHIEF' }, { projectId: second.id, role: 'AUDITOR_ITO' }] });
+  const btn = name => page.getByRole('button', { name, exact: true });
+  const go = name => page.getByRole('link', { name, exact: true }).click();
+  const see = text => page.getByText(text, { exact: true }).first().waitFor();
+  const login = async mail => {
+    await page.goto(origin);
+    await page.locator('form input').first().fill(mail);
+    await page.locator('form input').nth(1).fill(password);
+    await btn('Entrar a mi constructora').click();
+    await page.getByRole('link', { name:'Automatizaciones' }).waitFor();
+  };
+  const submit = async (button, path, method = 'POST') => {
+    const done = page.waitForResponse(r => r.url() === base + path && r.request().method() === method);
+    await btn(button).click();
+    const response = await done;
+    assert.ok(response.ok(), path + ' status ' + response.status());
+    return response;
+  };
+  const fits = async () => {
+    for (const width of [320, 390, 768, 1024, 1366]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.ok(await page.locator('main').evaluate(m => m.scrollWidth <= m.clientWidth), 'overflow at ' + width);
+      for (const el of [btn('Guardar'), page.getByTitle('Descartar borrador')]) {
+        const box = await el.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width, 'editor actions at ' + width);
+      }
+    }
+  };
+  page.setDefaultTimeout(6000);
+  page.on('dialog', d => d.accept());
+  await login(email);
+  await go('Automatizaciones');
+  await btn('Plantillas (5)').click();
+  const rules = await get('automations');
+  assert.equal(rules.length, 5);
+  assert.ok(rules.every(r => !r.enabled));
+  await page.getByRole('heading', { name: /faltante.*semanal/i }).locator('../..').locator('..')
+    .getByRole('button', { name: 'Usar plantilla' }).click();
+  await page.getByLabel('Nombre de la regla').fill('Regla QA de faltantes');
+  await fits();
+  await btn('Ajustes').click();
+  await btn('Obra para simulación').click();
+  await page.getByRole('option', { name: /Segunda obra/ }).click();
+  const preview = await submit('Simular', 'automations/preview');
+  assert.equal(preview.request().postDataJSON().projectId, second.id);
+  assert.equal((await get('automations')).length, 5);
+  assert.equal((await get('automations/runs')).length, 0);
+  assert.ok(await btn('Ejecutar').isDisabled());
+  await page.getByLabel(/Probar respuestas sin/).check();
+  await btn('Reglas').click();
+  await btn('Nueva regla').click();
+  await btn('Ajustes').click();
+  assert.ok(!await page.getByLabel(/Probar respuestas sin/).isChecked());
+  assert.match(await btn('Obra para simulación').innerText(), /todas mis obras/);
+  await btn('Obra a vigilar').click();
+  await page.getByRole('option', { name: /Primera obra/ }).click();
+  assert.ok(await btn('Obra para simulación').isDisabled());
+  await page.getByLabel('Nombre de la regla').fill('Regla QA de sitio');
+  const saved = await (await submit('Guardar', 'automations')).json();
+  assert.equal(saved.enabled, false);
+  assert.equal(saved.projectId, id);
+  assert.ok(await btn('Ejecutar').isDisabled());
+  await page.getByLabel('Activar o pausar regla', { exact: true }).click();
+  await submit('Simular', 'automations/preview');
+  assert.equal((await get('automations')).find(r => r.id === saved.id).enabled, false);
+  await submit('Guardar', 'automations/' + saved.id, 'PATCH');
+  const run = await submit('Ejecutar', 'automations/' + saved.id + '/run');
+  assert.deepEqual(run.request().postDataJSON(), { dryRun: false, autoSimulateReply: false });
+  assert.ok((await get('automations/runs')).some(r => r.ruleId === saved.id && r.projectId === id));
+  await go('Contactos');
+  await btn('Crear contacto').first().click();
+  await page.getByPlaceholder('Ej. Roberto Aguilera').fill('Proveedor General');
+  await page.getByPlaceholder('despacho@proveedor.cl').fill('demo@example.test');
+  const contact = await (await submit('Guardar', 'contacts')).json();
+  assert.equal(contact.projectId, null);
+  await see('Proveedor General');
+  const row = page.getByRole('row').filter({ hasText: 'Proveedor General' });
+  await row.hover();
+  await row.getByTitle('Editar contacto').click();
+  await page.getByPlaceholder('Ej. Roberto Aguilera').fill('Proveedor Global');
+  await submit('Guardar', 'contacts/' + contact.id, 'PATCH');
+  await see('Proveedor Global');
+  await btn('Volver').click();
+  await btn('Cerrar sesión').click();
+  await btn('Entrar a mi constructora').waitFor();
+  await login(editor.email);
+  await go('Contactos');
+  await see('Proveedor Global');
+  assert.equal(await page.getByRole('row').filter({ hasText: 'Proveedor Global' }).getByTitle('Editar contacto').count(), 0);
+  await btn('Crear contacto').first().click();
+  await page.getByPlaceholder('Ej. Roberto Aguilera').fill('Contacto de sitio');
+  await page.getByPlaceholder('despacho@proveedor.cl').fill('sitio@example.test');
+  const local = await (await submit('Guardar', 'contacts')).json();
+  assert.equal(local.projectId, id);
+  await see('Contacto de sitio');
+  const deleted = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url() === base + 'contacts/' + local.id);
+  const localRow = page.getByRole('row').filter({ hasText: 'Contacto de sitio' });
+  await localRow.hover();
+  await localRow.getByTitle('Eliminar contacto').click();
+  assert.ok((await deleted).ok());
+  await go('Automatizaciones');
+  await see(rules[0].name);
+  assert.ok(await page.getByLabel('Activar o pausar ' + rules[0].name, {exact:true}).isDisabled());
+  await page.getByText(rules[0].name, {exact:true}).click();
+  await btn('Simular').waitFor();
+  assert.equal(await btn('Ejecutar').count(), 0);
+  assert.equal(await btn('Guardar').count(), 0);
+  return 'Preview isolation, activation, scope reset, 5 widths, global and site contacts, role restrictions passed';
+}

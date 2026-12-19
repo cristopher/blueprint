@@ -19,8 +19,8 @@ export class WhatsappController {
 
   @Post('mode')
   @RequireTenantRoles('TENANT_ADMIN')
-  setMode(@Body('mode') mode: 'real' | 'sim') {
-    return this.whatsappService.setTransportMode(mode === 'sim' ? 'sim' : 'real');
+  setMode(@CurrentUser() user: AuthUserContext, @Body('mode') mode: unknown) {
+    return this.whatsappService.setTransportMode(user.tenantId, mode);
   }
 
   @Post('send')

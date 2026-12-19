@@ -1,4 +1,4 @@
-import type { Prisma } from '@destraba/database';
+import { Prisma } from '@destraba/database';
 import { projectContext } from '../auth/project.guard';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import * as fs from 'fs';
@@ -12,7 +12,7 @@ import {
   Optional,
   forwardRef,
 } from '@nestjs/common';
-import * as XLSX from 'xlsx';
+import { parseWeeklyPlan, weeklyShortages, type WeeklyPlanRow } from './weekly-import';
 import { PrismaService } from '../prisma/prisma.service';
 import { GovernanceService } from '../governance/governance.service';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
@@ -20,23 +20,6 @@ import { AutomationsService } from '../automations/automations.service';
 import { VoiceService } from '../voice/voice.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import type { AuthUserContext } from '../common/tenant-context';
-
-export interface WeeklyPlanRow {
-  wbsCode: string;
-  ganttRef?: string;
-  taskName: string;
-  plannedStart: string;
-  plannedEnd: string;
-  durationDays: number;
-  materialName?: string;
-  requiredQty: number;
-  unit: string;
-  owner?: string;
-  programType?: string;
-  status?: string;
-  restrictionText?: string;
-  critical?: boolean;
-}
 
 export interface AlertActionLog {
   id: string;
@@ -80,6 +63,7 @@ export interface PreventiveAlert {
   managerContact?: { name: string; phone: string };
   resolutionStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'DISMISSED';
   resolvedAt?: string;
+  notificationNote?: string;
   actions: AlertActionLog[];
   createdAt: string;
 }
@@ -151,127 +135,6 @@ export class WeeklyPlanningService {
     }
   }
 
-  private normalizeKey(k: string): string {
-    return k
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '_')
-      .replace(/^_|_$/g, '');
-  }
-
-  private normalizeDateValue(raw: string): string {
-    const trimmed = raw.trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-    const usMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
-    if (usMatch) {
-      const m = usMatch[1].padStart(2, '0');
-      const d = usMatch[2].padStart(2, '0');
-      const y = usMatch[3].length === 2 ? `20${usMatch[3]}` : usMatch[3];
-      return `${y}-${m}-${d}`;
-    }
-    return trimmed;
-  }
-
-  private parseSpreadsheet(buffer: Buffer): WeeklyPlanRow[] {
-    const workbook = XLSX.read(buffer, { type: 'buffer' });
-    const firstSheetName = workbook.SheetNames[0];
-    if (!firstSheetName) {
-      throw new BadRequestException('El archivo no contiene hojas de datos.');
-    }
-
-    const sheet = workbook.Sheets[firstSheetName];
-    const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-      defval: '',
-      raw: false,
-    });
-
-    if (rawRows.length === 0) {
-      throw new BadRequestException('El archivo está vacío. Incluye al menos una partida semanal.');
-    }
-
-    return rawRows
-      .map((raw, idx) => {
-        const norm: Record<string, string> = {};
-        for (const [k, v] of Object.entries(raw)) {
-          norm[this.normalizeKey(k)] = String(v ?? '').trim();
-        }
-
-        const wbsCode =
-          norm.wbs || norm.task_id || norm.codigo || norm.item || norm.id || `S-${idx + 1}`;
-        const ganttRef = norm.gantt_ref || undefined;
-        const taskName =
-          norm.partida || norm.description || norm.tarea || norm.actividad || norm.nombre || '';
-        const plannedStart = this.normalizeDateValue(
-          norm.fecha_inicio || norm.date || norm.inicio || norm.start || '2026-12-17',
-        );
-        const plannedEnd = this.normalizeDateValue(
-          norm.fecha_fin || norm.fin || norm.termino || norm.end || plannedStart,
-        );
-        const durationDays = Math.max(
-          1,
-          Number(norm.duracion || norm.dias || norm.duration || 1) || 1,
-        );
-        const restrictionText = [norm.restriction_1, norm.restriction_2]
-          .filter(Boolean)
-          .join(' · ');
-        const programType = norm.program_type || undefined;
-        const status = norm.status || undefined;
-        const critical = norm.critical
-          ? norm.critical.toLowerCase() === 'true' || norm.critical === '1'
-          : undefined;
-
-        let materialName =
-          norm.material || norm.recurso || norm.insumo || norm.sku || '';
-        let requiredQty =
-          Number(
-            (norm.cantidad_requerida || norm.cantidad || norm.qty || '0').replace(',', '.'),
-          ) || 0;
-        let unit = norm.unidad || norm.unit || 'unidad';
-
-        // Support Last Planner System restriction strings like "OC y despacho 4.200 kg fierro"
-        if (!materialName && restrictionText) {
-          const qtyMatch = restrictionText.match(
-            /(\d{1,3}(?:\.\d{3})+|\d+(?:,\d+)?)\s*(kg|ton|m3|m2|un|unidad|unidades|lt|litros)\s+([a-zA-ZáéíóúñÁÉÍÓÚÑ0-9\- ]+)/i,
-          );
-          if (qtyMatch) {
-            const rawNum = qtyMatch[1].replace(/\./g, '').replace(',', '.');
-            requiredQty = Number(rawNum) || 0;
-            unit = qtyMatch[2].toLowerCase();
-            materialName = qtyMatch[3].trim();
-          }
-        }
-
-        const owner = norm.responsable || norm.crew_id || norm.cargo || norm.owner || undefined;
-
-        return {
-          wbsCode,
-          ganttRef,
-          taskName,
-          plannedStart,
-          plannedEnd,
-          durationDays,
-          materialName: materialName || undefined,
-          requiredQty,
-          unit,
-          owner,
-          programType,
-          status,
-          restrictionText: restrictionText || undefined,
-          critical,
-        };
-      })
-      .filter((r) => r.taskName.length > 0);
-  }
-
-  private normalizeText(s: string): string {
-    return s
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .trim();
-  }
-
   async uploadWeeklyPlan(
     ctx: AuthUserContext,
     projectId: string,
@@ -283,32 +146,28 @@ export class WeeklyPlanningService {
       throw new BadRequestException('Adjunta un archivo .xlsx o .csv de planificación semanal.');
     }
 
-    const project = await this.prisma.project.findFirst({
-      where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
-      include: {
-        resources: {
-          include: {
-            stocks: true,
-            purchaseOrders: { where: { status: 'OPEN' } },
+    const rows = parseWeeklyPlan(file.buffer, file.originalname);
+    const scope = { tenantId: ctx.tenantId, projectId };
+    const record = await this.prisma.$transaction(async tx => {
+      const project = await tx.project.findFirst({
+        where: {
+          id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE',
+          tenant: { status: 'ACTIVE', users: { some: {
+            id: ctx.userId, isActive: true, membership: { rolesVersion: ctx.rolesVersion },
+          } } },
+        },
+        include: {
+          resources: {
+            include: {
+              stocks: true,
+              purchaseOrders: { where: { status: 'OPEN' }, orderBy: { poNumber: 'asc' } },
+            },
           },
         },
-      },
-    });
-
-    if (!project) {
-      throw new NotFoundException('Obra no encontrada en tu constructora.');
-    }
-
-    const rows = this.parseSpreadsheet(file.buffer);
-    if (rows.length === 0) {
-      throw new BadRequestException(
-        'No encontramos partidas válidas. Asegúrate de tener columnas como Partida, Material y Cantidad.',
-      );
-    }
-
-    // Create a new PlanVersion in DB
-    const nextVersion = await this.prisma.$transaction(async tx => {
-      const scope = { tenantId: ctx.tenantId, projectId: project.id };
+      });
+      if (!project) throw new NotFoundException('Obra no disponible.');
+      const shortages = weeklyShortages(rows, project.resources);
+      const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, projectId, tx);
       const latest = await tx.planVersion.aggregate({ where: scope, _max: { versionNumber: true } });
       const versionNumber = (latest._max.versionNumber ?? 0) + 1;
       const plan = await tx.planVersion.create({ data: {
@@ -320,255 +179,210 @@ export class WeeklyPlanningService {
       await tx.ganttTask.createMany({
         data: rows.map(r => ({
           ...scope, planVersionId: plan.id, wbsCode: r.wbsCode, name: r.taskName,
-          durationDays: r.durationDays, predecessorsJson: [], plannedStart: r.plannedStart,
-          plannedEnd: r.plannedEnd, status: 'PENDING',
+          durationDays: r.durationDays, predecessorsJson: [], plannedStart: r.plannedStart || null,
+          plannedEnd: r.plannedEnd || null, status: 'PENDING',
         })),
-        skipDuplicates: true,
-      });
-      return versionNumber;
-    });
-
-    const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, project.id);
-
-    // Cross-check every pending/at-risk DEBE row requiring material against real InventoryStock & PurchaseOrders (ERP)
-    const alerts: PreventiveAlert[] = [];
-    for (const row of rows) {
-      if (row.programType && row.programType.toUpperCase() === 'HABER') continue;
-      if (row.status && ['cumplido', 'completed', 'done'].includes(row.status.toLowerCase())) continue;
-      if (!row.materialName || row.requiredQty <= 0) continue;
-
-      const needle = this.normalizeText(row.materialName);
-      const matchedResource = project.resources.find((res) => {
-        const resName = this.normalizeText(res.name);
-        const resSku = this.normalizeText(res.sku);
-        return (
-          resName.includes(needle) ||
-          needle.includes(resName) ||
-          resSku === needle
-        );
       });
 
-      const availableQty = matchedResource
-        ? matchedResource.stocks.reduce((sum, s) => sum + s.availableQty, 0)
-        : 0;
+      const alerts: PreventiveAlert[] = [];
+      for (const { row, unit, materialName, requiredQty, availableQty, shortageQty, openPo } of shortages) {
+        let erpSummary = 'Sin orden de compra abierta en ERP para este material.';
+        let reason = `Faltan ${shortageQty} ${unit} de ${materialName} (requerido: ${requiredQty}, bodega: ${availableQty}).`;
 
-      if (availableQty >= row.requiredQty) {
-        continue; // Stock suficiente en bodega
-      }
-
-      const shortageQty = Number((row.requiredQty - availableQty).toFixed(2));
-      const openPo = matchedResource?.purchaseOrders[0];
-
-      let erpSummary = 'Sin orden de compra abierta en ERP para este material.';
-      let reason = `Faltan ${shortageQty} ${row.unit} de ${row.materialName} (requerido: ${row.requiredQty}, bodega: ${availableQty}).`;
-
-      if (openPo) {
-        if (!openPo.dispatchRequested) {
-          erpSummary = `ERP muestra ${openPo.poNumber} (${openPo.supplierName}) con saldo ${openPo.remainingQty} ${row.unit}, pero SIN despacho solicitado.`;
-          reason = `Quiebre inminente: bodega tiene ${availableQty}/${row.requiredQty} ${row.unit} y la ${openPo.poNumber} no tiene despacho pedido.`;
-        } else {
-          erpSummary = `ERP muestra ${openPo.poNumber} (${openPo.supplierName}) con saldo ${openPo.remainingQty} ${row.unit} en tránsito.`;
+        if (openPo) {
+          if (!openPo.dispatchRequested) {
+            erpSummary = `ERP muestra ${openPo.poNumber} (${openPo.supplierName}) con saldo ${openPo.remainingQty} ${unit}, pero SIN despacho solicitado.`;
+            reason = `Quiebre inminente: bodega tiene ${availableQty}/${requiredQty} ${unit} y la ${openPo.poNumber} no tiene despacho pedido.`;
+          } else {
+            erpSummary = `ERP muestra ${openPo.poNumber} (${openPo.supplierName}) con saldo ${openPo.remainingQty} ${unit} en tránsito.`;
+          }
         }
+
+        // Keep unmatched references visible but outside CPM until assigned.
+        const targetWbs = row.ganttRef || row.wbsCode;
+
+        // Persist as real PlanningConstraint in Postgres so Planificación (CPM D02) reflects impact immediately
+        const existingConstraint = await tx.planningConstraint.findFirst({
+          where: {
+            tenantId: ctx.tenantId,
+            projectId,
+            sourceRef: row.wbsCode,
+            status: { in: ['OPEN', 'CONFIRMED'] },
+          },
+        });
+
+        const fields = {
+          wbsCode: targetWbs,
+          taskName: row.taskName,
+          cause: reason,
+          sourceText: `${row.wbsCode} · ${row.taskName} (${row.restrictionText || reason})`,
+          slipDays: row.critical ? 2 : 3,
+          materialName, requiredQty, availableQty, shortageQty, unit,
+          erpPoNumber: openPo?.poNumber ?? null,
+          erpSummary,
+        };
+        const dbConstraint = existingConstraint
+          ? await tx.planningConstraint.update({
+              where: { id: existingConstraint.id, ...scope },
+              data: fields,
+            })
+          : await tx.planningConstraint.create({
+              data: { ...scope, ...fields, sourceRef: row.wbsCode, status: 'OPEN' },
+            });
+
+        alerts.push({
+          id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          constraintId: dbConstraint.id,
+          ganttWbs: targetWbs,
+          tenantId: ctx.tenantId,
+          projectId,
+          projectName: project.name,
+          planVersionNumber: versionNumber,
+          wbsCode: row.wbsCode,
+          taskName: row.taskName,
+          plannedStart: row.plannedStart,
+          materialName,
+          requiredQty,
+          availableQty,
+          shortageQty,
+          unit,
+          severity: openPo && !openPo.dispatchRequested ? 'HIGH' : 'MEDIUM',
+          reason,
+          erpCheck: {
+            poNumber: openPo?.poNumber,
+            supplierName: openPo?.supplierName,
+            remainingQty: openPo?.remainingQty,
+            dispatchRequested: openPo?.dispatchRequested,
+            summary: erpSummary,
+          },
+          warehouseContact,
+          managerContact,
+          resolutionStatus: 'PENDING_APPROVAL',
+          actions: [],
+          createdAt: new Date().toISOString(),
+        });
       }
 
-      // Keep unmatched references visible but outside CPM until assigned.
-      const targetWbs = row.ganttRef || row.wbsCode;
-
-      // Persist as real PlanningConstraint in Postgres so Planificación (CPM D02) reflects impact immediately
-      const existingConstraint = await this.prisma.planningConstraint.findFirst({
-        where: {
-          tenantId: ctx.tenantId,
-          projectId: project.id,
-          sourceRef: row.wbsCode,
-          status: { in: ['OPEN', 'CONFIRMED'] },
-        },
-      });
-
-      const dbConstraint = existingConstraint
-        ? await this.prisma.planningConstraint.update({
-            where: { id: existingConstraint.id },
-            data: {
-              wbsCode: targetWbs,
-              taskName: row.taskName,
-              cause: reason,
-              sourceText: `${row.wbsCode} · ${row.taskName} (${row.restrictionText || reason})`,
-              slipDays: row.critical ? 2 : 3,
-              materialName: matchedResource?.name || row.materialName,
-              requiredQty: row.requiredQty,
-              availableQty,
-              shortageQty,
-              unit: matchedResource?.unit || row.unit,
-              erpPoNumber: openPo?.poNumber ?? null,
-              erpSummary,
-            },
-          })
-        : await this.prisma.planningConstraint.create({
-            data: {
-              tenantId: ctx.tenantId,
-              projectId: project.id,
-              wbsCode: targetWbs,
-              taskName: row.taskName,
-              cause: reason,
-              sourceRef: row.wbsCode,
-              sourceText: `${row.wbsCode} · ${row.taskName} (${row.restrictionText || reason})`,
-              slipDays: row.critical ? 2 : 3,
-              materialName: matchedResource?.name || row.materialName,
-              requiredQty: row.requiredQty,
-              availableQty,
-              shortageQty,
-              unit: matchedResource?.unit || row.unit,
-              erpPoNumber: openPo?.poNumber ?? null,
-              erpSummary,
-              status: 'OPEN',
-            },
-          });
-
-      alerts.push({
-        id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        constraintId: dbConstraint.id,
-        ganttWbs: targetWbs,
+      const record: WeeklyUploadRecord = {
+        id: `upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         tenantId: ctx.tenantId,
-        projectId: project.id,
+        projectId,
         projectName: project.name,
-        planVersionNumber: nextVersion,
-        wbsCode: row.wbsCode,
-        taskName: row.taskName,
-        plannedStart: row.plannedStart,
-        materialName: matchedResource?.name || row.materialName,
-        requiredQty: row.requiredQty,
-        availableQty,
-        shortageQty,
-        unit: matchedResource?.unit || row.unit,
-        severity: openPo && !openPo.dispatchRequested ? 'HIGH' : 'MEDIUM',
-        reason,
-        erpCheck: {
-          poNumber: openPo?.poNumber,
-          supplierName: openPo?.supplierName,
-          remainingQty: openPo?.remainingQty,
-          dispatchRequested: openPo?.dispatchRequested,
-          summary: erpSummary,
-        },
-        warehouseContact,
-        managerContact,
-        resolutionStatus: 'PENDING_APPROVAL',
-        actions: [],
-        createdAt: new Date().toISOString(),
-      });
-    }
-
-    const record: WeeklyUploadRecord = {
-      id: `upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      tenantId: ctx.tenantId,
-      projectId: project.id,
-      projectName: project.name,
-      filename: file.originalname,
-      planVersionNumber: nextVersion,
-      rowCount: rows.length,
-      alertCount: alerts.length,
-      uploadedBy: ctx.email,
-      uploadedAt: new Date().toISOString(),
-      rows,
-      alerts,
-    };
-
-    this.uploads.unshift(record);
-    this.persistToDisk();
-
-    await this.governance.appendAuditEntry(this.prisma, {
-      tenantId: ctx.tenantId,
-      projectId: project.id,
-      actorUserId: ctx.userId,
-      actorEmail: ctx.email,
-      folioPrefix: 'PLN',
-      action: 'WEEKLY_PLAN_UPLOADED',
-      payload: {
         filename: file.originalname,
-        planVersionNumber: nextVersion,
+        planVersionNumber: versionNumber,
         rowCount: rows.length,
         alertCount: alerts.length,
-        autoDispatch,
-      },
+        uploadedBy: ctx.email,
+        uploadedAt: new Date().toISOString(),
+        rows,
+        alerts,
+      };
+
+      await this.governance.appendAuditEntry(tx, {
+        tenantId: ctx.tenantId,
+        projectId,
+        actorUserId: ctx.userId,
+        actorEmail: ctx.email,
+        folioPrefix: 'PLN',
+        action: 'WEEKLY_PLAN_UPLOADED',
+        payload: {
+          filename: file.originalname,
+          planVersionNumber: versionNumber,
+          rowCount: rows.length,
+          alertCount: alerts.length,
+          autoDispatch,
+        },
+      });
+
+      return record;
+    }, { isolationLevel: 'RepeatableRead', timeout: 30_000 }).catch(error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
+        throw new ConflictException('La obra cambió durante la importación. Actualiza la vista y vuelve a intentarlo.');
+      }
+      throw error;
     });
 
-    // Autonomous agent operates using configured NotificationRules for STOCK_SHORTAGE (with fallback)
-    if (autoDispatch && alerts.length > 0) {
-      for (const alert of alerts.slice(0, 3)) {
-        const waText = [
-          `⚠️ *Alerta Preventiva Destraba · ${alert.projectName}*`,
-          `Planificación semanal (v${alert.planVersionNumber}) — quiebre de material detectado:`,
-          `• *Partida:* ${alert.wbsCode} · ${alert.taskName} (inicio ${alert.plannedStart})`,
-          `• *Material:* ${alert.materialName}`,
-          `• *Requerido vs Bodega:* ${alert.requiredQty} ${alert.unit} requeridos / ${alert.availableQty} disponibles (faltan ${alert.shortageQty})`,
-          `• *Consulta ERP:* ${alert.erpCheck.summary}`,
-        ].join('\n');
-        const voiceObjective = `Verificar stock físico y coordinar quiebre de "${alert.materialName}" en ${alert.projectName}. La partida "${alert.taskName}" (${alert.plannedStart}) requiere ${alert.requiredQty} ${alert.unit}, en bodega hay ${alert.availableQty}. ${alert.erpCheck.summary}`;
-
-        const deliveries = this.notificationDispatcher
-          ? await this.notificationDispatcher
-              .dispatch({
-                ctx,
-                tenantId: ctx.tenantId,
-                projectId: alert.projectId,
-                projectName: alert.projectName,
-                eventType: 'STOCK_SHORTAGE',
-                whatsappMessage: waText,
-                voiceObjective,
-              })
-              .catch(() => [])
-          : [];
-
-        if (deliveries.length > 0) {
-          for (const d of deliveries) {
-            alert.actions.unshift({
-              id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              action: d.channel === 'CALL' ? 'call_warehouse' : 'whatsapp_manager',
-              targetName: d.userName,
-              targetPhone: d.phone,
-              status: d.status,
-              detail: d.detail,
-              summary: d.summary,
-              replyText: d.replyText,
-              transcript: d.transcript,
-              timestamp: d.timestamp,
-            });
-          }
-          this.persistToDisk();
-        } else {
-          if (alert.warehouseContact) {
-            await this.executeAlertAction(ctx, alert.id, 'call_warehouse').catch(() => undefined);
-          }
-          if (alert.managerContact) {
-            await this.executeAlertAction(ctx, alert.id, 'whatsapp_manager').catch(() => undefined);
-          }
-        }
-      }
-      await this.automationsService
-        ?.triggerByEvent({
-          tenantId: ctx.tenantId,
-          projectId: project.id,
-          triggerType: 'WEEKLY_PLAN_SHORTAGE',
-          ctx,
-        })
-        .catch(() => []);
+    // Do not expose an upload or dispatch external work until the tasks, constraints and audit commit.
+    this.uploads.unshift(record);
+    this.persistToDisk();
+    if (autoDispatch && record.alerts.length) {
+      await this.dispatchShortages(ctx, record);
+      this.persistToDisk();
     }
-
     return record;
   }
 
-  async listUploads(ctx: AuthUserContext, projectId?: string) {
-    if (projectId) {
-      authorizeProjectAccess(ctx, projectId, 'read');
-      const project = await this.prisma.project.findFirst({
-        where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' }, select: { id: true },
-      });
-      if (!project) throw new NotFoundException('Obra no disponible.');
+  private async dispatchShortages(ctx: AuthUserContext, record: WeeklyUploadRecord) {
+    const { projectId, alerts } = record;
+    for (const alert of alerts) {
+      const waText = [
+        `⚠️ *Alerta Preventiva Destraba · ${alert.projectName}*`,
+        `Planificación semanal (v${alert.planVersionNumber}) — quiebre de material detectado:`,
+        `• *Partida:* ${alert.wbsCode} · ${alert.taskName} (inicio ${alert.plannedStart})`,
+        `• *Material:* ${alert.materialName}`,
+        `• *Requerido vs Bodega:* ${alert.requiredQty} ${alert.unit} requeridos / ${alert.availableQty} disponibles (faltan ${alert.shortageQty})`,
+        `• *Consulta ERP:* ${alert.erpCheck.summary}`,
+      ].join('\n');
+      const voiceObjective = `Verificar stock físico y coordinar quiebre de "${alert.materialName}" en ${alert.projectName}. La partida "${alert.taskName}" (${alert.plannedStart}) requiere ${alert.requiredQty} ${alert.unit}, en bodega hay ${alert.availableQty}. ${alert.erpCheck.summary}`;
+
+      const policy = { tenantId: ctx.tenantId, eventType: 'STOCK_SHORTAGE' as const };
+      try {
+        if (!this.notificationDispatcher) {
+          alert.notificationNote = 'El servicio de avisos no está disponible.';
+          continue;
+        }
+        const deliveries = await this.notificationDispatcher.dispatch({
+          ...policy, ctx, projectId, projectName: alert.projectName,
+          whatsappMessage: waText, voiceObjective,
+        });
+        // Disabled rules and missing recipients must never trigger an unconfigured call or message.
+        if (!deliveries.length) {
+          alert.notificationNote = await this.notificationDispatcher.noDeliveryReason(policy);
+        }
+        for (const d of deliveries) {
+          alert.actions.unshift({
+            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            action: d.channel === 'CALL' ? 'call_warehouse' : 'whatsapp_manager',
+            targetName: d.userName,
+            targetPhone: d.phone,
+            status: d.status,
+            detail: d.detail,
+            summary: d.summary,
+            replyText: d.replyText,
+            transcript: d.transcript,
+            timestamp: d.timestamp,
+          });
+        }
+      } catch {
+        alert.notificationNote = 'No se pudieron procesar los avisos de stock. Revisa los canales configurados.';
+      }
     }
-    const list = this.uploads.filter(
-      (u) =>
-        u.tenantId === ctx.tenantId &&
-        (ctx.tenantRole !== 'MEMBER' || ctx.projectRoles.some(r => r.projectId === u.projectId)) &&
-        (!projectId || u.projectId === projectId),
-    );
+
+    const scopedEntityIds = alerts.map(a => a.constraintId).filter((id): id is string => !!id);
+    if (scopedEntityIds.length) {
+      await this.automationsService?.triggerByEvent({
+        tenantId: ctx.tenantId, projectId, triggerType: 'WEEKLY_PLAN_SHORTAGE', scopedEntityIds, ctx,
+      }).catch(() => {
+        for (const alert of alerts) {
+          alert.notificationNote = [alert.notificationNote, 'No se pudieron iniciar las automatizaciones.'].filter(Boolean).join(' ');
+        }
+      });
+    }
+  }
+
+  async listUploads(ctx: AuthUserContext, projectId?: string) {
+    if (projectId) authorizeProjectAccess(ctx, projectId, 'read');
+    const projects = await this.prisma.project.findMany({
+      where: {
+        tenantId: ctx.tenantId, status: 'ACTIVE',
+        ...(projectId && { id: projectId }),
+        ...(ctx.tenantRole === 'MEMBER' && { userRoles: { some: { userId: ctx.userId } } }),
+      },
+      select: { id: true },
+    });
+    if (projectId && !projects.length) throw new NotFoundException('Obra no disponible.');
+    const allowed = new Set(projects.map(p => p.id));
+    const list = this.uploads.filter(u => u.tenantId === ctx.tenantId && allowed.has(u.projectId));
 
     const constraintIds = list.flatMap((u) =>
       u.alerts.map((a) => a.constraintId).filter((id): id is string => Boolean(id)),
@@ -591,8 +405,8 @@ export class WeeklyPlanningService {
     return list;
   }
 
-  private async contacts(tenantId: string, projectId: string) {
-    const roles = await this.prisma.userProjectRole.findMany({
+  private async contacts(tenantId: string, projectId: string, tx: Prisma.TransactionClient = this.prisma) {
+    const roles = await tx.userProjectRole.findMany({
       where: {
         tenantId, projectId, project: { status: 'ACTIVE' },
         user: { isActive: true, membership: { isNot: null }, phone: { not: null } },
@@ -635,6 +449,16 @@ export class WeeklyPlanningService {
           const updated = await tx.planningConstraint.updateMany({
             where: {
               id: alert.constraintId, tenantId: ctx.tenantId, projectId: alert.projectId,
+              // Reimporting the same WBS updates one constraint. An older tab must
+              // never authorize a different shortage using that shared identifier.
+              sourceRef: alert.wbsCode, wbsCode: alert.ganttWbs || alert.wbsCode,
+              taskName: alert.taskName, materialName: alert.materialName, unit: alert.unit,
+              requiredQty: alert.requiredQty, shortageQty: alert.shortageQty,
+              erpPoNumber: alert.erpCheck.poNumber ?? null,
+              project: {
+                status: 'ACTIVE',
+                userRoles: { some: { userId: ctx.userId, role: 'SITE_ADMIN', user: { isActive: true } } },
+              },
               status: { in: ['OPEN', 'CONFIRMED'] },
             },
             data: {
@@ -643,7 +467,7 @@ export class WeeklyPlanningService {
             },
           });
 
-          if (!updated.count) throw new ConflictException('Esta alerta ya fue atendida.');
+          if (!updated.count) throw new ConflictException('Esta alerta cambió o ya fue atendida. Actualiza la obra.');
           if (action === 'approve') {
             await tx.actionItem.create({
               data: {
@@ -651,7 +475,7 @@ export class WeeklyPlanningService {
                 projectId: alert.projectId,
                 title: `Gestionar despacho urgente ${alert.erpCheck.poNumber || alert.materialName} (${alert.taskName})`,
                 ownerRole: 'Adquisiciones',
-                dueDate: alert.plannedStart,
+                dueDate: alert.plannedStart || new Date().toISOString().slice(0, 10),
                 status: 'PENDING',
               },
             });
@@ -662,7 +486,7 @@ export class WeeklyPlanningService {
             projectId: alert.projectId,
             actorUserId: ctx.userId,
             actorEmail: ctx.email,
-            folioPrefix: 'DEC',
+            folioPrefix: 'ALT',
             action:
               action === 'approve'
                 ? 'PREVENTIVE_ALERT_APPROVED'

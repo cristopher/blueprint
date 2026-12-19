@@ -13,6 +13,7 @@ function taskRow(task?: NamedTask) {
   return {
     wbs: task?.wbs ?? '', name: task?.name ?? '', days: String(task?.durationDays ?? 1),
     predecessors: task?.predecessors.join(', ') ?? '', earliestStart: task?.earliestStart ?? '',
+    sameDay: task?.sameDayPredecessors ?? [],
     progress: task?.progress,
   };
 }
@@ -38,11 +39,15 @@ function PlanForm({ view, reload, cancel }: Props & { cancel: () => void }) {
         startDate: String(data.get('startDate')), valuationDate: cut,
         siteFixedDailyClp: String(data.get('daily')),
         ufRate: price ? { clpPerUf: price.replace(',', '.'), source } : null,
-        tasks: tasks.map(t => ({
-          name: t.name, wbs: t.wbs.trim(), durationDays: Number(t.days),
-          predecessors: t.predecessors.split(',').map(s => s.trim()).filter(Boolean),
-          earliestStart: t.earliestStart || undefined, progress: t.progress,
-        })),
+        tasks: tasks.map(t => {
+          const predecessors = t.predecessors.split(',').map(s => s.trim()).filter(Boolean);
+          const sameDayPredecessors = t.sameDay.filter(id => predecessors.includes(id));
+          return {
+            name: t.name, wbs: t.wbs.trim(), durationDays: Number(t.days), predecessors,
+            ...(sameDayPredecessors.length && { sameDayPredecessors }),
+            earliestStart: t.earliestStart || undefined, progress: t.progress,
+          };
+        }),
       });
       reload();
     } catch (e) {
@@ -75,7 +80,7 @@ function PlanForm({ view, reload, cancel }: Props & { cancel: () => void }) {
         <h3>Partidas</h3>
         <p className="muted">Separa los códigos WBS de las predecesoras con comas. Usa 0 días para un hito.</p>
         {tasks.map((row, i) => {
-          const field = (key: keyof Omit<typeof row, 'progress'>) => ({
+          const field = (key: keyof Omit<typeof row, 'progress' | 'sameDay'>) => ({
             value: row[key],
             onChange: (e: React.ChangeEvent<HTMLInputElement>) => setTasks(tasks.map((t, j) =>
               i === j ? { ...t, [key]: e.target.value } : t)),
@@ -89,6 +94,9 @@ function PlanForm({ view, reload, cancel }: Props & { cancel: () => void }) {
             <button type="button" className="outline-btn" aria-label={'Quitar partida ' + (i + 1)}
               disabled={tasks.length === 1} onClick={() => setTasks(tasks.filter((_, j) => j !== i))}><Trash2 size={15} /></button>
             {row.progress && <small>Se conserva el avance desde el {row.progress.actualStart}.</small>}
+            {row.sameDay.map(id => row.predecessors.split(',').some(s => s.trim() === id) && (
+              <small key={id}>Puede comenzar el día en que termina {id}.</small>
+            ))}
           </fieldset>;
         })}
         <button type="button" className="text-btn" onClick={() => setTasks([...tasks, taskRow()])}>

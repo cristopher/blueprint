@@ -151,7 +151,8 @@ export class AuthService {
       this.prisma.user.findUnique({ where: { email } }),
     ]);
 
-    if (existingSlug || data.companySlug === getWaConfig().tenantSlug) {
+    const reservedSlugs = [getWaConfig().tenantSlug, process.env.VOICE_DEFAULT_TENANT_SLUG?.trim()];
+    if (existingSlug || reservedSlugs.includes(data.companySlug)) {
       throw new ConflictException('Ya existe una constructora con ese identificador.');
     }
     if (existingEmail) {

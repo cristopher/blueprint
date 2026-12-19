@@ -1,0 +1,313 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { setTimeout: sleep } = require('node:timers/promises');
+const path = require('node:path');
+const os = require('node:os');
+const fs = require('node:fs');
+const twilio = require('twilio');
+const { AuthService } = require('../api/dist/auth/auth.service');
+const { VoiceService } = require('../api/dist/voice/voice.service');
+const { WhatsappService } = require('../api/dist/whatsapp/whatsapp.service');
+const { NotificationDispatcherService } = require('../api/dist/omnichannel/notification-dispatcher.service');
+const { detectBlockerSignal, reportedDelay } = require('../api/dist/governance/realtime-events.service');
+
+Object.assign(process.env, {
+  WA_DEFAULT_TENANT_SLUG: 'andes', VOICE_DEFAULT_TENANT_SLUG: 'andes', WA_TRANSPORT: 'real',
+  VOICE_TRANSPORT: 'real', TWILIO_ACCOUNT_SID: 'qa-account', TWILIO_AUTH_TOKEN: 'fixture',
+  TWILIO_API_KEY_SID: '', TWILIO_API_KEY_SECRET: '', TWILIO_PHONE_NUMBER: '+56900000000',
+  PUBLIC_BASE_URL: 'https://qa.example.test', OPENAI_API_KEY: 'test-only',
+});
+const ctx = { tenantId: 'one', tenantSlug: 'andes', tenantRole: 'TENANT_ADMIN', userId: 'admin', projectRoles: [] };
+const other = { ...ctx, tenantId: 'two', tenantSlug: 'litoral' };
+const member = { ...ctx, tenantRole: 'MEMBER', projectRoles: [{ projectId: 'assigned', role: 'AUDITOR_ITO' }] };
+const to = '+56900000000';
+
+test('public registration cannot claim the configured inbound voice or WhatsApp tenant', async t => {
+  const slug = process.env.VOICE_DEFAULT_TENANT_SLUG;
+  t.after(() => { process.env.VOICE_DEFAULT_TENANT_SLUG = slug; });
+  process.env.VOICE_DEFAULT_TENANT_SLUG = ' voice-qa ';
+  const table = { findUnique: async () => null };
+  const auth = new AuthService({ user: table, tenant: table });
+  for (const companySlug of ['voice-qa', 'andes']) {
+    await assert.rejects(auth.registerTenant({
+      companyName: 'QA', companySlug, fullName: 'Tester', email: 'qa@example.test', password: 'QA-test-123',
+    }), { status: 409 });
+  }
+});
+
+function voiceFixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-qa-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  process.env.VOICE_LOG_PATH = path.join(dir, 'calls.json');
+  return new VoiceService({
+    tenant: { findFirst: async () => ({ id: 'one', name: 'QA' }) },
+    project: { findFirst: async ({ where }) => where.id === 'missing' ? null : { name: 'Private' } },
+  });
+}
+
+test('voice modes, history, read/write checks and invalid numbers', async t => {
+  const service = voiceFixture(t);
+  service.setTransportMode(ctx.tenantId, 'sim');
+  assert.equal(service.getStatus(other).transportMode, 'real');
+  assert.throws(() => service.setTransportMode(ctx.tenantId, 'typo'), { status: 400 });
+  await assert.rejects(service.createOutboundCall(ctx, { to, transportMode: 'real' }), { status: 409 });
+  await assert.rejects(service.createOutboundCall(ctx, { to: 'abcdef' }), { status: 400 });
+  await assert.rejects(service.createOutboundCall(ctx, { to, projectId: 'missing' }), { status: 404 });
+  await assert.rejects(service.createOutboundCall(member, { to, projectId: 'private' }), { status: 403 });
+  await assert.rejects(service.createOutboundCall(member, { to, projectId: 'assigned' }), { status: 403 });
+  const call = await service.createOutboundCall(ctx, { to: '900000000', projectId: 'private' });
+  assert.equal(call.to, to);
+  assert.equal(call.status, 'completed');
+  assert.ok(call.transcript.length >= 2 && call.endedAt);
+  assert.equal(service.getStatus(ctx).recentCalls.length, 1);
+  assert.equal(service.getStatus(member).recentCalls.length, 0);
+  await assert.rejects(service.hangupByContextId(member, call.id), { status: 404 });
+  service.setTransportMode(ctx.tenantId, 'real');
+  await service.createOutboundCall(ctx, { to }, { forceSim: true });
+  assert.equal(service.getStatus(ctx).recentCalls.length, 0);
+  await assert.rejects(service.createOutboundCall(ctx, { to }), { status: 503 });
+});
+
+test('failed or interrupted simulations leave terminal calls and cannot append late dialogue', async t => {
+  const service = voiceFixture(t);
+  service.setTransportMode(ctx.tenantId, 'sim');
+  service.roleSimulator = { simulateVoiceDialogue: async () => { throw Error('offline'); } };
+  await assert.rejects(service.createOutboundCall(ctx, { to }), { status: 503 });
+  assert.equal(service.getStatus(ctx).recentCalls[0].status, 'failed');
+  let finish;
+  service.roleSimulator = { simulateVoiceDialogue: () => new Promise(resolve => { finish = resolve; }) };
+  const pending = service.createOutboundCall(ctx, { to });
+  await service.hangupByContextId(ctx, service.getStatus(ctx).recentCalls[0].id);
+  finish({ turns: [{ role: 'user', text: 'late' }] });
+  const result = await pending;
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(result.transcript, []);
+});
+
+test('WA simulations are tenant- and request-scoped, isolated from live events and job ownership is checked', async () => {
+  const events = [];
+  const service = new WhatsappService({
+    siteEvent: {
+      createMany: async ({ data }) => events.push(...data),
+      findMany: async () => events,
+      findFirst: async ({ where }) => events.find(row => row.externalId === where.externalId &&
+        row.extractedJson.requestedByUserId === where.extractedJson.equals),
+    },
+  });
+  const result = await service.sendMessage(ctx, { to, message: 'Accidente en obra' }, { forceSim: true });
+  assert.equal(service.getTransportMode(ctx.tenantId), 'real');
+  assert.deepEqual(await service.listMessages(ctx), []);
+  assert.deepEqual(await service.getSendStatus(ctx, result.jobId), { status: 'SENT' });
+  await assert.rejects(service.getSendStatus({ ...ctx, userId: 'other' }, result.jobId), { status: 404 });
+  await assert.rejects(service.getSendStatus(ctx, 'sim_unknown'), { status: 404 });
+  service.setTransportMode(ctx.tenantId, 'sim');
+  assert.equal(service.getTransportMode(other.tenantId), 'real');
+  assert.equal((await service.listMessages(ctx)).length, 2);
+  assert.equal((await service.getStatus(ctx)).status, 'CONNECTED');
+  await assert.rejects(service.sendMessage(ctx, { to, message: 'hello', transportMode: 'real' }), { status: 409 });
+  await assert.rejects(service.sendMessage(other, { to, message: 'hello' }), { status: 403 });
+});
+
+test('WA job polling waits for the worker and reports failure or pending without retrying delivery', async () => {
+  const service = new WhatsappService({});
+  let checks = 0;
+  service.outboundQueue = {
+    getJob: async () => ({
+      data: { tenantId: 'one', requestedByUserId: 'admin' },
+      getState: async () => ++checks < 3 ? 'active' : 'failed',
+    }),
+  };
+  assert.equal((await service.waitForSend(ctx, '1', 0)).status, 'PENDING');
+  assert.equal((await service.waitForSend(ctx, '1')).status, 'FAILED');
+});
+
+test('only a direct message with a known project and a telephone reaches a waiting mission', async () => {
+  const captured = [];
+  const service = new WhatsappService({
+    tenant: { findUnique: async () => ({ status: 'ACTIVE', id: 'one' }) },
+    project: { findFirst: async () => ({ id: 'A' }) },
+    user: { findFirst: async () => null },
+    siteEvent: { upsert: async () => ({ id: 'event' }) },
+  });
+  service.automationsService = {
+    triggerByEvent: async () => [],
+    handleInboundWhatsappReply: async params => captured.push(params),
+  };
+  const from = '56900000000@c.us';
+  const msg = { body: 'Confirmo', externalId: 'test', from, isGroup: false, projectCode: 'A' };
+  await service.handleInbound({ ...msg, from: '123@g.us', author: from, isGroup: true });
+  await service.handleInbound({ ...msg, from: '56900000000@lid' });
+  await service.handleInbound({ ...msg, projectCode: undefined });
+  await service.handleInbound(msg);
+  assert.deepEqual(captured, [{ tenantId: 'one', projectId: 'A', chatId: from,
+    fromPhone: '56900000000', isGroup: false, text: msg.body }]);
+});
+
+test('blocker evidence requires an unambiguous WBS and an actual positive delay', async () => {
+  const tasks = ['A', 'B', 'G-01', 'G-04'].map(wbsCode => ({ wbsCode, name: 'Task ' + wbsCode }));
+  const constraints = [], reviews = [];
+  const service = new WhatsappService({
+    project: { findFirst: async () => ({ id: 'A', planVersions: [{ tasks }] }) },
+    planningConstraint: { create: async ({ data }) => constraints.push(data) },
+    actionItem: { create: async ({ data }) => reviews.push(data) },
+  });
+  const report = text => service.evaluateOperationalSignal({ text, tenantId: 'one', projectId: 'A', senderName: 'QA', sourceRef: 'wa' });
+  for (const text of ['Trabajo terminado a tiempo', 'Estamos trabajando según lo previsto.', 'G-01 sin retraso', 'Preparado']) {
+    assert.equal(detectBlockerSignal(text), false);
+    await report(text);
+  }
+  for (const text of ['G-01 y G-04 detenidas 3 días', 'G-100 retraso 5 días', 'G-01 retraso', 'G-01 atraso 0 días']) {
+    assert.equal(reportedDelay(text, tasks), null);
+    await report(text);
+  }
+  await report('Partida G-01 detenida, retraso de 3 días.');
+  await report('Partida A bloqueada por 2 días.');
+  assert.equal(reviews.length, 4);
+  assert.deepEqual(constraints.map(c => [c.wbsCode, c.slipDays]), [['G-01', 3], ['A', 2]]);
+});
+
+test('dispatch covers all eligible HSE recipients, audits failures and explains opt-outs', async () => {
+  const users = Array.from({ length: 6 }, (_, id) => ({
+    id: '' + id, fullName: 'User ' + id, phone: '+5690000000' + id, isActive: true,
+    membership: { role: 'MEMBER' }, projectRoles: [{ projectId: id === 5 ? 'other' : 'A' }],
+  }));
+  const rules = users.map(user => ({ user, channel: 'CALL', enabled: true }));
+  rules.push({ user: { ...users[0], id: 'inactive', isActive: false }, channel: 'CALL', enabled: true });
+  rules.push({ user: { ...users[0], id: 'unreachable', phone: null }, channel: 'CALL', enabled: true });
+  rules.push({ user: users[0], channel: 'WHATSAPP', enabled: true });
+  const audit = [];
+  const dispatcher = new NotificationDispatcherService(
+    { notificationRule: { findMany: async () => rules } },
+    { appendAuditEntry: async (_, entry) => { audit.push(entry.payload); return { folio: 'QA' }; } },
+    undefined,
+    { getTransportMode: () => 'sim', createOutboundCall: async () => ({ callSid: 'test' }) },
+    { getTransportMode: () => 'real', sendMessage: async () => ({ jobId: '1' }), waitForSend: async () => ({status: 'FAILED'}) },
+  );
+  const input = { ctx, tenantId: 'one', projectId: 'A', eventType: 'HSE_CRITICAL' };
+  const deliveries = await dispatcher.dispatch(input);
+  assert.equal(deliveries.filter(d => d.channel === 'CALL' && d.status === 'ok').length, 5);
+  assert.equal(deliveries.find(d => d.channel === 'WHATSAPP').status, 'error');
+  assert.equal(audit[0].recipients.length, 6);
+  assert.deepEqual(audit[0].suppressed.map(r => r.reason), ['unassigned', 'inactive', 'missing_phone']);
+  for (const rule of rules) rule.enabled = false;
+  assert.match(await dispatcher.noDeliveryReason(input), /desactivadas/);
+  rules.length = 0;
+  assert.match(await dispatcher.noDeliveryReason(input), /configuradas/);
+});
+
+test('Twilio webhook and media stream require a signed public URL and tenant-bound context', async t => {
+  const service = voiceFixture(t);
+  const body = { AccountSid: 'qa-account', CallSid: 'qa-call', To: to, From: '+56900000001' };
+  const req = { originalUrl: '/api/v1/voice/incoming', method: 'POST', headers: {}, body };
+  assert.equal(service.verifyTwilioWebhook(req), false);
+  req.headers['x-twilio-signature'] = twilio.getExpectedTwilioSignature('fixture', process.env.PUBLIC_BASE_URL + req.originalUrl, body);
+  assert.equal(service.verifyTwilioWebhook(req), true);
+  const xml = await service.acceptWebhook(req);
+  assert.match(xml, /wss:\/\/qa.example.test\/api\/v1\/voice\/media-stream/);
+  assert.equal(service.getStatus(ctx).recentCalls[0].from, body.From);
+  assert.equal(service.getStatus(other).recentCalls.length, 0);
+  const stream = { url: '/api/v1/voice/media-stream', headers: {} };
+  assert.equal(service.verifyMediaUpgrade(stream), false);
+  stream.headers['x-twilio-signature'] = twilio.getExpectedTwilioSignature('fixture', process.env.PUBLIC_BASE_URL + stream.url, {});
+  assert.equal(service.verifyMediaUpgrade(stream), true);
+  process.env.TWILIO_AUTH_TOKEN = '';
+  assert.equal(service.verifyMediaUpgrade(stream), false);
+  assert.equal(service.verifyTwilioWebhook(req), false);
+  process.env.TWILIO_AUTH_TOKEN = 'fixture';
+});
+
+// Replace only the bridge's ws import. No socket or provider is contacted by these tests.
+class MockSocket extends EventEmitter {
+  static OPEN = 1;
+  static CONNECTING = 0;
+  static created = [];
+  constructor() {
+    super();
+    this.readyState = 0;
+    this.sent = [];
+    MockSocket.created.push(this);
+  }
+  open() { this.readyState = 1; this.emit('open'); }
+  send(data) { this.sent.push(JSON.parse(data)); }
+  message(data) { this.emit('message', Buffer.from(JSON.stringify(data))); }
+  close() { this.readyState = 3; this.emit('close'); }
+}
+let server;
+MockSocket.WebSocketServer = class extends EventEmitter { constructor() { super(); server = this; } };
+const wsPath = require.resolve('ws');
+const original = require.cache[wsPath];
+require.cache[wsPath] = { exports: MockSocket };
+const { attachVoiceMediaStreamServer } = require('../api/dist/voice/voice-realtime.bridge');
+if (original) require.cache[wsPath] = original;
+else delete require.cache[wsPath];
+
+function bridge(t, sid = 'call') {
+  const service = voiceFixture(t);
+  const ctx = service.createInboundContext({ id: 'one', name: 'QA' }, 'call', to);
+  const phone = new MockSocket();
+  phone.open();
+  attachVoiceMediaStreamServer({ get: () => service, getHttpServer: () => new EventEmitter() });
+  server.emit('connection', phone);
+  assert.equal(MockSocket.created.at(-1), phone);
+  phone.message({ event: 'start', start: { streamSid: 'stream', callSid: sid, customParameters: { contextId: ctx.id } } });
+  return { phone, model: MockSocket.created.at(-1), ctx, service };
+}
+
+test('mismatched provider call never opens a model connection', t => {
+  const { phone, model } = bridge(t, 'other-call');
+  assert.equal(model, phone);
+  assert.equal(phone.readyState, 3);
+});
+
+test('disconnects during connection and after model loss close both sides', t => {
+  const connecting = bridge(t);
+  connecting.phone.close();
+  assert.equal(connecting.model.readyState, 3);
+  assert.equal(connecting.ctx.status, 'completed');
+  const active = bridge(t);
+  active.model.open();
+  active.model.close();
+  assert.equal(active.phone.readyState, 3);
+  assert.equal(active.ctx.status, 'failed');
+});
+
+test('bridge forwards audio and transcripts, interrupts outstanding playback after response.done', t => {
+  const { phone, model, ctx } = bridge(t);
+  model.open();
+  assert.equal(model.sent[0].type, 'session.update');
+  phone.message({ event: 'media', media: { timestamp: 5, payload: 'AA==' } });
+  assert.equal(model.sent.at(-1).audio, 'AA==');
+  model.message({ type: 'response.output_audio.delta', item_id: 'item', delta: 'AQ==' });
+  assert.equal(phone.sent.at(-2).media.payload, 'AQ==');
+  model.message({ type: 'response.output_audio_transcript.done', transcript: 'Hola' });
+  model.message({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'Recibido' });
+  assert.deepEqual(ctx.transcript.map(t => t.text), ['Hola', 'Recibido']);
+  model.message({ type: 'response.done' });
+  phone.message({ event: 'media', media: { timestamp: 205, payload: 'AA==' } });
+  model.message({ type: 'input_audio_buffer.speech_started' });
+  assert.equal(phone.sent.at(-1).event, 'clear');
+  assert.equal(model.sent.at(-1).audio_end_ms, 200);
+  phone.message({ event: 'stop' });
+  assert.equal(model.readyState, 3);
+});
+
+test('end call waits for the farewell playback acknowledgement', async t => {
+  const { service, phone, model, ctx } = bridge(t);
+  const ended = [];
+  service.hangupCall = async sid => { ended.push(sid); service.markStatus(ctx, 'completed'); };
+  model.open();
+  model.message({ type: 'response.function_call_arguments.done', name: 'end_call',
+    call_id: 'end', arguments: JSON.stringify({ reason: 'fin', summary: 'Conforme' }) });
+  model.message({ type: 'response.done' });
+  assert.equal(model.sent.at(-1).type, 'response.create');
+  assert.deepEqual(ended, []);
+  model.message({ type: 'response.output_audio.delta', item_id: 'item', delta: 'AQ==' });
+  model.message({ type: 'response.done' });
+  assert.equal(phone.sent.at(-1).mark.name, 'endCallFarewell');
+  phone.message({ event: 'mark', mark: { name: 'endCallFarewell' } });
+  await sleep(600);
+  assert.deepEqual(ended, ['call']);
+  assert.equal(ctx.status, 'completed');
+  assert.equal(ctx.summary, 'Conforme');
+});

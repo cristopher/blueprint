@@ -26,9 +26,13 @@ function graph(tasks: PlanTask[]): Map<string, Node> {
     });
   }
   for (const node of nodes.values()) {
-    const { predecessors, wbs } = node.task;
+    const { predecessors, sameDayPredecessors = [], wbs } = node.task;
     if (new Set(predecessors).size !== predecessors.length) {
       throw new RangeError('Predecesora repetida en ' + wbs);
+    }
+    if (new Set(sameDayPredecessors).size !== sameDayPredecessors.length ||
+        sameDayPredecessors.some(id => !predecessors.includes(id))) {
+      throw new RangeError('Predecesora del mismo día no válida en ' + wbs);
     }
     for (const id of predecessors) {
       const parent = nodes.get(id);
@@ -37,6 +41,11 @@ function graph(tasks: PlanTask[]): Map<string, Node> {
     }
   }
   return nodes;
+}
+
+// Dates are end-exclusive. Zero-day milestones cannot overlap another task.
+function leadDays(parent: Node, successor: PlanTask) {
+  return parent.end > parent.start && successor.sameDayPredecessors?.includes(parent.task.wbs) ? 1 : 0;
 }
 
 export function schedule(input: PlanInput): Schedule {
@@ -53,7 +62,10 @@ export function schedulePlan(plan: PlanInput, bounds: ReadonlyMap<string, StartB
   for (const node of queue) {
     const { wbs, predecessors, earliestStart, durationDays, progress } = node.task;
     let ready = -Infinity;
-    for (const id of predecessors) ready = Math.max(ready, nodes.get(id)!.end);
+    for (const id of predecessors) {
+      const parent = nodes.get(id)!;
+      ready = Math.max(ready, parent.end - leadDays(parent, node.task));
+    }
     if (progress) {
       // Observed dates supersede estimates and cannot be shifted by a new report.
       node.start = day(progress.actualStart);
@@ -78,13 +90,16 @@ export function schedulePlan(plan: PlanInput, bounds: ReadonlyMap<string, StartB
   for (let i = queue.length - 1; i >= 0; i--) {
     const node = queue[i];
     node.lateEnd = finish;
-    for (const next of node.successors) node.lateEnd = Math.min(node.lateEnd, next.lateStart);
+    for (const next of node.successors) node.lateEnd = Math.min(node.lateEnd, next.lateStart + leadDays(node, next.task));
     node.lateStart = node.lateEnd - (node.end - node.start);
   }
 
   const tasks = queue.map(({ task, start, end, lateStart, lateEnd }): ScheduledTask => {
     const { wbs, earliestStart, progress } = task;
-    const blockingPredecessors = task.predecessors.filter(id => nodes.get(id)!.end === start);
+    const blockingPredecessors = task.predecessors.filter(id => {
+      const parent = nodes.get(id)!;
+      return parent.end - leadDays(parent, task) === start;
+    });
     const bindingConstraintIds = progress ? [] : (bounds.get(wbs) ?? [])
       .filter(bound => day(bound.earliestStart) === start).map(bound => bound.id).sort();
     const startReasons: StartReason[] = [];

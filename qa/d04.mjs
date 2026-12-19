@@ -1,15 +1,59 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 
-// Run only against the disposable stack described in qa/README.md.
+// Exercise the published project and server-side evaluator with an isolated delay.
 export default async function planningQA(page, origin = 'http://127.0.0.1:55174') {
-  page.setDefaultTimeout(4500);
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  page.setDefaultTimeout(6000);
+  const base = origin + '/api/v1/';
+  assert.equal((await (await page.request.get(base + 'health')).json()).demo, true);
+  const slug = 'd4-' + randomUUID();
+  const email = slug + '@example.test';
+  const password = 'Medidas-2026!';
+  const setup = await page.request.post(base + 'auth/register-tenant', { data: {
+    companyName: 'QA planificación', companySlug: slug, fullName: 'Administrador QA',
+    email, password, initialProjectName: 'Torre de prueba',
+  } });
+  assert.equal(setup.status(), 201);
+  const { accessToken, user } = await setup.json();
+  const headers = { Authorization: 'Bearer ' + accessToken };
+  const projectId = user.projectRoles[0].projectId;
+  const path = base + 'planning/projects/' + projectId;
+  const read = async () => (await page.request.get(path, { headers })).json();
+  const viewer = 'audit-' + email;
+  assert.equal((await page.request.post(base + 'users', { headers, data: {
+    fullName: 'Auditor QA', email: viewer, password,
+    projectAssignments: [{ projectId, role: 'AUDITOR_ITO' }],
+  } })).status(), 201);
+  assert.equal((await page.request.post(path + '/plans', { headers, data: {
+    calendar: 'CALENDAR_DAYS', startDate: '2026-12-14', valuationDate: '2026-12-14',
+    expectedVersion: 0, siteFixedDailyClp: '1200000', ufRate: null,
+    tasks: [{ wbs: 'A', name: 'Losa', durationDays: 3, predecessors: [] }],
+  } })).status(), 201);
+  const file = {
+    name: 'losa.csv', mimeType: 'text/csv', buffer: Buffer.from(
+      'WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable\n' +
+      'A,Losa,2026-12-14,2026-12-16,3,Acero,50,kg,Jefe\n'),
+  };
+  const upload = await page.request.post(base + 'planning/weekly/upload', {
+    headers, multipart: { projectId, autoDispatch: 'false', file },
+  });
+  assert.equal(upload.status(), 201);
+  const before = await read();
+  const [constraint] = before.constraints;
+  assert.equal(before.scenario.totalClp, '3600000');
   const btn = name => page.getByRole('button', { name, exact: true });
-  const see = text => page.getByText(text, { exact: true }).first().waitFor();
-  const login = async email => {
-    await btn('Entrar a mi constructora').waitFor();
-    await page.locator('form input').first().fill(email);
+  const link = name => page.getByRole('link', { name, exact: true });
+  const login = async (mail, pw = password) => {
+    await page.goto(origin);
+    await page.locator('form input').first().fill(mail);
+    await page.locator('form input').nth(1).fill(pw);
     await btn('Entrar a mi constructora').click();
-    await btn('Planificación').waitFor();
+    await link('Planificación').waitFor();
+  };
+  const logout = async () => {
+    await btn('Cerrar sesión').click();
+    await btn('Entrar a mi constructora').waitFor();
   };
   const fits = async () => {
     for (const width of [320, 390, 768, 1024, 1366]) {
@@ -18,90 +62,78 @@ export default async function planningQA(page, origin = 'http://127.0.0.1:55174'
       assert.ok(await page.locator('main').evaluate(m => m.scrollWidth <= m.clientWidth), 'overflow at ' + width);
     }
   };
-  await page.goto(origin);
-  await login('admin@andes.cl');
-  await btn('Equipo y permisos').click();
-  await btn('Planificación').click();
+  await login(email);
+  await link('Equipo y permisos').click();
+  await link('Planificación').click();
   await page.goBack();
-  assert.equal(await page.locator('header h1').innerText(), 'Equipo y permisos');
-  await btn('Planificación').click();
-  await page.waitForURL(origin + '/portafolio');
-  await see('Datos simulados');
-  await see('Torre Sur');
+  await page.waitForURL(origin + '/equipo');
+  await link('Planificación').click();
+  await btn('Torre de prueba').waitFor();
   await fits();
-  await btn('Torre Norte').press('Enter');
-  await page.waitForURL(origin + '/obras/norte');
-  await see('$3.600.000');
-  await btn('C · Pintura').click();
-  await see('La pintura usa los 2 días de holgura y mantiene la fecha de entrega.');
-  assert.equal(await page.locator('.facts b').last().innerText(), '$0');
-  await btn('B · Losa').click();
-  await page.getByRole('button', { name: /^D · Entrega/ }).click();
-  await see('Depende de B');
+  await btn('Torre de prueba').press('Enter');
+  await page.waitForURL(origin + '/obras/' + projectId);
+  await page.getByText('$3.600.000', {exact:true}).first().waitFor();
   await fits();
-  await btn('Simular flete').press('Enter');
-  await page.waitForURL(origin + '/obras/norte/decisiones/flete');
-  await see('$2.000.000');
-  await btn('Ver reporte R-016').first().press('Enter');
-  await page.getByRole('dialog').waitFor();
-  await page.keyboard.press('Escape');
-  assert.equal(await page.evaluate(() => document.activeElement.innerText.trim()), 'Ver reporte R-016');
+  await link('Trabas y Decisiones').click();
+  await btn('Evaluar destrabe').press('Enter');
+  const url = origin + '/obras/' + projectId + '/decisiones/' + constraint.id;
+  await page.waitForURL(url);
+  const cost = page.getByLabel('Costo extraordinario de la medida (CLP)');
+  const approve = btn('Aprobar y registrar folio');
+  const reject = btn('Rechazar');
+  const simulate = async value => {
+    const response = page.waitForResponse(r => r.url() === path + '/simulate' && r.request().postDataJSON()?.costClp === value);
+    await cost.fill(value);
+    return (await response).status();
+  };
+  await cost.fill('-100');
+  assert.equal(await cost.inputValue(), '-100');
+  assert.ok(await approve.isDisabled() && await reject.isDisabled());
+  await page.getByRole('alert').filter({ hasText: /monto entero/ }).waitFor();
+  const failure = route => route.fulfill({ status: 503, json: { message: 'Falla simulada de QA' } });
+  await page.route(path + '/simulate', failure);
+  assert.equal(await simulate('400000'), 503);
+  await page.getByText('Falla simulada de QA').waitFor();
+  assert.ok(await approve.isDisabled() && await reject.isDisabled());
+  await page.unroute(path + '/simulate', failure);
+  await btn('Actualizar simulación').click();
+  await page.getByText('$2.000.000', { exact:true }).first().waitFor();
+  assert.ok([200,201].includes(await simulate('500000')));
+  await page.getByText('$1.900.000', { exact:true }).first().waitFor();
   await fits();
-  for (const width of [1366, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    await btn('C · Pintura').click();
-    await see('-$400.000');
-    await see('La pintura conserva los 2 días de holgura. La fecha de entrega no cambia.');
-    await see('20 dic');
-    await btn('B · Losa').click();
-    await see('$2.000.000');
-    await see('21 dic');
-  }
-  await page.getByLabel('Costo del flete (CLP)').fill('500000');
-  await see('$1.900.000');
-  await page.getByLabel('Costo del flete (CLP)').fill('-100');
-  assert.ok(await btn('Aprobar').isDisabled());
-  await page.getByLabel('Costo del flete (CLP)').fill('500000');
-  await btn('Restar un día').click();
-  await see('$700.000');
-  await btn('Aprobar').click();
-  await see('Coordinar flete expreso para Losa');
-  await btn('Volver a la obra').click();
-  assert.equal(await page.locator('.facts b').last().innerText(), '$2.900.000');
-  await btn('Ver decisión').click();
-  await see('$700.000');
-  await btn('Reiniciar demo').click();
-  await btn('C · Pintura').click();
-  await btn('Restar un día').click();
-  await see('A la pintura le queda 1 día de holgura. La fecha de entrega no cambia.');
-  await btn('Restar un día').click();
-  await see('La pintura usa los 2 días de holgura y mantiene la fecha de entrega.');
-  await btn('Sumar un día').click();
-  await btn('Aprobar').click();
-  await btn('Volver a la obra').click();
-  await see('A la pintura le queda 1 día de holgura. La fecha de entrega no cambia.');
-  await btn('Ver decisión').click();
-  await btn('Reiniciar demo').click();
-  await btn('Rechazar').click();
-  await see('Flete rechazado');
-  assert.equal(await page.getByText('Coordinar flete expreso para Losa').count(), 0);
-  await page.goto(origin + '/obras/norte');
-  await btn('Consultar').click();
-  await page.locator('.thread').getByText('Ver reporte R-016').click();
-  await page.getByRole('dialog').getByText(/Falta acero/).waitFor();
-  await btn('Volver a la obra').click();
-  await btn('Cerrar sesión').click();
-  await login('jefe@andes.cl');
-  await page.goto(origin + '/obras/norte/decisiones/flete');
-  await see('$2.000.000');
-  assert.equal(await btn('Aprobar').count(), 0);
-  await btn('Cerrar sesión').click();
-  await login('admin@litoral.cl');
-  await page.goto(origin + '/obras/norte');
-  await see('Obra no disponible');
-  assert.equal(await page.getByText('Torre Norte').count(), 0);
-  await btn('Planificación').click();
-  await see('Obra Puerto');
-  await see('Sin datos');
-  return 'D04 passed';
+  const decide = async (button, status) => {
+    const done = page.waitForResponse(r => r.url() === path + '/decisions');
+    await button.click();
+    const response = await done;
+    assert.equal(response.status(), 201);
+    const body = response.request().postDataJSON();
+    assert.equal(body.status, status);
+    assert.ok(body.expectedRevision && body.idempotencyKey);
+    const { receipt } = await response.json();
+    await page.waitForURL(origin + '/trabas');
+    await page.getByText(new RegExp(receipt.folio)).first().waitFor();
+    return receipt;
+  };
+  await decide(reject, 'REJECTED');
+  assert.equal((await read()).actionItems.length, 0);
+  await btn('Evaluar destrabe').click();
+  await simulate('450000');
+  const receipt = await decide(approve, 'APPROVED');
+  await page.reload();
+  const after = await read();
+  assert.equal(after.actionItems.length, 1);
+  assert.equal(after.actionItems[0].decisionId, receipt.id);
+  assert.equal(after.scenario.totalClp, '1650000');
+  assert.deepEqual(before.baseline, after.baseline);
+  await logout();
+  await login(viewer);
+  await page.goto(url);
+  await cost.waitFor();
+  assert.equal(await approve.count() + await reject.count(), 0);
+  await logout();
+  await login('admin@litoral.cl', 'Destraba2026!');
+  await page.goto(origin + '/obras/' + projectId);
+  await page.getByText('Obra no disponible').waitFor();
+  assert.equal(await page.getByText('Torre de prueba').count(), 0);
+  return 'Published planning, failed simulation, signed cost, reject, approve, scoped reads and 5 widths passed';
 }

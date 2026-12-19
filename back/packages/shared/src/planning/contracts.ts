@@ -21,6 +21,8 @@ export const TaskSchema = z.object({
   wbs: IdSchema,
   durationDays: DaysSchema,
   predecessors: z.array(IdSchema).transform(ids => ids.sort()),
+  // These dependencies allow handoff on the predecessor's last work day.
+  sameDayPredecessors: z.array(IdSchema).transform(ids => ids.sort()).optional(),
   earliestStart: LocalDateSchema.optional(),
   progress: ProgressSchema.optional(),
 }).strict();

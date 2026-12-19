@@ -104,7 +104,11 @@ export class PlanRepository {
           label: expectedVersion ? 'Revisión v' + versionNumber : 'Línea base',
           kind: expectedVersion ? 'REVISION' : 'BASE',
           startDate: plan.startDate, valuationDate: plan.valuationDate,
-          calendarJson: { calendar: plan.calendar, workingHours: project.workingHoursJson },
+          calendarJson: {
+            calendar: plan.calendar, workingHours: project.workingHoursJson,
+            sameDayHandoffs: plan.tasks.flatMap(t => t.sameDayPredecessors?.length
+              ? [{ wbs: t.wbs, predecessors: t.sameDayPredecessors }] : []),
+          },
           siteFixedDailyClp: BigInt(plan.siteFixedDailyClp), ufRateJson: plan.ufRate ?? Prisma.DbNull,
         } });
         await tx.ganttTask.createMany({ data: plan.tasks.map(task => ({

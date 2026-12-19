@@ -4,7 +4,7 @@ import {
   NotFoundException,
   Param,
   Post,
-  Query,
+  Headers,
   Sse,
   UnauthorizedException,
   UseGuards,
@@ -28,7 +28,8 @@ export class EventsController {
   ) {}
 
   @Sse('stream')
-  async stream(@Query('token') token?: string): Promise<Observable<{ data: DomainStreamEvent }>> {
+  async stream(@Headers('authorization') authorization?: string): Promise<Observable<{ data: DomainStreamEvent }>> {
+    const token = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
     if (!token) {
       throw new UnauthorizedException('Token requerido para suscribirse a eventos.');
     }

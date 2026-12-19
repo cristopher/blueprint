@@ -70,11 +70,11 @@ function buildGreetingPrompt(ctx?: VoiceCallContext): string {
 export function attachVoiceMediaStreamServer(app: INestApplication): void {
   const voiceService = app.get(VoiceService);
   const httpServer = app.getHttpServer();
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
 
   httpServer.on('upgrade', (request: IncomingMessage, socket: any, head: Buffer) => {
-    const urlPath = (request.url || '').split('?')[0];
-    if (urlPath !== '/api/v1/voice/media-stream') {
+    if (!voiceService.verifyMediaUpgrade(request)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
 
@@ -84,11 +84,38 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
   });
 
   wss.on('connection', (connection: WebSocket) => {
-    console.log('[Voice] Twilio Media Stream connected');
+    // Only open the model connection after Twilio identifies the signed call.
+    const startDeadline = setTimeout(() => connection.close(1008, 'Missing start'), 10_000);
+    connection.once('close', () => clearTimeout(startDeadline));
+    connection.on('error', () => connection.close());
+    function bindCall(message: WebSocket.RawData) {
+      try {
+        const data = JSON.parse(message.toString());
+        if (data.event === 'connected') return;
+        const start = data.start;
+        const call = voiceService.getContext(start?.customParameters?.contextId);
+        if (data.event !== 'start' || !call?.tenantId || call.transportMode !== 'real' ||
+            !call.callSid || call.callSid !== start?.callSid || !start?.streamSid || call.streamSid || call.endedAt) {
+          connection.close(1008, 'Invalid call');
+          return;
+        }
+        clearTimeout(startDeadline);
+        connection.off('message', bindCall);
+        voiceService.setCallMetadata(call, { streamSid: start.streamSid });
+        voiceService.markStatus(call, 'in-progress');
+        voiceService.appendLog(call, 'twilio', 'stream.start');
+        startRealtimeBridge(connection, call);
+      } catch {
+        connection.close(1008, 'Invalid start');
+      }
+    }
+    connection.on('message', bindCall);
+  });
 
+  function startRealtimeBridge(connection: WebSocket, callContext: VoiceCallContext) {
     const apiKey = (process.env.OPENAI_API_KEY || '').trim();
     if (!apiKey) {
-      console.error('[Voice] Missing OPENAI_API_KEY for OpenAI Realtime API');
+      voiceService.markStatus(callContext, 'failed');
       connection.close();
       return;
     }
@@ -96,17 +123,12 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
     const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime';
     const temperature = Number(process.env.OPENAI_REALTIME_TEMPERATURE || '0.7');
 
-    let streamSid: string | null = null;
-    let activeCallSid: string | null = null;
+    const streamSid = callContext.streamSid;
     let latestMediaTimestamp = 0;
     let lastAssistantItem: string | null = null;
     let markQueue: string[] = [];
     let responseStartTimestampTwilio: number | null = null;
-    let callContext: VoiceCallContext | undefined;
-
-    let openAiReady = false;
-    let twilioStarted = false;
-    let sessionInitialized = false;
+    let markNumber = 0;
 
     // Graceful hangup state
     let currentResponseHadAudio = false;
@@ -122,6 +144,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
     const openAiWs = new WebSocket(
       `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}&temperature=${temperature}`,
       {
+        handshakeTimeout: 10_000,
         headers: {
           Authorization: `Bearer ${apiKey}`,
         },
@@ -140,7 +163,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
       hangupExecuted = true;
       clearHangupTimer();
 
-      const sid = activeCallSid || callContext?.callSid;
+      const sid = callContext.callSid;
       voiceService.appendLog(
         callContext,
         'system',
@@ -200,9 +223,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
     };
 
     const tryInitializeSession = () => {
-      if (sessionInitialized || !openAiReady || !twilioStarted) return;
       if (openAiWs.readyState !== WebSocket.OPEN) return;
-      sessionInitialized = true;
 
       const voice = callContext?.voice || process.env.OPENAI_REALTIME_VOICE || 'coral';
       const sessionUpdate = {
@@ -280,20 +301,14 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
 
     const sendMark = () => {
       if (streamSid && connection.readyState === WebSocket.OPEN) {
-        connection.send(
-          JSON.stringify({
-            event: 'mark',
-            streamSid,
-            mark: { name: 'responsePart' },
-          }),
-        );
-        markQueue.push('responsePart');
+        const name = `responsePart-${++markNumber}`;
+        connection.send(JSON.stringify({ event: 'mark', streamSid, mark: { name } }));
+        markQueue.push(name);
       }
     };
 
     openAiWs.on('open', () => {
       console.log('[Voice] Connected to OpenAI Realtime API');
-      openAiReady = true;
       voiceService.appendLog(callContext, 'openai', 'ws.open');
       tryInitializeSession();
     });
@@ -317,7 +332,6 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
           response.type === 'conversation.item.input_audio_transcription.completed' &&
           response.transcript
         ) {
-          console.log(`[Voice] Caller transcript: ${response.transcript}`);
           voiceService.appendTranscript(callContext, 'user', response.transcript);
         }
 
@@ -325,7 +339,6 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
           response.type === 'response.output_audio_transcript.done' &&
           response.transcript
         ) {
-          console.log(`[Voice] Assistant transcript: ${response.transcript}`);
           voiceService.appendTranscript(callContext, 'assistant', response.transcript);
         }
 
@@ -389,8 +402,11 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
 
         if (response.type === 'response.done') {
           currentResponseHadAudio = false;
-          lastAssistantItem = null;
-          responseStartTimestampTwilio = null;
+          // Completion of generation does not mean the caller has heard the buffered audio.
+          if (!markQueue.length) {
+            lastAssistantItem = null;
+            responseStartTimestampTwilio = null;
+          }
 
           if (pendingHangup) {
             if (pendingEndCallId) {
@@ -460,57 +476,24 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
             }
             break;
 
-          case 'start': {
-            streamSid = data.start?.streamSid || null;
-            activeCallSid = data.start?.callSid || null;
-            const contextId = data.start?.customParameters?.contextId;
-            if (contextId) {
-              callContext = voiceService.getContext(contextId);
-            }
-            if (!callContext) {
-              callContext = voiceService.createInboundContext(
-                streamSid || undefined,
-                activeCallSid || undefined,
-              );
-            }
-            voiceService.setCallMetadata(callContext, {
-              streamSid: streamSid || undefined,
-              callSid: activeCallSid || callContext.callSid,
-            });
-            voiceService.markStatus(callContext, 'in-progress');
-            voiceService.appendLog(
-              callContext,
-              'twilio',
-              'stream.start',
-              `streamSid=${streamSid || '-'} callSid=${activeCallSid || '-'}`,
-            );
-            console.log(
-              '[Voice] Incoming stream started:',
-              streamSid,
-              activeCallSid || '',
-              contextId || '',
-            );
-            responseStartTimestampTwilio = null;
-            latestMediaTimestamp = 0;
-            twilioStarted = true;
-
-            tryInitializeSession();
-            break;
-          }
-
           case 'mark':
-            if (data.mark?.name === 'endCallFarewell') {
+            if (farewellMarkSent && data.mark?.name === 'endCallFarewell') {
               voiceService.appendLog(callContext, 'twilio', 'mark.endCallFarewell_ack');
               setTimeout(() => {
                 void executeHangup('farewell_playback_complete');
               }, 500);
-            } else if (markQueue.length > 0) {
+            } else if (markQueue.length && data.mark?.name === markQueue[0]) {
               markQueue.shift();
+              if (!markQueue.length && !currentResponseHadAudio) {
+                lastAssistantItem = null;
+                responseStartTimestampTwilio = null;
+              }
             }
             break;
 
           case 'stop':
             voiceService.appendLog(callContext, 'twilio', 'stream.stop');
+            connection.close();
             break;
 
           default:
@@ -522,27 +505,33 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
     });
 
     connection.on('close', () => {
+      hangupExecuted = true;
       clearHangupTimer();
       voiceService.appendLog(callContext, 'twilio', 'ws.close');
       if (callContext && callContext.status === 'in-progress') {
         voiceService.markStatus(callContext, 'completed');
       }
-      if (openAiWs.readyState === WebSocket.OPEN) {
+      if (openAiWs.readyState === WebSocket.OPEN || openAiWs.readyState === WebSocket.CONNECTING) {
         openAiWs.close();
       }
-      console.log('[Voice] Twilio Media Stream disconnected');
     });
+
+    const onModelLoss = () => {
+      if (hangupExecuted || connection.readyState !== WebSocket.OPEN) return;
+      clearHangupTimer();
+      hangupExecuted = true;
+      voiceService.markStatus(callContext, 'failed');
+      connection.close(1011, 'Voice connection lost');
+    };
 
     openAiWs.on('close', () => {
       voiceService.appendLog(callContext, 'openai', 'ws.close');
-      console.log('[Voice] Disconnected from OpenAI Realtime API');
+      onModelLoss();
     });
 
     openAiWs.on('error', (error) => {
       voiceService.appendLog(callContext, 'openai', 'ws.error', String(error));
-      console.error('[Voice] OpenAI WebSocket error:', error);
+      onModelLoss();
     });
-  });
-
-  console.log('[Voice] WebSocket bridge listo en /api/v1/voice/media-stream');
+  }
 }

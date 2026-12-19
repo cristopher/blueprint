@@ -10,7 +10,7 @@ export interface AppendAuditInput {
   actorEmail?: string | null;
   action: string;
   folioPrefix?: string;
-  payload?: Record<string, unknown>;
+  payload?: Record<string, unknown> | ((folio: string) => Record<string, unknown>);
 }
 
 @Injectable()
@@ -21,26 +21,31 @@ export class GovernanceService {
     tx: Prisma.TransactionClient | ScopedTransaction,
     input: AppendAuditInput,
   ) {
-    const previous = await tx.auditLog.findFirst({
-      where: {
-        tenantId: input.tenantId,
-        ...(input.projectId ? { projectId: input.projectId } : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { entryHash: true },
-    });
+    if (tx === this.prisma) {
+      return this.prisma.$transaction(inner => this.appendLocked(inner, input));
+    }
+    return this.appendLocked(tx, input);
+  }
 
-    const prevHash = previous?.entryHash || 'GENESIS';
-    const count = await tx.auditLog.count({
-      where: {
-        tenantId: input.tenantId,
-        ...(input.projectId ? { projectId: input.projectId } : {}),
-        folio: { not: null },
-      },
+  private async appendLocked(tx: Prisma.TransactionClient | ScopedTransaction, input: AppendAuditInput) {
+    const projectId = input.projectId ?? null;
+    const stream = projectId ? 'project/' + projectId : 'tenant/' + input.tenantId;
+    const advance = (id: string) => tx.auditCounter.upsert({
+      where: { id }, create: { id, sequence: 1 }, update: { sequence: { increment: 1 } },
     });
+    // Hold the stream row until commit, including when two different prefixes race.
+    await advance(stream);
+    const previous = await tx.auditLog.findFirst({
+      where: { tenantId: input.tenantId, projectId, entryHash: { not: null } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { entryHash: true, createdAt: true },
+    });
+    const prevHash = previous?.entryHash ?? 'GENESIS';
     const prefix = input.folioPrefix || 'BIT';
-    const folio = `${prefix}-${String(count + 1).padStart(3, '0')}`;
-    const createdAt = new Date();
+    const { sequence } = await advance(stream + '/' + prefix);
+    const folio = prefix + '-' + String(sequence).padStart(3, '0');
+    const createdAt = new Date(Math.max(Date.now(), (previous?.createdAt.getTime() ?? 0) + 1));
+    const payload = typeof input.payload === 'function' ? input.payload(folio) : input.payload;
 
     const canonical = JSON.stringify({
       tenantId: input.tenantId,
@@ -48,7 +53,7 @@ export class GovernanceService {
       actorEmail: input.actorEmail || null,
       folio,
       action: input.action,
-      payload: input.payload || null,
+      payload: payload ?? null,
       prevHash,
       ts: createdAt.toISOString(),
     });
@@ -64,7 +69,7 @@ export class GovernanceService {
         prevHash,
         entryHash,
         action: input.action,
-        payloadJson: (input.payload || undefined) as Prisma.InputJsonValue | undefined,
+        payloadJson: payload as Prisma.InputJsonValue | undefined,
         createdAt,
       },
     });

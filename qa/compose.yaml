@@ -30,6 +30,9 @@ services:
       JWT_ACCESS_SECRET: isolated-qa-only
       OPENAI_API_KEY: fixture-not-valid
       OPENAI_BASE_URL: http://model:3900/v1
+      TWILIO_AUTH_TOKEN: qa-fixture-only
+      PUBLIC_BASE_URL: https://qa.example.test
+      VOICE_DEFAULT_TENANT_SLUG: andes
       API_PORT: 3000
     depends_on:
       db: { condition: service_healthy }

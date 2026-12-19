@@ -14,7 +14,7 @@ const AI_SECTION_TITLE: Record<WaMediaInfo['kind'], string> = {
   document: 'Resumen IA del documento',
 };
 
-function WaMediaAttachment({ eventId, media }: { eventId: string; media: WaMediaInfo }) {
+export function WaMediaAttachment({ eventId, media }: { eventId: string; media: WaMediaInfo }) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(media.kind !== 'document');
   const [loadError, setLoadError] = useState(false);
@@ -52,13 +52,11 @@ function WaMediaAttachment({ eventId, media }: { eventId: string; media: WaMedia
     try {
       const blob = await api.waMediaBlob(eventId);
       const url = URL.createObjectURL(blob);
-      const opened = window.open(url, '_blank', 'noopener,noreferrer');
-      if (!opened) {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = media.filename;
-        link.click();
-      }
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch {
       setLoadError(true);
@@ -189,7 +187,7 @@ const STATUS_BADGE: Record<string, { label: string; style: string }> = {
   },
 };
 
-export function WhatsappPanel() {
+export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
   const [status, setStatus] = useState<WaStatusResponse | null>(null);
   const [messages, setMessages] = useState<WaMessageItem[]>([]);
   const [to, setTo] = useState('+569');
@@ -251,7 +249,7 @@ export function WhatsappPanel() {
         }
         if (result.status === 'SENT') {
           setBody('');
-          setFeedback('WhatsApp confirmó el envío del mensaje.');
+          setFeedback(mode === 'sim' ? 'Mensaje simulado.' : 'WhatsApp confirmó el envío del mensaje.');
         } else {
           setFeedback('Falló el envío. Revisa el número y la conversación antes de volver a intentar.');
         }
@@ -266,10 +264,11 @@ export function WhatsappPanel() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [jobId]);
+  }, [jobId, mode]);
 
   const busy = sending || !!jobId;
-  const canSend = status?.canSend && status.status === 'CONNECTED' && !busy &&
+  const modeChanged = status && mode !== status.transportMode;
+  const canSend = status?.canSend && status.status === 'CONNECTED' && !busy && !modeChanged &&
     /^\+?[0-9 ()-]+$/.test(to.trim()) && /^[1-9]\d{7,14}$/.test(to.replace(/\D/g, '')) && !!body.trim();
 
   async function handleSend(e: React.FormEvent) {
@@ -278,7 +277,7 @@ export function WhatsappPanel() {
     setSending(true);
     setFeedback(null);
     try {
-      const job = await api.waSend(to, body);
+      const job = await api.waSend(to, body, undefined, mode);
       setJobId(job.jobId);
       setFeedback('Mensaje en cola. Esperando confirmación de WhatsApp…');
     } catch (err) {
@@ -357,6 +356,7 @@ export function WhatsappPanel() {
           {status?.canSend && (
             <form onSubmit={handleSend} className="pt-4 border-t border-[#E2E0D8] space-y-3">
               <div className="text-[14px] font-semibold text-[#17191C]">Enviar mensaje de prueba</div>
+              {modeChanged && <p role="alert">El modo de WhatsApp cambió. Recarga la página antes de enviar.</p>}
               {feedback && (
                 <div role="status" className="px-3 py-2 rounded-[6px] bg-[#EBF0FA] border border-[#C5D4F2] text-[#1C3D8C] text-[13px]">
                   {feedback}

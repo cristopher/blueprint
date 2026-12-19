@@ -197,7 +197,12 @@ function DecisionEvaluator({
       ? `Despacho urgente ${constraint.erpPoNumber} (${constraint.materialName || constraint.taskName})`
       : `Medida de recuperación para ${constraint.taskName}`,
   );
-  const [simScenario, setSimScenario] = useState<RealScenario | null>(project.scenario);
+  const [preview, setPreview] = useState<{
+    costClp: string; recoverDays: number; scenario: RealScenario; revision: string;
+  } | null>(null);
+  const submission = useRef<{ payload: string; key: string } | null>(null);
+  const simScenario = preview?.costClp === costClp && preview.recoverDays === recoverDays ? preview.scenario : null;
+  const [retry, setRetry] = useState(0);
   const [simulating, setSimulating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -205,7 +210,12 @@ function DecisionEvaluator({
   const validCost = COST_CLP_RE.test(costClp);
 
   useEffect(() => {
-    if (!validCost) return;
+    setPreview(null);
+    if (!validCost) {
+      setSimulating(false);
+      setError(null);
+      return;
+    }
     let active = true;
     setSimulating(true);
     setError(null);
@@ -216,7 +226,7 @@ function DecisionEvaluator({
         recoverDays,
       })
       .then((res) => {
-        if (active) setSimScenario(res.scenario);
+        if (active) setPreview({ ...res, costClp, recoverDays });
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Error al simular.');
@@ -227,10 +237,12 @@ function DecisionEvaluator({
     return () => {
       active = false;
     };
-  }, [project.id, constraint.id, costClp, recoverDays, validCost]);
+  }, [project.id, project.revision, constraint.id, costClp, recoverDays, validCost, retry]);
 
   async function submitDecision(status: 'APPROVED' | 'REJECTED') {
-    if (!validCost) return;
+    if (saving || simulating || !preview || !simScenario || !validCost || !project.canDecide) return;
+    const payload = JSON.stringify([preview.revision, costClp, recoverDays, title, status]);
+    if (submission.current?.payload !== payload) submission.current = { payload, key: crypto.randomUUID() };
     setSaving(true);
     setError(null);
     try {
@@ -240,8 +252,10 @@ function DecisionEvaluator({
         recoverDays,
         title,
         status,
+        expectedRevision: preview.revision,
+        idempotencyKey: submission.current.key,
       });
-      const latestFolio = updated.decisions[0]?.folio;
+      const latestFolio = updated.receipt.folio;
       await onResolved();
       onBack(
         status === 'APPROVED'
@@ -306,9 +320,14 @@ function DecisionEvaluator({
                 type="text"
                 inputMode="numeric"
                 value={costClp}
-                onChange={(e) => setCostClp(e.target.value.replace(/[^\d]/g, ''))}
+                aria-label="Costo extraordinario de la medida (CLP)"
+                aria-invalid={!validCost}
+                onChange={(e) => setCostClp(e.target.value)}
                 className="w-full h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[14px] font-mono"
               />
+              {!validCost && <p role="alert" className="text-xs text-red-700 mt-1">
+                Ingresa un monto entero no negativo de hasta 15 cifras, sin signos ni separadores.
+              </p>}
             </div>
 
             <div>
@@ -334,7 +353,7 @@ function DecisionEvaluator({
           <div className="space-y-3">
             {simScenario && (
               <>
-                <div className="border border-[#E2E0D8] rounded-[8px] overflow-hidden text-[13px]">
+                <div className="border border-[#E2E0D8] rounded-[8px] overflow-x-auto text-[13px]">
                   <table className="w-full text-left border-collapse">
                     <thead className="bg-[#F6F5F1] text-[#4B525E] text-[12px]">
                       <tr>
@@ -399,13 +418,20 @@ function DecisionEvaluator({
             )}
 
             {error && (
-              <div className="p-2.5 rounded bg-[#FEF2F2] text-[#991B1B] text-[12.5px]">{error}</div>
+              <div role="alert" className="p-2.5 rounded bg-[#FEF2F2] text-[#991B1B] text-[12.5px]">
+                <span>{error}</span>{' '}
+                <button type="button" className="underline" onClick={() => {
+                  setPreview(null);
+                  setRetry(n => n + 1);
+                  void onResolved();
+                }}>Actualizar simulación</button>
+              </div>
             )}
 
-            {project.canDecide && <div className="flex items-center justify-end gap-2 pt-1">
+            {project.canDecide && <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                disabled={saving || simulating}
+                disabled={saving || simulating || !simScenario || !validCost}
                 onClick={() => void submitDecision('REJECTED')}
                 className="h-9 px-3.5 rounded-[6px] border border-[#D4D2C9] hover:bg-[#F3F4F6] text-[#374151] text-[13px] font-medium inline-flex items-center gap-1.5"
               >
@@ -414,7 +440,7 @@ function DecisionEvaluator({
               </button>
               <button
                 type="button"
-                disabled={saving || simulating || !validCost}
+                disabled={saving || simulating || !simScenario || !validCost}
                 onClick={() => void submitDecision('APPROVED')}
                 className="h-9 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5"
               >
@@ -509,6 +535,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
     }
     return (
       <DecisionEvaluator
+        key={constraint.id}
         project={proj}
         constraint={constraint}
         onBack={(msg) => {

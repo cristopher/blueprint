@@ -116,3 +116,33 @@ test('authenticated media download renews expired access token and returns blob'
   assert.equal(blob.size, 3);
   assert.equal(blob.type, 'image/jpeg');
 });
+
+test('event stream rotates bearer credentials, decodes split frames and stops on logout', async (t) => {
+  const tab = await openTab('events');
+  tab.setTokens('expired', 'refresh');
+  let signal;
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options.headers.Authorization]);
+    if (url.endsWith('/auth/refresh')) return Response.json({ accessToken: 'new', refreshToken: 'rotated' });
+    if (options.headers.Authorization === 'Bearer expired') return Response.json({}, { status: 401 });
+    signal = options.signal;
+    const bytes = new TextEncoder().encode(': keepalive\r\n\r\nid: 1\r\ndata: á\r\ndata: b\r\n\r\ndata: c\n\n');
+    const body = new ReadableStream({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        signal.addEventListener('abort', () => controller.close());
+      },
+    });
+    return new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+  });
+  const messages = [];
+  const stop = tab.subscribeToEvents(data => messages.push(data));
+  t.after(stop);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages, ['á\nb', 'c']);
+  assert.deepEqual(calls.map(([url]) => url), ['/api/v1/events/stream', '/api/v1/auth/refresh', '/api/v1/events/stream']);
+  assert.equal(calls.at(-1)[1], 'Bearer new');
+  tab.clearTokens();
+  assert.equal(signal.aborted, true);
+});

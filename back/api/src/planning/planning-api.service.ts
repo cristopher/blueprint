@@ -1,7 +1,9 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { PlanRepository } from './plan-repository';
 import { projectScenario, addDays } from './projection';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -37,7 +39,19 @@ const SimulateSchema = z.object({
 const DecideSchema = SimulateSchema.extend({
   title: z.string().trim().min(2).max(200).optional(),
   status: z.enum(['APPROVED', 'REJECTED']),
+  idempotencyKey: z.string().trim().min(1).max(128).optional(),
+  expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
+
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+// Plan versions and decisions are immutable. Constraints also change in place.
+function revision(version: number | undefined, constraints: {
+  id: string; updatedAt: Date; status: string; slipDays: number;
+}[], decisions: { id: string }[]) {
+  return digest([version, constraints.map(c => [c.id, c.updatedAt, c.status, c.slipDays])
+    .sort(([a], [b]) => String(a).localeCompare(String(b))), decisions.map(d => d.id).sort()]);
+}
 
 @Injectable()
 export class PlanningApiService {
@@ -54,6 +68,13 @@ export class PlanningApiService {
     intervention?: { constraintId: string; costClp: string; recoverDays: number },
   ) {
     const project = await this.plans.read(ctx, projectId);
+    return this.computeProject(project, intervention);
+  }
+
+  private computeProject(
+    project: Awaited<ReturnType<PlanRepository['read']>>,
+    intervention?: z.infer<typeof SimulateSchema>,
+  ) {
     const { baseline, current, canPublish } = project;
     const ufRate = current?.ufRate ? { ...current.ufRate, date: current.valuationDate } : null;
     const taskNames = Object.fromEntries((current?.tasks ?? []).map(task => [task.wbs, task.name]));
@@ -104,7 +125,8 @@ export class PlanningApiService {
       scenario,
       accounts,
       constraints: project.planningConstraints,
-      decisions: project.planningDecisions,
+      revision: revision(current?.version, project.planningConstraints, project.planningDecisions),
+      decisions: project.planningDecisions.map(({ idempotencyKey, requestFingerprint, ...d }) => d),
       actionItems: project.actionItems,
       auditLogs: project.auditLogs.map((a) => ({
         id: a.id,
@@ -113,7 +135,7 @@ export class PlanningApiService {
         actorEmail: a.actorEmail,
         prevHash: a.prevHash,
         entryHash: a.entryHash,
-        payloadJson: a.payloadJson,
+        payloadJson: a.action === 'AI_ASK' ? null : a.payloadJson,
         createdAt: a.createdAt.toISOString(),
       })),
     };
@@ -172,7 +194,9 @@ export class PlanningApiService {
       recoverDays: parsed.data.recoverDays,
     });
 
+    if (!detail.scenario) throw new BadRequestException('La obra no tiene una planificación base publicada.');
     return {
+      revision: detail.revision,
       projectId: detail.id,
       scenario: detail.scenario,
     };
@@ -192,117 +216,103 @@ export class PlanningApiService {
       );
     }
 
-    const constraint = await this.prisma.planningConstraint.findFirst({
-      where: {
-        id: parsed.data.constraintId,
-        projectId,
-        tenantId: ctx.tenantId,
-      },
-    });
-    if (!constraint) {
-      throw new NotFoundException('Restricción no encontrada en esta obra.');
-    }
+    const input = parsed.data;
+    const { tenantId, userId: decidedByUserId } = ctx;
+    const scope = { tenantId, projectId };
+    const { idempotencyKey, expectedRevision, constraintId, costClp, recoverDays, status } = input;
+    const requestFingerprint = digest(input);
+    const project = await this.plans.read(ctx, projectId);
+    if (!project.canPublish) throw new ForbiddenException();
+    const stale = () => new ConflictException('La obra cambió. Actualiza y vuelve a simular antes de decidir.');
 
-    const simulated = await this.loadAndComputeProject(ctx, projectId, {
-      constraintId: constraint.id,
-      costClp: parsed.data.costClp,
-      recoverDays: parsed.data.recoverDays,
-    });
-    if (!simulated.canDecide) throw new ForbiddenException();
-    if (!simulated.scenario) {
-      throw new BadRequestException('La obra no tiene una planificación base publicada.');
-    }
+    const result = await this.prisma.$transaction(async tx => {
+      // Serialize reviewers per project. A retry may already have resolved the
+      // constraint, so return its original receipt before running a new simulation.
+      await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
+      const authorized = await tx.user.findFirst({
+        where: { id: decidedByUserId, tenantId, isActive: true, tenant: { status: 'ACTIVE' },
+          projectRoles: { some: { projectId, role: 'SITE_ADMIN', project: { status: 'ACTIVE' } } } },
+        select: { id: true },
+      });
+      if (!authorized) throw new ForbiddenException();
+      if (idempotencyKey) {
+        const existing = await tx.planningDecision.findFirst({
+          where: { ...scope, decidedByUserId, idempotencyKey },
+          select: { id: true, folio: true, requestFingerprint: true },
+        });
+        if (existing) {
+          if (existing.requestFingerprint !== requestFingerprint) throw stale();
+          return { receipt: { id: existing.id, folio: existing.folio }, created: false };
+        }
+      }
+      const constraint = project.planningConstraints.find(c => c.id === constraintId);
+      if (!constraint) throw new NotFoundException('Restricción no encontrada en esta obra.');
+      if (!['OPEN', 'CONFIRMED'].includes(constraint.status)) throw stale();
+      // Legacy clients without a revision may make the first decision only.
+      if (!expectedRevision && project.planningDecisions.some(d => d.constraintId === constraintId)) throw stale();
 
-    const title =
-      parsed.data.title ||
-      (parsed.data.status === 'APPROVED'
+      const latest = await tx.planVersion.findFirst({
+        where: { ...scope, kind: { in: ['BASE', 'REVISION'] } },
+        orderBy: { versionNumber: 'desc' }, select: { versionNumber: true },
+      });
+      const constraints = await tx.planningConstraint.findMany({ where: scope,
+        select: { id: true, updatedAt: true, status: true, slipDays: true } });
+      const decisions = await tx.planningDecision.findMany({ where: scope, select: { id: true } });
+      const current = revision(latest?.versionNumber, constraints, decisions);
+      if ((expectedRevision && current !== expectedRevision) ||
+          current !== revision(project.current?.version, project.planningConstraints, project.planningDecisions)) throw stale();
+
+      const simulated = this.computeProject(project, { constraintId, costClp, recoverDays });
+      if (!simulated.scenario) throw new BadRequestException('La obra no tiene una planificación base publicada.');
+      const projectedBenefitClp = simulated.scenario.projectedBenefitClp ?? '0';
+      const title = input.title || (status === 'APPROVED'
         ? `Gestionar despacho urgente para ${constraint.taskName}`
         : `Rechazar medida sobre ${constraint.taskName}`);
-
-    const savedFolio = await this.prisma.$transaction(async (tx) => {
-      const existingDecCount = await tx.planningDecision.count({
-        where: { tenantId: ctx.tenantId, projectId },
+      const remainingSlip = constraint.slipDays - recoverDays;
+      const claimed = await tx.planningConstraint.updateMany({
+        where: { ...scope, id: constraintId, status: constraint.status, updatedAt: constraint.updatedAt, slipDays: constraint.slipDays },
+        data: status === 'APPROVED'
+          ? { slipDays: remainingSlip, status: remainingSlip === 0 ? 'RESOLVED' : 'CONFIRMED' }
+          : { updatedAt: new Date() },
       });
-      const folio = `DEC-${String(existingDecCount + 1).padStart(3, '0')}`;
-
-      const decision = await tx.planningDecision.create({
-        data: {
-          tenantId: ctx.tenantId,
-          projectId,
-          constraintId: constraint.id,
-          folio,
-          wbsCode: constraint.wbsCode,
-          title,
-          costClp: parsed.data.costClp,
-          recoverDays: parsed.data.recoverDays,
-          projectedBenefitClp: simulated.scenario!.projectedBenefitClp ?? '0',
-          status: parsed.data.status,
-          decidedByUserId: ctx.userId,
-          decidedByEmail: ctx.email,
-        },
+      if (claimed.count !== 1) throw stale();
+      const id = randomUUID();
+      const audit = await this.governance.appendAuditEntry(tx, {
+        ...scope, actorUserId: decidedByUserId, actorEmail: ctx.email, folioPrefix: 'DEC',
+        action: 'PLANNING_DECISION_' + status,
+        payload: folio => ({ decisionId: id, folio, constraintId, wbsCode: constraint.wbsCode,
+          costClp, recoverDays, projectedBenefitClp }),
       });
-
-      if (parsed.data.status === 'APPROVED') {
-        const remainingSlip = Math.max(0, constraint.slipDays - parsed.data.recoverDays);
-        await tx.planningConstraint.update({
-          where: { id: constraint.id },
-          data: {
-            slipDays: remainingSlip,
-            status: remainingSlip === 0 ? 'RESOLVED' : 'CONFIRMED',
-          },
-        });
-
+      const receipt = await tx.planningDecision.create({
+        data: { ...scope, id, constraintId, folio: audit.folio!, wbsCode: constraint.wbsCode, title,
+          costClp, recoverDays, projectedBenefitClp, status, decidedByUserId, decidedByEmail: ctx.email,
+          idempotencyKey, requestFingerprint },
+        select: { id: true, folio: true },
+      });
+      if (status === 'APPROVED') {
         await tx.actionItem.create({
-          data: {
-            tenantId: ctx.tenantId,
-            projectId,
-            decisionId: decision.id,
-            title,
-            ownerRole: 'Adquisiciones',
-            dueDate: addDays(new Date().toISOString().slice(0, 10), 1),
-            status: 'PENDING',
-          },
+          data: { ...scope, decisionId: id, title, ownerRole: 'Adquisiciones',
+            dueDate: addDays(new Date().toISOString().slice(0, 10), 1), status: 'PENDING' },
         });
       }
-
-      await this.governance.appendAuditEntry(tx, {
-        tenantId: ctx.tenantId,
-        projectId,
-        actorUserId: ctx.userId,
-        actorEmail: ctx.email,
-        folioPrefix: 'DEC',
-        action:
-          parsed.data.status === 'APPROVED'
-            ? 'PLANNING_DECISION_APPROVED'
-            : 'PLANNING_DECISION_REJECTED',
-        payload: {
-          decisionId: decision.id,
-          folio,
-          constraintId: constraint.id,
-          wbsCode: constraint.wbsCode,
-          costClp: parsed.data.costClp,
-          recoverDays: parsed.data.recoverDays,
-          projectedBenefitClp: simulated.scenario!.projectedBenefitClp ?? '0',
-        },
-      });
-
-      return folio;
+      return { receipt, created: true, title };
     });
 
-    if (parsed.data.status === 'APPROVED') {
+    if (result.created && status === 'APPROVED') {
+      const { title, receipt: { folio: savedFolio } } = result;
       void this.notificationDispatcher
         ?.dispatch({
           ctx,
           tenantId: ctx.tenantId,
           projectId,
-          projectName: simulated.name,
+          projectName: project.name,
           eventType: 'DECISION_APPROVED',
-          whatsappMessage: `✅ *Decisión Aprobada · ${savedFolio}*\nObra: ${simulated.name}\nMedida: ${title}\nCosto autorizado: $${Number(parsed.data.costClp).toLocaleString('es-CL')} CLP · Recupera ${parsed.data.recoverDays} día(s).`,
-          voiceObjective: `Informar que jefatura aprobó la decisión ${savedFolio} en ${simulated.name}: ${title}, recuperando ${parsed.data.recoverDays} días.`,
+          whatsappMessage: `✅ *Decisión Aprobada · ${savedFolio}*\nObra: ${project.name}\nMedida: ${title}\nCosto autorizado: $${Number(parsed.data.costClp).toLocaleString('es-CL')} CLP · Recupera ${parsed.data.recoverDays} día(s).`,
+          voiceObjective: `Informar que jefatura aprobó la decisión ${savedFolio} en ${project.name}: ${title}, recuperando ${parsed.data.recoverDays} días.`,
         })
         .catch(() => undefined);
     }
 
-    return this.getProjectDetail(ctx, projectId);
+    return { ...await this.getProjectDetail(ctx, projectId), receipt: result.receipt };
   }
 }

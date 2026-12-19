@@ -25,6 +25,7 @@ import {
   api,
   clearTokens,
   getAccessToken,
+  subscribeToEvents,
   TENANT_ROLE_TEXT,
   type AuthUser,
   type LiveHseEvent,
@@ -163,12 +164,9 @@ export function App() {
 
     void api.recentHseAlerts().then(setHseAlerts).catch(() => undefined);
 
-    const token = getAccessToken();
-    if (!token) return;
-    const es = new EventSource(`/api/v1/events/stream?token=${encodeURIComponent(token)}`);
-    es.onmessage = (ev) => {
+    return subscribeToEvents((data) => {
       try {
-        const evt = JSON.parse(ev.data) as LiveHseEvent;
+        const evt = JSON.parse(data) as LiveHseEvent;
         window.dispatchEvent(new CustomEvent('destraba:sse-event', { detail: evt }));
         if (evt.type === 'hse_alert') {
           setHseAlerts((prev) => [evt, ...prev.filter((p) => p.id !== evt.id)].slice(0, 5));
@@ -191,8 +189,7 @@ export function App() {
       } catch {
         // ignore malformed SSE event
       }
-    };
-    return () => es.close();
+    });
   }, [userId]);
 
   const handleDismissHse = useCallback(async (id: string) => {

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -14,7 +15,7 @@ import {
   ServiceUnavailableException,
   forwardRef,
 } from '@nestjs/common';
-import { Queue, Worker } from 'bullmq';
+import { Queue, QueueEvents, Worker } from 'bullmq';
 import Redis from 'ioredis';
 import {
   classifyWaMediaMime,
@@ -31,6 +32,7 @@ import {
 } from '@destraba/shared';
 import { EventChannel, type Prisma } from '@destraba/database';
 import { AiService } from '../ai/ai.service';
+import { TransportModes } from '../omnichannel/transport-mode';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
 import { AutomationsService } from '../automations/automations.service';
@@ -39,9 +41,12 @@ import {
   RealtimeEventsService,
   detectBlockerSignal,
   detectHseCritical,
+  reportedDelay,
 } from '../governance/realtime-events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
+
+export class QueueAcceptanceUnknown extends ServiceUnavailableException {}
 
 interface StoredMediaMetadata extends WaMediaMetadata {
   storageKey: string;
@@ -81,9 +86,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private readonly config = getWaConfig();
   private redis: Redis;
   private outboundQueue: Queue<WaOutboundJob>;
+  private outboundEvents: QueueEvents;
   private inboundWorker: Worker<WaInboundJob>;
-  private transportMode: 'real' | 'sim' =
-    process.env.WA_TRANSPORT === 'sim' ? 'sim' : 'real';
+  private readonly modes = new TransportModes(process.env.WA_TRANSPORT);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -116,43 +121,20 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
 
     const isHse = detectHseCritical(text);
 
-    // Resolve target project (explicit or preferred project with BASE plan)
-    let targetProject = params.projectId
+    if (!isHse && !detectBlockerSignal(text)) return { isHseCritical: false };
+    // Unassigned inbox reports must never be routed to an arbitrary tenant project.
+    const targetProject = params.projectId
       ? await this.prisma.project.findFirst({
-          where: { id: params.projectId, tenantId },
+          where: { id: params.projectId, tenantId, status: 'ACTIVE' },
           include: {
             planVersions: {
               where: { kind: { in: ['BASE', 'REVISION'] } },
-              orderBy: { versionNumber: 'desc' },
+              orderBy: { versionNumber: 'desc' }, take: 1,
               include: { tasks: { orderBy: { wbsCode: 'asc' } } },
             },
           },
         })
       : null;
-
-    if (!targetProject) {
-      targetProject =
-        (await this.prisma.project.findFirst({
-          where: { tenantId, code: 'OBRA-CL-2026-01' },
-          include: {
-            planVersions: {
-              where: { kind: { in: ['BASE', 'REVISION'] } },
-              orderBy: { versionNumber: 'desc' },
-              include: { tasks: { orderBy: { wbsCode: 'asc' } } },
-            },
-          },
-        })) ||
-        (await this.prisma.project.findFirst({
-          where: { tenantId },
-          include: {
-            planVersions: {
-              where: { kind: { in: ['BASE', 'REVISION'] } },
-              orderBy: { versionNumber: 'desc' },
-              include: { tasks: { orderBy: { wbsCode: 'asc' } } },
-            },
-          },
-        }));
-    }
 
     if (isHse) {
       const audit = this.governance
@@ -173,7 +155,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         projectId: targetProject?.id ?? null,
         projectName: targetProject?.name,
         type: 'hse_alert',
-        folio: audit?.folio || 'HSE-001',
+        folio: audit?.folio ?? undefined,
         title: `Alerta de Seguridad (HSE) · ${senderName}`,
         detail: text.slice(0, 240),
       });
@@ -193,16 +175,20 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       return { isHseCritical: true };
     }
 
-    if (detectBlockerSignal(text) && targetProject) {
-      const basePlan = targetProject.planVersions.find((v) => v.tasks.length > 0);
-      const targetTask =
-        basePlan?.tasks.find((t) => t.wbsCode === 'G-04' || t.wbsCode === 'B') ||
-        basePlan?.tasks[0];
-
-      if (targetTask) {
-        const slipMatch = text.match(/(\d+)\s*d[ií]a/i);
-        const slipDays = Math.min(10, Math.max(1, Number(slipMatch?.[1] || 2)));
-
+    if (targetProject) {
+      const report = reportedDelay(text, targetProject.planVersions?.[0]?.tasks ?? []);
+      if (!report) {
+        await this.prisma.actionItem.create({
+          data: {
+            tenantId,
+            projectId: targetProject.id,
+            title: `Revisar reporte WhatsApp (${sourceRef}) y confirmar partida y días de atraso: ${text.slice(0, 160)}`,
+            ownerRole: 'Jefe de Obra',
+            dueDate: new Date().toISOString().slice(0, 10),
+          },
+        });
+      } else {
+        const { task: targetTask, slipDays } = report;
         const constraint = await this.prisma.planningConstraint.create({
           data: {
             tenantId,
@@ -241,7 +227,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           projectId: targetProject.id,
           projectName: targetProject.name,
           type: 'constraint_created',
-          folio: audit?.folio || 'OBS-001',
+          folio: audit?.folio ?? undefined,
           title: `Nueva traba detectada vía WhatsApp (${targetTask.wbsCode})`,
           detail: text.slice(0, 200),
         });
@@ -263,13 +249,12 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     return { isHseCritical: false };
   }
 
-  getTransportMode(): 'real' | 'sim' {
-    return this.transportMode;
+  getTransportMode(tenantId: string) {
+    return this.modes.get(tenantId);
   }
 
-  setTransportMode(mode: 'real' | 'sim') {
-    this.transportMode = mode;
-    return { transportMode: this.transportMode };
+  setTransportMode(tenantId: string, mode: unknown) {
+    return this.modes.set(tenantId, mode);
   }
 
   private getMediaRoot() {
@@ -294,6 +279,10 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         removeOnFail: { age: 86400, count: 500 },
       },
     });
+    this.outboundEvents = new QueueEvents(WA_QUEUES.OUTBOUND, { prefix, connection: { url: redisUrl } });
+    this.outboundEvents.on('completed', ({ jobId }) => {
+      void this.recordSentMessage(jobId).catch(() => this.logger.warn('No se pudo guardar el mensaje enviado.'));
+    });
     this.inboundWorker = new Worker<WaInboundJob>(
       WA_QUEUES.INBOUND,
       job => this.handleInbound(job.data),
@@ -303,6 +292,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     const logError = (err: Error) => this.logger.error(`Error de Redis WhatsApp: ${err.message}`);
     this.redis.on('error', logError);
     this.outboundQueue.on('error', logError);
+    this.outboundEvents.on('error', logError);
     this.inboundWorker.on('error', logError);
     this.inboundWorker.on('failed', (_job, err) => {
       this.logger.error(`Error procesando mensaje entrante WA: ${err.message}`);
@@ -311,8 +301,28 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy() {
     await this.inboundWorker?.close();
+    await this.outboundEvents?.close();
     await this.outboundQueue?.close();
     this.redis?.disconnect();
+  }
+
+  private async recordSentMessage(jobId: string) {
+    const job = await this.outboundQueue.getJob(jobId);
+    if (!job || job.name !== 'send-wa') return;
+    const { tenantId, projectId, sessionId, message, to } = job.data;
+    const channel = EventChannel.WHATSAPP_DM;
+    const externalId = `out_${sessionId}_${jobId}`;
+    await this.prisma.siteEvent.upsert({
+      where: { tenantId_channel_externalId: { tenantId, channel, externalId } },
+      update: {},
+      create: {
+        tenantId, projectId, channel, externalId,
+        senderRef: 'Destraba (Saliente)',
+        senderName: `Destraba → +${to}`,
+        rawText: message,
+        extractedJson: { direction: 'outbound', to },
+      },
+    });
   }
 
   private async handleInbound(msg: WaInboundJob) {
@@ -328,7 +338,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     let projectId: string | undefined;
     if (msg.projectCode) {
       const project = await this.prisma.project.findFirst({
-        where: { tenantId, code: msg.projectCode },
+        where: { tenantId, code: msg.projectCode, status: 'ACTIVE' },
         select: { id: true },
       });
       if (!project) throw new Error('La obra configurada para WhatsApp no pertenece a esta constructora.');
@@ -434,17 +444,20 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
-    if (digits) {
+    if (digits && projectId && !msg.isGroup) {
       await this.automationsService
         ?.handleInboundWhatsappReply({
           tenantId,
+          projectId,
+          chatId: msg.from,
+          isGroup: msg.isGroup,
           fromPhone: digits,
           text: rawText,
         })
         .catch(() => false);
     }
 
-    if (savedEvent?.id) {
+    if (savedEvent?.id && projectId) {
       void this.automationsService
         ?.triggerByEvent({
           tenantId,
@@ -520,12 +533,12 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
 
   async getStatus(ctx: AuthUserContext) {
     const configured = ctx.tenantSlug === this.config.tenantSlug;
-    const state = configured ? await this.readStatus() : null;
+    const transportMode = this.getTransportMode(ctx.tenantId);
     const canLink = configured && ctx.tenantRole === 'TENANT_ADMIN';
-    if (this.transportMode === 'sim') {
+    if (configured && transportMode === 'sim') {
       return {
         status: 'CONNECTED' as const,
-        transportMode: this.transportMode,
+        transportMode,
         qrDataUrl: null,
         info: { pushname: 'Destraba (Simulador LLM)', phone: 'simulado' },
         updatedAt: new Date().toISOString(),
@@ -533,9 +546,10 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         canSend: this.canSend(ctx),
       };
     }
+    const state = configured ? await this.readStatus() : null;
     return {
       status: configured ? state?.status ?? 'OFFLINE' : 'NOT_CONFIGURED',
-      transportMode: this.transportMode,
+      transportMode,
       qrDataUrl: canLink && state?.status === 'QR_READY' ? state.qrDataUrl : null,
       info: state?.status === 'CONNECTED' && this.canSend(ctx) ? state.info : null,
       updatedAt: state?.updatedAt ?? null,
@@ -547,24 +561,25 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   async sendMessage(
     ctx: AuthUserContext,
     input: unknown,
-    opts?: { skipOperationalSignals?: boolean },
+    opts?: { skipOperationalSignals?: boolean; forceSim?: boolean },
   ) {
     if (!this.canSend(ctx)) throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
+    const transportMode = this.modes.forRequest(ctx.tenantId, input, opts?.forceSim);
     const parsed = WaSendSchema.safeParse(input);
     if (!parsed.success) {
       throw new BadRequestException('Ingresa un número con código de país y un mensaje de hasta 2000 caracteres.');
     }
     const { to, message, projectId } = parsed.data;
     if (projectId && !await this.prisma.project.findFirst({
-      where: { id: projectId, tenantId: ctx.tenantId },
+      where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
       select: { id: true },
     })) {
       throw new BadRequestException('La obra no pertenece a tu constructora.');
     }
 
     // Channel-agnostic LLM Role Simulator transport (saves identical SiteEvent inbound reply)
-    if (this.transportMode === 'sim') {
-      const simJobId = `sim_${Date.now()}`;
+    if (transportMode === 'sim') {
+      const simJobId = `sim_out_${randomUUID()}`;
       const simReply = this.roleSimulator
         ? await this.roleSimulator.simulateWhatsappReply({
             tenantId: ctx.tenantId,
@@ -582,23 +597,19 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       const outIsHse = detectHseCritical(message);
       const inIsHse = detectHseCritical(simReply.replyText);
 
-      await this.prisma.siteEvent.create({
-        data: {
+      await this.prisma.siteEvent.createMany({
+        data: [{
           tenantId: ctx.tenantId,
           projectId: projectId ?? null,
           channel: EventChannel.WHATSAPP_DM,
-          externalId: `sim_out_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          externalId: simJobId,
           senderRef: 'Destraba (Saliente)',
           senderName: `Destraba → ${simReply.senderName}`,
           rawText: message,
           isHseCritical: outIsHse,
           capturedAt: now,
-          extractedJson: { simulated: true, direction: 'outbound', to },
-        },
-      });
-
-      await this.prisma.siteEvent.create({
-        data: {
+          extractedJson: { simulated: true, direction: 'outbound', to, requestedByUserId: ctx.userId },
+        }, {
           tenantId: ctx.tenantId,
           projectId: projectId ?? null,
           channel: EventChannel.WHATSAPP_DM,
@@ -609,35 +620,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           isHseCritical: inIsHse,
           capturedAt: new Date(now.getTime() + 1000),
           extractedJson: { simulated: true, direction: 'inbound', usedLlm: simReply.usedLlm },
-        },
+        }],
       });
-
-      // Evaluate HSE priority & operational blocker signals immediately (real-time SSE + Postgres constraint)
-      if (!opts?.skipOperationalSignals) {
-        const outIsBlocker = detectBlockerSignal(message);
-        const signalText = outIsHse || outIsBlocker ? message : simReply.replyText;
-        const signalSender = outIsHse || outIsBlocker ? ctx.fullName : simReply.senderName;
-        await this.evaluateOperationalSignal({
-          tenantId: ctx.tenantId,
-          projectId: projectId ?? null,
-          senderName: signalSender,
-          text: signalText,
-          sourceRef: `WA-${simJobId.slice(-6)}`,
-          actorEmail: ctx.email,
-        });
-      }
-
-      await this.prisma.auditLog.create({
-        data: {
-          tenantId: ctx.tenantId,
-          projectId,
-          actorUserId: ctx.userId,
-          actorEmail: ctx.email,
-          action: 'WA_MESSAGE_SIMULATED',
-          payloadJson: { to, jobId: simJobId, replyFrom: simReply.senderName },
-        },
-      }).catch(() => undefined);
-
+      // Simulations never write live schedule constraints or notify operational recipients.
       return {
         queued: true,
         jobId: simJobId,
@@ -658,27 +643,33 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       sessionId: state.sessionId,
       requestedByUserId: ctx.userId,
     }).catch(() => {
-      throw new ServiceUnavailableException('No se pudo confirmar el envío a la cola de WhatsApp.');
+      throw new QueueAcceptanceUnknown('No se pudo confirmar el envío a la cola de WhatsApp.');
     });
 
     // The worker can already have sent the message. Never invite a retry on an audit failure.
-    await this.prisma.auditLog.create({
-      data: {
-        tenantId: ctx.tenantId,
-        projectId,
-        actorUserId: ctx.userId,
-        actorEmail: ctx.email,
-        action: 'WA_MESSAGE_QUEUED',
-        payloadJson: { to, jobId: job.id },
-      },
+    await this.governance?.appendAuditEntry(this.prisma, {
+      tenantId: ctx.tenantId,
+      projectId,
+      actorUserId: ctx.userId,
+      actorEmail: ctx.email,
+      action: 'WA_MESSAGE_QUEUED',
+      payload: { to, jobId: job.id },
     }).catch(() => this.logger.error(`No se pudo auditar el envío WA ${job.id}.`));
 
-    return { queued: true, jobId: job.id };
+    return { queued: true, jobId: job.id! };
   }
 
   async getSendStatus(ctx: AuthUserContext, jobId: string) {
     if (!this.canSend(ctx)) throw new ForbiddenException();
     if (jobId.startsWith('sim_')) {
+      const event = await this.prisma.siteEvent.findFirst({
+        where: {
+          tenantId: ctx.tenantId, channel: EventChannel.WHATSAPP_DM, externalId: jobId,
+          extractedJson: { path: ['requestedByUserId'], equals: ctx.userId },
+        },
+        select: { id: true },
+      });
+      if (!event) throw new NotFoundException('Envío de WhatsApp no encontrado.');
       return { status: 'SENT' as const };
     }
     const job = /^\d+$/.test(jobId) ? await this.outboundQueue.getJob(jobId) : null;
@@ -686,24 +677,36 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Envío de WhatsApp no encontrado.');
     }
     const state = await job.getState();
-    return { status: state === 'completed' ? 'SENT' : state === 'failed' ? 'FAILED' : 'PENDING' };
+    return { status: state === 'completed' ? 'SENT' : state === 'failed' ? 'FAILED' : 'PENDING' } as const;
+  }
+
+  async waitForSend(ctx: AuthUserContext, jobId: string, timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      const result = await this.getSendStatus(ctx, jobId);
+      if (result.status !== 'PENDING' || Date.now() >= deadline) return result;
+      await delay(250);
+    }
   }
 
   async listMessages(ctx: AuthUserContext) {
+    const simulated = this.getTransportMode(ctx.tenantId) === 'sim';
     const rows = await this.prisma.siteEvent.findMany({
       where: {
         tenantId: ctx.tenantId,
         projectId: ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined,
         channel: { in: [EventChannel.WHATSAPP_DM, EventChannel.WHATSAPP_GROUP] },
+        ...(simulated
+          ? { externalId: { startsWith: 'sim\\_' } }
+          : { OR: [{ externalId: null }, { NOT: { externalId: { startsWith: 'sim\\_' } } }] }),
       },
       orderBy: { capturedAt: 'desc' },
       take: 30,
     });
     if (!Array.isArray(rows)) return rows;
-    const filtered =
-      this.transportMode === 'sim'
-        ? rows.filter((row) => Boolean((row.extractedJson as { simulated?: boolean } | null)?.simulated))
-        : rows;
+    const filtered = rows.filter(row =>
+      Boolean((row.extractedJson as { simulated?: boolean } | null)?.simulated) === simulated,
+    );
     return filtered.map((row) => {
       const extracted = row.extractedJson as { chatId?: string; chatName?: string; media?: StoredMediaMetadata } | null;
       if (!extracted?.media) return row;

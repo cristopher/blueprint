@@ -15,7 +15,12 @@ async function run() {
   const ctx = { ...scope, actorId: admin.id, permissions: ['plan.read','plan.publish'] };
   const foreign = await prisma.budgetAccount.findFirstOrThrow({ where: { projectId: south.id } });
   await assert.rejects(async () => scoped.ganttTask.count(), /contexto/);
+  const counter = id => scoped.auditCounter.upsert({
+    where: { id }, create: { id, sequence: 1 }, update: { sequence: { increment: 1 } },
+  });
   await inProject(ctx, async () => {
+    await assert.rejects(async () => counter('project/' + south.id), /fuera/);
+    await assert.rejects(async () => counter('project/' + north.id + '/DEC'), /fuera/);
     assert.equal(await scoped.budgetAccount.findUnique({ where: { id: foreign.id } }), null);
     assert.equal((await scoped.budgetAccount.findMany({ where: { OR: [{ projectId: south.id }] } })).length, 0);
     assert.equal((await scoped.budgetAccount.aggregate({ _count: true }))._count, 7);
@@ -33,6 +38,7 @@ async function run() {
     await assert.rejects(async () => scoped.ganttTask.deleteMany(), /permitida/);
   });
   await inProject({ ...ctx, permissions:['plan.read'] }, async () => {
+    await assert.rejects(async () => counter('project/' + north.id), /permitida/);
     await assert.rejects(async () => scoped.auditLog.create({ data: { action:'DEMO' } }), /permitida/);
   });
   const beta = await prisma.resourceItem.findFirstOrThrow({ where: scope });

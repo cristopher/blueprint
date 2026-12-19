@@ -178,8 +178,10 @@ export function ContactsPanel({
     currentUser.tenantRole === 'TENANT_ADMIN' ||
     currentUser.tenantRole === 'OPERATIONS_MANAGER';
 
-  const canWriteAny =
-    canWriteGlobal || currentUser.projectRoles.some((r) => r.role !== 'AUDITOR_ITO');
+  const canWrite = (id?: string | null) => canWriteGlobal ||
+    currentUser.projectRoles.some(r => r.projectId === id && r.role !== 'AUDITOR_ITO');
+  const writableProjects = projects.filter(p => canWrite(p.id));
+  const canWriteAny = canWriteGlobal || writableProjects.length > 0;
 
   const loadContacts = useCallback(async () => {
     setLoading(true);
@@ -288,12 +290,13 @@ export function ContactsPanel({
     setForm({
       ...EMPTY_FORM,
       contactType: selectedType || 'SUPPLIER',
-      projectId: canWriteGlobal ? selectedProjectId || '' : projects[0]?.id || '',
+      projectId: canWrite(selectedProjectId) ? selectedProjectId || '' : writableProjects[0]?.id || '',
     });
     setDrawerMode('form');
   }
 
   function openEditForm(item: ExternalContactItem) {
+    if (!canWrite(item.projectId)) return;
     setActiveContact(item);
     setForm({
       projectId: item.projectId || '',
@@ -335,7 +338,7 @@ export function ContactsPanel({
 
     try {
       if (activeContact) {
-        await api.updateContact(activeContact.id, payload);
+        setActiveContact(await api.updateContact(activeContact.id, payload));
         setNotice(`Contacto "${payload.name}" actualizado.`);
         await loadContacts();
         setDrawerMode('profile');
@@ -353,6 +356,7 @@ export function ContactsPanel({
   }
 
   async function handleRemove(item: ExternalContactItem) {
+    if (!canWrite(item.projectId)) return;
     if (!window.confirm(`¿Quitar a "${item.name}" de tus contactos?`)) return;
     try {
       await api.deleteContact(item.id);
@@ -707,7 +711,7 @@ export function ContactsPanel({
                               {getShortTypeLabel(c.contactType)}
                             </span>
 
-                            {canWriteAny ? (
+                            {canWrite(c.projectId) ? (
                               <div className="hidden group-hover:inline-flex items-center gap-1">
                                 <button
                                   type="button"
@@ -773,7 +777,7 @@ export function ContactsPanel({
                     Volver
                   </button>
 
-                  {canWriteAny && (
+                  {canWrite(activeContact.projectId) && (
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -1148,7 +1152,7 @@ export function ContactsPanel({
                           ...(canWriteGlobal
                             ? [{ value: '', label: 'Todas las obras' }]
                             : []),
-                          ...projects.map((p) => ({
+                          ...writableProjects.map((p) => ({
                             value: p.id,
                             label: `${p.name} (${p.code})`,
                           })),

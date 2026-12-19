@@ -24,6 +24,7 @@ export class VoiceController {
 
   @Get('status')
   @UseGuards(JwtAuthGuard)
+  @Header('Cache-Control', 'no-store')
   status(@CurrentUser() user: AuthUserContext) {
     return this.voiceService.getStatus(user);
   }
@@ -31,8 +32,8 @@ export class VoiceController {
   @Post('mode')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @RequireTenantRoles('TENANT_ADMIN')
-  setMode(@Body('mode') mode: 'real' | 'sim') {
-    return this.voiceService.setTransportMode(mode === 'sim' ? 'sim' : 'real');
+  setMode(@CurrentUser() user: AuthUserContext, @Body('mode') mode: unknown) {
+    return this.voiceService.setTransportMode(user.tenantId, mode);
   }
 
   @Post('call')
@@ -53,7 +54,7 @@ export class VoiceController {
     if (!this.voiceService.verifyTwilioWebhook(req)) {
       throw new ForbiddenException('Firma de webhook Twilio inválida.');
     }
-    return this.voiceService.buildIncomingTwiml(req.headers.host, contextId);
+    return this.voiceService.acceptWebhook(req, contextId);
   }
 
   @All('twiml')
@@ -62,6 +63,6 @@ export class VoiceController {
     if (!this.voiceService.verifyTwilioWebhook(req)) {
       throw new ForbiddenException('Firma de webhook Twilio inválida.');
     }
-    return this.voiceService.buildIncomingTwiml(req.headers.host, contextId);
+    return this.voiceService.acceptWebhook(req, contextId);
   }
 }

@@ -1,7 +1,12 @@
+import { randomUUID } from 'node:crypto';
+import { sessionAllowed } from '../auth/demo-session';
 import { snapshot } from '@destraba/database';
 import { toPlan } from '../planning/projection';
 import {
   BadRequestException,
+  ConflictException,
+  OnModuleDestroy,
+  OnModuleInit,
   ForbiddenException,
   Inject,
   Injectable,
@@ -10,15 +15,19 @@ import {
   Optional,
   forwardRef,
 } from '@nestjs/common';
-import type { Prisma } from '@destraba/database';
+import type { AgentMission, Prisma } from '@destraba/database';
 import {
   AUTOMATION_ACTIONS,
   AUTOMATION_CONDITIONS,
   AUTOMATION_TRIGGERS,
   CONTACT_TYPE_LABELS,
   MISSION_CHANNEL_LABELS,
+  ContactTypes,
   MissionChannels,
   PROJECT_ROLE_LABELS,
+  ProjectRoles,
+  evaluateWorkingHoursWindow,
+  previewActionStep,
   STARTER_AUTOMATION_TEMPLATES,
   TEMPLATE_VARIABLES_HELP,
   evaluateAutomationPipeline,
@@ -44,7 +53,7 @@ import { RealtimeEventsService } from '../governance/realtime-events.service';
 import { EmailChannelService } from '../omnichannel/email-channel.service';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { VoiceService } from '../voice/voice.service';
-import { WhatsappService } from '../whatsapp/whatsapp.service';
+import { QueueAcceptanceUnknown, WhatsappService } from '../whatsapp/whatsapp.service';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import { validationError } from '../common/validation';
 import type { AuthUserContext } from '../common/tenant-context';
@@ -76,6 +85,16 @@ const ConditionSchema = z.object({
   params: z.record(z.unknown()).default({}),
 });
 
+const MissionParamsSchema = z.object({
+  targetMode: z.enum(['PO_SUPPLIER_MATCH', 'SPECIFIC_CONTACT', 'PROJECT_ROLE', 'CONTACT_BY_TYPE']).optional(),
+  contactType: z.enum(ContactTypes).optional(),
+  projectRole: z.enum(ProjectRoles).optional(),
+  channelLadder: z.array(z.enum(MissionChannels)).min(1).max(MissionChannels.length)
+    .refine(channels => new Set(channels).size === channels.length, 'No repitas canales.').optional(),
+  slaMinutes: z.number().int().min(5).max(720).optional(),
+}).refine(p => p.targetMode !== 'PROJECT_ROLE' || p.projectRole,
+  'Selecciona el cargo interno de obra.');
+
 const ActionSchema = z.object({
   id: z.string().trim().min(1),
   type: z.enum([
@@ -87,13 +106,22 @@ const ActionSchema = z.object({
     'RECORD_AUDIT_FOLIO',
   ]),
   params: z.record(z.unknown()).default({}),
+}).superRefine((action, ctx) => {
+  const schema = action.type === 'AGENTIC_CONTACT_MISSION' ? MissionParamsSchema
+    : action.type === 'NOTIFY_INTERNAL_ROLE' ? z.object({
+      projectRole: z.enum(ProjectRoles), channel: z.enum(['WHATSAPP', 'CALL']).optional(),
+    }) : undefined;
+  const result = schema?.safeParse(action.params);
+  if (result && !result.success) {
+    for (const issue of result.error.issues) ctx.addIssue({ ...issue, path: ['params', ...issue.path] });
+  }
 });
 
 const CreateRuleSchema = z.object({
   projectId: z.string().trim().nullable().optional(),
   name: z.string().trim().min(3, 'Ingresa un nombre descriptivo para la regla').max(140),
   description: z.string().trim().max(400).nullable().optional(),
-  enabled: z.boolean().default(true),
+  enabled: z.boolean().default(false),
   respectWorkingHours: z.boolean().default(true),
   trigger: TriggerSchema,
   conditions: z.array(ConditionSchema).max(10).default([]),
@@ -134,14 +162,42 @@ function addDaysIso(days: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+const RETRY_INTERVAL_MS = 15_000;
+const activeStatuses = ['IN_PROGRESS', 'WAITING_REPLY', 'PROCESSING'];
+interface Recipient {
+  contactId?: string;
+  userId?: string;
+  role?: ProjectRole;
+  name: string;
+  company?: string;
+  roleOrTypeLabel: string;
+  phone?: string;
+  email?: string;
+}
+interface ChannelResult {
+  summary: string;
+  simulated: boolean;
+  reply?: string;
+  pending?: boolean;
+  providerJobId?: string;
+}
+
+function forRecipient(item: SiteWorkingItem, recipient: Recipient): SiteWorkingItem {
+  return {
+    ...item,
+    matchedContactName: recipient.name,
+    vars: recipient.contactId
+      ? { ...item.vars, proveedor: recipient.company || recipient.name }
+      : item.vars,
+  };
+}
+
 function normalizeDigits(phone?: string | null): string {
-  return String(phone || '')
-    .replace(/[^\d]/g, '')
-    .slice(-8);
+  return String(phone || '').split('@')[0].replace(/\D/g, '');
 }
 
 @Injectable()
-export class AutomationsService {
+export class AutomationsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AutomationsService.name);
 
   constructor(
@@ -187,15 +243,17 @@ export class AutomationsService {
 
   private async resolveSystemContext(
     tenantId: string,
-    explicitCtx?: AuthUserContext,
+    userId?: string,
   ): Promise<AuthUserContext | null> {
-    if (explicitCtx) return explicitCtx;
     const admin = await this.prisma.user.findFirst({
-      where: { tenantId, isActive: true },
+      where: {
+        tenantId, isActive: true, tenant: { status: 'ACTIVE' },
+        ...(userId ? { id: userId } : { membership: { role: 'TENANT_ADMIN' } }),
+      },
       orderBy: { createdAt: 'asc' },
-      include: { tenant: true, membership: true, projectRoles: true },
+      include: { tenant: true, membership: true, projectRoles: { where: { project: { status: 'ACTIVE' } } } },
     });
-    if (!admin?.membership) return null;
+    if (!admin?.membership || !sessionAllowed(admin)) return null;
     return {
       userId: admin.id,
       tenantId: admin.tenantId,
@@ -216,23 +274,22 @@ export class AutomationsService {
     const count = await this.prisma.automationRule.count({ where: { tenantId } });
     if (count > 0) return;
 
-    for (const tpl of STARTER_AUTOMATION_TEMPLATES) {
-      await this.prisma.automationRule.create({
-        data: {
-          tenantId,
-          projectId: null,
-          name: tpl.name,
-          description: tpl.description,
-          enabled: true,
-          isStarter: true,
-          starterKey: tpl.key,
-          respectWorkingHours: tpl.respectWorkingHours,
-          triggerJson: tpl.trigger as unknown as Prisma.InputJsonValue,
-          conditionsJson: tpl.conditions as unknown as Prisma.InputJsonValue,
-          actionsJson: tpl.actions as unknown as Prisma.InputJsonValue,
-        },
-      });
-    }
+    await this.prisma.automationRule.createMany({
+      skipDuplicates: true,
+      data: STARTER_AUTOMATION_TEMPLATES.map(tpl => ({
+        tenantId,
+        projectId: null,
+        name: tpl.name,
+        description: tpl.description,
+        enabled: false,
+        isStarter: true,
+        starterKey: tpl.key,
+        respectWorkingHours: tpl.respectWorkingHours,
+        triggerJson: tpl.trigger as unknown as Prisma.InputJsonValue,
+        conditionsJson: tpl.conditions as unknown as Prisma.InputJsonValue,
+        actionsJson: tpl.actions as unknown as Prisma.InputJsonValue,
+      })),
+    });
   }
 
   private mapRuleRow(row: {
@@ -319,6 +376,7 @@ export class AutomationsService {
         ? parsed.data.projectId
         : null;
     this.ensureCanWrite(ctx, projectId);
+    await this.requireProject(ctx, projectId);
 
     const created = await this.prisma.automationRule.create({
       data: {
@@ -373,12 +431,18 @@ export class AutomationsService {
           : null
         : existing.projectId;
 
+    this.ensureCanWrite(ctx, existing.projectId);
     this.ensureCanWrite(ctx, nextProjectId);
+    await this.requireProject(ctx, nextProjectId);
 
     const updated = await this.prisma.automationRule.update({
-      where: { id: existing.id },
+      where: { id: existing.id, tenantId: ctx.tenantId, projectId: existing.projectId },
       data: {
         projectId: nextProjectId,
+        runs: { updateMany: {
+          where: { status: 'DEFERRED_HOURS' },
+          data: { status: 'CANCELLED', nextRetryAt: null, summary: 'Se modificó la regla.' },
+        } },
         ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
         ...(parsed.data.description !== undefined
           ? { description: parsed.data.description || null }
@@ -427,7 +491,14 @@ export class AutomationsService {
 
     this.ensureCanWrite(ctx, existing.projectId);
 
-    await this.prisma.automationRule.delete({ where: { id: existing.id } });
+    await this.prisma.$transaction(async tx => {
+      const where = { tenantId: ctx.tenantId, ruleId: id };
+      if (await tx.agentMission.count({ where: { ...where, status: { in: activeStatuses } } })) {
+        throw new ConflictException('Cierra las gestiones pendientes antes de eliminar la regla.');
+      }
+      await tx.agentMission.updateMany({ where, data: { ruleId: null, runId: null } });
+      await tx.automationRule.delete({ where: { id, tenantId: ctx.tenantId, projectId: existing.projectId } });
+    });
 
     await this.governance
       .appendAuditEntry(this.prisma, {
@@ -444,9 +515,15 @@ export class AutomationsService {
     return { ok: true };
   }
 
-  async buildWorkingItems(params: {
+  private async requireProject(ctx: AuthUserContext, id: string | null) {
+    if (id && !await this.prisma.project.findFirst({
+      where: { tenantId: ctx.tenantId, id, status: 'ACTIVE' }, select: { id: true },
+    })) throw new NotFoundException('Obra no disponible.');
+  }
+
+  private async buildWorkingItems(params: {
     tenantId: string;
-    projectId?: string | null;
+    projectId: string;
     scopedEntityIds?: string[];
   }): Promise<{
     items: SiteWorkingItem[];
@@ -455,7 +532,7 @@ export class AutomationsService {
     const projects = await this.prisma.project.findMany({
       where: {
         tenantId: params.tenantId,
-        ...(params.projectId ? { id: params.projectId } : {}),
+        id: params.projectId, status: 'ACTIVE',
       },
       include: {
         budgetAccounts: true,
@@ -483,12 +560,23 @@ export class AutomationsService {
           orderBy: { createdAt: 'desc' },
         },
         siteEvents: {
+          where: {
+            ...(params.scopedEntityIds ? { id: { in: params.scopedEntityIds } } : {}),
+            OR: [{ externalId: null }, {
+              NOT: [
+                { externalId: { startsWith: 'sim\\_' } },
+                { externalId: { startsWith: 'out\\_' } },
+                { externalId: { startsWith: 'mail\\_' } },
+              ],
+            }],
+          },
           orderBy: { createdAt: 'desc' },
           take: 15,
         },
       },
     });
 
+    if (!projects.length) throw new NotFoundException('Obra no disponible.');
     const items: SiteWorkingItem[] = [];
     const nowMs = Date.now();
 
@@ -672,6 +760,8 @@ export class AutomationsService {
 
       // 3) Inbound Site Events (excluding outbound system messages)
       for (const ev of proj.siteEvents) {
+        const meta = ev.extractedJson as { simulated?: boolean; direction?: string } | null;
+        if (meta?.simulated || meta?.direction === 'outbound' || /^(sim_|out_)/.test(ev.externalId || '')) continue;
         if (ev.senderName?.includes('Correo saliente')) continue;
         if (ev.rawText.includes('Alerta Preventiva Destraba')) continue;
 
@@ -782,7 +872,7 @@ export class AutomationsService {
     }
 
     const filteredItems =
-      params.scopedEntityIds && params.scopedEntityIds.length > 0
+      params.scopedEntityIds
         ? items.filter((i) => params.scopedEntityIds!.includes(i.entityId))
         : items;
 
@@ -793,34 +883,92 @@ export class AutomationsService {
     return { items: filteredItems, primaryWorkingHours };
   }
 
+  async preview(ctx: AuthUserContext, rawBody: unknown) {
+    const wrapped = z.object({
+      rule: CreateRuleSchema,
+      projectId: z.string().trim().optional(),
+      ignoreWorkingHours: z.boolean().default(false),
+    }).safeParse(rawBody && typeof rawBody === 'object' && 'rule' in rawBody
+      ? rawBody : { rule: rawBody });
+    if (!wrapped.success) throw validationError(wrapped.error);
+    const { rule, projectId, ignoreWorkingHours } = wrapped.data;
+    return this.executeScoped(ctx, { ...rule, id: '' }, {
+      projectId, dryRun: true, ignoreWorkingHours, autoSimulateReply: false,
+    });
+  }
+
   async runRule(ctx: AuthUserContext, ruleId: string, rawBody: unknown) {
     const parsed = RunRuleSchema.safeParse(rawBody ?? {});
-    if (!parsed.success) {
-      throw validationError(parsed.error);
-    }
-
+    if (!parsed.success) throw validationError(parsed.error);
     const row = await this.prisma.automationRule.findFirst({
       where: { id: ruleId, tenantId: ctx.tenantId },
-      include: { project: { select: { id: true, name: true, code: true } } },
     });
-    if (!row) {
-      throw new NotFoundException('Regla no encontrada.');
-    }
+    if (!row) throw new NotFoundException('Regla no encontrada.');
+    return this.executeScoped(ctx, this.mapRuleRow(row), parsed.data);
+  }
 
-    const effectiveProjectId = parsed.data.projectId || row.projectId || undefined;
-    if (effectiveProjectId) {
-      authorizeProjectAccess(ctx, effectiveProjectId, parsed.data.dryRun ? 'read' : 'write');
+  private async executeScoped(
+    ctx: AuthUserContext,
+    rule: AutomationRuleDefinition,
+    options: z.infer<typeof RunRuleSchema>,
+  ) {
+    const { dryRun, autoSimulateReply } = options;
+    if (rule.projectId) authorizeProjectAccess(ctx, rule.projectId, dryRun ? 'read' : 'write');
+    if (rule.projectId && options.projectId && rule.projectId !== options.projectId) {
+      throw new BadRequestException('La obra no coincide con el alcance de la regla.');
     }
-
-    return this.executeRuleInternal({
-      ctx,
-      ruleRow: row,
-      dryRun: parsed.data.dryRun,
-      projectId: effectiveProjectId,
-      triggerSource: 'MANUAL',
-      ignoreWorkingHours: parsed.data.ignoreWorkingHours,
-      autoSimulateReply: parsed.data.autoSimulateReply,
+    const projectId = rule.projectId || options.projectId;
+    if (projectId) authorizeProjectAccess(ctx, projectId, dryRun ? 'read' : 'write');
+    if (!dryRun) {
+      this.ensureCanWrite(ctx, projectId);
+      if (!rule.enabled) throw new BadRequestException('Activa la regla antes de ejecutarla.');
+    }
+    const projects = await this.prisma.project.findMany({
+      where: {
+        tenantId: ctx.tenantId, status: 'ACTIVE',
+        ...(projectId ? { id: projectId } : ctx.tenantRole === 'MEMBER'
+          ? { id: { in: ctx.projectRoles.map(r => r.projectId) } } : {}),
+      },
+      select: { id: true },
     });
+    if (!projects.length) throw new ForbiddenException('No hay obras disponibles para la regla.');
+    // Evaluate and persist each project separately. Never put another site's
+    // traces in a project history row or reuse a neighbouring site's calendar.
+    const runs: Array<Awaited<ReturnType<AutomationsService['executeRuleInternal']>>> = [];
+    for (const project of projects) {
+      runs.push(await this.executeRuleInternal({
+        ctx, rule, dryRun, projectId: project.id, triggerSource: 'MANUAL',
+        ignoreWorkingHours: dryRun && options.ignoreWorkingHours, autoSimulateReply,
+      }));
+    }
+    const [first] = runs;
+    if (runs.length === 1) return first;
+    const total = (key: 'itemsEvaluated' | 'itemsMatched' | 'missionsCreated') =>
+      runs.reduce((sum, r) => sum + r[key], 0);
+    const deferred = runs.filter(r => r.deferredByWorkingHours).length;
+    return {
+      ...first,
+      itemsEvaluated: total('itemsEvaluated'),
+      itemsMatched: total('itemsMatched'),
+      missionsCreated: total('missionsCreated'),
+      deferredByWorkingHours: deferred > 0,
+      bypassedWorkingHoursForHse: runs.some(r => r.bypassedWorkingHoursForHse),
+      status: runs.every(r => r.status === first.status) ? first.status : 'PARTIAL',
+      workingHoursReason: runs.map(r => r.workingHoursReason).join(' · '),
+      summary: runs.map(r => r.summary).join(' · '),
+      traces: first.traces.map((trace, index) => {
+        const steps = runs.map(r => r.traces[index]);
+        return {
+          ...trace,
+          countBefore: steps.reduce((sum, step) => sum + step.countBefore, 0),
+          countAfter: steps.reduce((sum, step) => sum + step.countAfter, 0),
+          passed: steps.some(step => step.passed),
+          detail: steps.map(step => step.detail).join(' · '),
+          sampleItems: steps.flatMap(step => step.sampleItems).slice(0, 4),
+          simulatedPreviews: steps.flatMap(step => step.simulatedPreviews || []).slice(0, 3),
+        };
+      }),
+    };
   }
 
   async triggerByEvent(params: {
@@ -830,306 +978,224 @@ export class AutomationsService {
     scopedEntityIds?: string[];
     ctx?: AuthUserContext;
   }) {
-    await this.ensureStarterRules(params.tenantId);
-
-    const authCtx = await this.resolveSystemContext(params.tenantId, params.ctx);
-    if (!authCtx) return [];
-
+    const { tenantId, projectId, scopedEntityIds } = params;
+    if (!projectId || !scopedEntityIds?.length) return [];
+    const ctx = await this.resolveSystemContext(tenantId, params.ctx?.userId);
+    if (!ctx) return [];
+    authorizeProjectAccess(ctx, projectId, 'write');
     const rules = await this.prisma.automationRule.findMany({
-      where: {
-        tenantId: params.tenantId,
-        enabled: true,
-        ...(params.projectId
-          ? { OR: [{ projectId: params.projectId }, { projectId: null }] }
-          : {}),
-      },
-      include: { project: { select: { id: true, name: true, code: true } } },
+      where: { tenantId, enabled: true, OR: [{ projectId }, { projectId: null }] },
     });
-
-    const matchingRules = rules.filter((r) => {
-      const trg = r.triggerJson as AutomationTriggerConfig | null;
-      return trg?.type === params.triggerType;
-    });
-
     const results = [];
-    for (const ruleRow of matchingRules) {
-      const res = await this.executeRuleInternal({
-        ctx: authCtx,
-        ruleRow,
-        dryRun: false,
-        projectId: params.projectId || ruleRow.projectId || undefined,
-        triggerSource: 'EVENT',
-        ignoreWorkingHours: false,
-        autoSimulateReply: false,
-        scopedEntityIds: params.scopedEntityIds,
-      }).catch((err) => {
-        this.logger.warn(`Error ejecutando regla automática ${ruleRow.id}: ${String(err)}`);
-        return null;
-      });
-      if (res) results.push(res);
+    for (const row of rules) {
+      const rule = this.mapRuleRow(row);
+      if (rule.trigger.type !== params.triggerType) continue;
+      try {
+        results.push(await this.executeRuleInternal({
+          ctx, rule, projectId, scopedEntityIds, dryRun: false,
+          triggerSource: 'EVENT', ignoreWorkingHours: false, autoSimulateReply: false,
+        }));
+      } catch {
+        this.logger.warn(`Falló la regla automática ${rule.id}.`);
+      }
     }
-
     return results;
   }
 
   private async executeRuleInternal(params: {
     ctx: AuthUserContext;
-    ruleRow: {
-      id: string;
-      tenantId: string;
-      projectId: string | null;
-      name: string;
-      description: string | null;
-      enabled: boolean;
-      respectWorkingHours: boolean;
-      triggerJson: unknown;
-      conditionsJson: unknown;
-      actionsJson: unknown;
-    };
+    rule: AutomationRuleDefinition;
     dryRun: boolean;
-    projectId?: string;
+    projectId: string;
     triggerSource: 'MANUAL' | 'EVENT';
     ignoreWorkingHours: boolean;
     autoSimulateReply: boolean;
     scopedEntityIds?: string[];
+    deferredRunId?: string;
   }) {
-    const { ctx, ruleRow, dryRun } = params;
-    const ruleDef: AutomationRuleDefinition = {
-      id: ruleRow.id,
-      name: ruleRow.name,
-      description: ruleRow.description,
-      enabled: ruleRow.enabled,
-      respectWorkingHours: params.ignoreWorkingHours ? false : ruleRow.respectWorkingHours,
-      projectId: params.projectId || ruleRow.projectId,
-      trigger: ruleRow.triggerJson as AutomationTriggerConfig,
-      conditions: (Array.isArray(ruleRow.conditionsJson)
-        ? ruleRow.conditionsJson
-        : []) as AutomationConditionStep[],
-      actions: (Array.isArray(ruleRow.actionsJson)
-        ? ruleRow.actionsJson
-        : []) as AutomationActionStep[],
-    };
-
+    const { ctx, rule, dryRun, projectId, autoSimulateReply } = params;
+    authorizeProjectAccess(ctx, projectId, dryRun ? 'read' : 'write');
+    if (rule.projectId && projectId !== rule.projectId) throw new ForbiddenException();
     const { items, primaryWorkingHours } = await this.buildWorkingItems({
-      tenantId: ctx.tenantId,
-      projectId: params.projectId || ruleRow.projectId,
-      scopedEntityIds: params.scopedEntityIds,
+      tenantId: ctx.tenantId, projectId, scopedEntityIds: params.scopedEntityIds,
     });
-
-    const evalRes = evaluateAutomationPipeline({
-      rule: ruleDef,
-      candidateItems: items,
-      projectWorkingHours: primaryWorkingHours,
+    const evaluation = evaluateAutomationPipeline({
+      rule: { ...rule, respectWorkingHours: rule.respectWorkingHours && !params.ignoreWorkingHours },
+      candidateItems: items, projectWorkingHours: primaryWorkingHours,
     });
+    const { matchedItems, traces, deferredByWorkingHours } = evaluation;
+    // Only preview the same recipients that will actually receive each step.
+    const recipients = new Map<AutomationActionStep, Array<Recipient | null>>();
+    // Manual runs retain their three-record safety limit. An event carries a
+    // bounded set of new records which must all be handled, including retries.
+    const targets = params.triggerSource === 'EVENT' ? matchedItems : matchedItems.slice(0, 3);
+    for (const action of rule.actions) {
+      if (!['AGENTIC_CONTACT_MISSION', 'NOTIFY_INTERNAL_ROLE'].includes(action.type)) continue;
+      const resolved = await Promise.all(targets.slice(0, 3).map(item => this.resolveActionRecipient(
+        ctx.tenantId, item, action,
+      )));
+      recipients.set(action, resolved);
+      const trace = traces.find(t => t.stepKind === 'ACTION' && t.stepId === action.id);
+      if (trace) {
+        trace.simulatedPreviews = targets.slice(0, 3).map((item, idx) => {
+          const recipient = resolved[idx];
+          if (!recipient) return 'Sin destinatario activo y verificable. No se enviará.';
+          return previewActionStep([forRecipient(item, recipient)], action)[0];
+        });
+        if (resolved.some(r => !r)) trace.passed = false;
+      }
+    }
 
-    this.logger.log(
-      `[AUTOMATION RUN] rule="${ruleDef.name}" mode=${dryRun ? 'DRY_RUN' : 'LIVE'} source=${params.triggerSource} evaluated=${evalRes.initialCount} matched=${evalRes.matchedItems.length} deferredHours=${evalRes.deferredByWorkingHours}`,
-    );
-
-    let missionsCreated = 0;
     const createdMissionIds: string[] = [];
-    const actionEffects: string[] = [];
-
-    if (!dryRun && evalRes.matchedItems.length > 0 && !evalRes.deferredByWorkingHours) {
-      // Limit live executions per run to 3 items to avoid flooding external channels
-      const targetItems = evalRes.matchedItems.slice(0, 3);
-
-      for (const item of targetItems) {
-        for (const act of ruleDef.actions) {
+    const effects: string[] = [];
+    let failures = 0;
+    if (!dryRun && !deferredByWorkingHours && targets.length) {
+      for (const [index, item] of targets.entries()) {
+        for (const action of rule.actions) {
+          if (autoSimulateReply && action.type !== 'AGENTIC_CONTACT_MISSION') continue;
+          const actor = await this.resolveSystemContext(ctx.tenantId, ctx.userId);
+          if (!actor) throw new ForbiddenException();
+          authorizeProjectAccess(actor, item.projectId, 'write');
+          const resolved = recipients.get(action);
           const effect = await this.executeLiveAction({
-            ctx,
-            ruleId: ruleDef.id,
-            ruleName: ruleDef.name,
-            item,
-            action: act,
-            autoSimulateReply: params.autoSimulateReply,
+            ctx: actor, ruleId: rule.id, ruleName: rule.name, triggerType: rule.trigger.type,
+            item, action, autoSimulateReply,
+            recipient: resolved && index >= resolved.length
+              ? await this.resolveActionRecipient(ctx.tenantId, item, action)
+              : resolved?.[index],
           });
-          if (effect.missionId && effect.createdNewMission) {
-            missionsCreated += 1;
-            createdMissionIds.push(effect.missionId);
-          }
-          if (effect.summary) {
-            actionEffects.push(effect.summary);
-          }
+          if (effect.missionId && effect.createdNewMission) createdMissionIds.push(effect.missionId);
+          if (effect.failed) failures++;
+          effects.push(effect.summary);
         }
       }
-
-      await this.prisma.automationRule.update({
-        where: { id: ruleRow.id },
-        data: {
-          lastRunAt: new Date(),
-          runCount: { increment: 1 },
-        },
-      });
+      if (!autoSimulateReply) {
+        await this.prisma.automationRule.update({
+          where: { id: rule.id, tenantId: ctx.tenantId },
+          data: { lastRunAt: new Date(), runCount: { increment: 1 } },
+        });
+      }
     }
-
-    const status = evalRes.deferredByWorkingHours ? 'DEFERRED_HOURS' : 'COMPLETED';
-    const summary = dryRun
-      ? `Simulación sin envíos: ${evalRes.initialCount} revisados → ${evalRes.matchedItems.length} cumplen la regla.`
-      : evalRes.deferredByWorkingHours
-        ? `Pospuesta por horario laboral: ${evalRes.matchedItems.length} coincidencia(s) quedaron en cola para la apertura de jornada.`
-        : evalRes.matchedItems.length === 0
-          ? 'Ejecutada sin coincidencias activas en este momento.'
-          : `Ejecutada sobre ${Math.min(3, evalRes.matchedItems.length)} registro(s): ${actionEffects.slice(0, 3).join(' · ') || 'acciones aplicadas'}.`;
-
-    const savedRun = await this.prisma.automationRun.create({
-      data: {
-        tenantId: ctx.tenantId,
-        projectId: params.projectId || ruleRow.projectId || null,
-        ruleId: ruleRow.id,
-        mode: dryRun ? 'DRY_RUN' : 'LIVE',
-        triggerSource: params.triggerSource,
-        status,
-        itemsEvaluated: evalRes.initialCount,
-        itemsMatched: evalRes.matchedItems.length,
-        missionsCreated,
-        summary,
-        traceJson: evalRes.traces as unknown as Prisma.InputJsonValue,
-      },
-    });
-
-    if (createdMissionIds.length > 0) {
+    const scheduled = !dryRun && !autoSimulateReply && deferredByWorkingHours;
+    const data = {
+      mode: dryRun || autoSimulateReply ? 'DRY_RUN' : 'LIVE',
+      status: scheduled ? 'DEFERRED_HOURS'
+        : failures ? (failures === effects.length ? 'FAILED' : 'PARTIAL') : 'COMPLETED',
+      itemsEvaluated: evaluation.initialCount,
+      itemsMatched: matchedItems.length,
+      missionsCreated: createdMissionIds.length,
+      summary: dryRun
+        ? `Simulación sin envíos: ${evaluation.initialCount} revisados → ${matchedItems.length} cumplen la regla.`
+        : scheduled
+          ? `Pospuesta por horario laboral: ${matchedItems.length} coincidencia(s) en espera de apertura.`
+          : (autoSimulateReply ? 'Simulación de respuesta sin envíos reales. ' : '')
+            + (targets.length < matchedItems.length ? 'Límite manual de tres registros por obra. ' : '')
+            + (effects.join(' · ') || 'Sin acciones ejecutadas.'),
+      traceJson: traces as unknown as Prisma.InputJsonValue,
+      nextRetryAt: scheduled ? new Date(Date.now() + RETRY_INTERVAL_MS) : null,
+      ...(scheduled ? { deferredEntityIds: targets.map(i => i.entityId) } : {}),
+    };
+    const saved = !rule.id ? { id: '', createdAt: new Date() }
+      : params.deferredRunId
+        ? await this.prisma.automationRun.update({ where: { id: params.deferredRunId }, data })
+        : await this.prisma.automationRun.create({ data: {
+          ...data, tenantId: ctx.tenantId, projectId, ruleId: rule.id,
+          actorUserId: ctx.userId, triggerSource: params.triggerSource,
+        } });
+    if (createdMissionIds.length) {
       await this.prisma.agentMission.updateMany({
         where: { id: { in: createdMissionIds }, tenantId: ctx.tenantId },
-        data: { runId: savedRun.id },
+        data: { runId: saved.id },
       });
     }
-
     return {
-      runId: savedRun.id,
-      mode: savedRun.mode,
-      status: savedRun.status,
-      summary: savedRun.summary,
-      itemsEvaluated: evalRes.initialCount,
-      itemsMatched: evalRes.matchedItems.length,
-      missionsCreated,
-      deferredByWorkingHours: evalRes.deferredByWorkingHours,
-      workingHoursReason: evalRes.workingHoursReason,
-      bypassedWorkingHoursForHse: evalRes.bypassedWorkingHoursForHse,
-      traces: evalRes.traces,
-      createdAt: savedRun.createdAt,
+      runId: saved.id, createdAt: saved.createdAt, mode: data.mode, status: data.status,
+      itemsEvaluated: data.itemsEvaluated, itemsMatched: data.itemsMatched,
+      missionsCreated: data.missionsCreated, summary: data.summary, traces,
+      deferredByWorkingHours, workingHoursReason: evaluation.workingHoursReason,
+      bypassedWorkingHoursForHse: evaluation.bypassedWorkingHoursForHse,
     };
   }
 
-  private async resolveActionRecipient(params: {
-    tenantId: string;
-    projectId: string;
-    item: SiteWorkingItem;
-    actionParams: Record<string, unknown>;
-  }): Promise<{
-    contactId?: string;
-    name: string;
-    roleOrTypeLabel: string;
-    phone?: string;
-    email?: string;
-    notes?: string;
-  }> {
-    const mode = String(params.actionParams.targetMode || 'PO_SUPPLIER_MATCH');
-
+  private async resolveActionRecipient(
+    tenantId: string,
+    item: SiteWorkingItem,
+    action: AutomationActionStep,
+  ): Promise<Recipient | null> {
+    const p = action.params;
+    const internal = action.type === 'NOTIFY_INTERNAL_ROLE';
+    const mode = internal ? 'PROJECT_ROLE' : p.targetMode || 'PO_SUPPLIER_MATCH';
+    const { projectId } = item;
     if (mode === 'PROJECT_ROLE') {
-      const role = String(params.actionParams.projectRole || 'WAREHOUSE_KEEPER') as ProjectRole;
+      const role = String(p.projectRole || '') as ProjectRole;
+      if (!ProjectRoles.includes(role)) return null;
       const binding = await this.prisma.userProjectRole.findFirst({
-        where: {
-          tenantId: params.tenantId,
-          projectId: params.projectId,
-          role,
-        },
-        include: { user: true },
+        where: { tenantId, projectId, role, user: { isActive: true, membership: { isNot: null } } },
+        include: { user: true }, orderBy: { userId: 'asc' },
       });
-      if (binding?.user) {
-        return {
-          name: binding.user.fullName,
-          roleOrTypeLabel: PROJECT_ROLE_LABELS[role] || role,
-          phone: binding.user.phone || undefined,
-          email: binding.user.email,
-        };
-      }
-    }
-
-    const contact = await this.contactsService.resolveBestExternalContact({
-      tenantId: params.tenantId,
-      projectId: params.projectId,
-      contactId:
-        mode === 'SPECIFIC_CONTACT' && params.actionParams.contactId
-          ? String(params.actionParams.contactId)
-          : params.item.matchedContactId,
-      supplierName: mode === 'PO_SUPPLIER_MATCH' ? params.item.supplierName : undefined,
-      materialName: params.item.materialName,
-      contactType: params.actionParams.contactType
-        ? String(params.actionParams.contactType)
-        : 'SUPPLIER',
-    });
-
-    if (contact) {
-      const typeLabel =
-        CONTACT_TYPE_LABELS[contact.contactType as ContactType] || contact.contactType;
+      if (!binding) return null;
       return {
-        contactId: contact.id,
-        name: contact.name,
-        roleOrTypeLabel: contact.company ? `${typeLabel} · ${contact.company}` : typeLabel,
-        phone: contact.phone || undefined,
-        email: contact.email || undefined,
-        notes: contact.agentNotes || undefined,
+        userId: binding.userId, role, name: binding.user.fullName,
+        roleOrTypeLabel: PROJECT_ROLE_LABELS[role],
+        phone: binding.user.phone || undefined, email: binding.user.email,
       };
     }
-
-    // Fallback to internal warehouse/chief if external directory has no match
-    const fallbackAdmin = await this.prisma.user.findFirst({
-      where: { tenantId: params.tenantId, isActive: true },
-      orderBy: { createdAt: 'asc' },
+    if (mode === 'SPECIFIC_CONTACT' && !p.contactId) return null;
+    if (!['PO_SUPPLIER_MATCH', 'SPECIFIC_CONTACT', 'CONTACT_BY_TYPE'].includes(String(mode))) return null;
+    const contact = await this.contactsService.resolveBestExternalContact({
+      tenantId, projectId,
+      contactId: mode === 'SPECIFIC_CONTACT' ? String(p.contactId) : undefined,
+      supplierName: mode === 'PO_SUPPLIER_MATCH' ? item.supplierName : undefined,
+      materialName: mode === 'PO_SUPPLIER_MATCH' ? item.materialName : undefined,
+      byTypeOnly: mode === 'CONTACT_BY_TYPE',
+      contactType: String(p.contactType || 'SUPPLIER'),
     });
+    if (!contact) return null;
+    const typeLabel = CONTACT_TYPE_LABELS[contact.contactType as ContactType] || contact.contactType;
     return {
-      name: params.item.supplierName || fallbackAdmin?.fullName || 'Contacto de Obra',
-      roleOrTypeLabel: 'Proveedor / Responsable',
-      phone: fallbackAdmin?.phone || undefined,
-      email: fallbackAdmin?.email,
+      contactId: contact.id, name: contact.name, company: contact.company || undefined,
+      roleOrTypeLabel: contact.company ? `${typeLabel} · ${contact.company}` : typeLabel,
+      phone: contact.phone || undefined, email: contact.email || undefined,
     };
+  }
+
+  // An explicit opt-out also applies to a custom rule contacting the same
+  // internal user for that event. Recheck this on every retry.
+  private async optedOut(
+    tenantId: string, userId: string, triggerType: AutomationTriggerType, channel: MissionChannel,
+  ) {
+    const eventType = triggerType === 'WEEKLY_PLAN_SHORTAGE' ? 'STOCK_SHORTAGE'
+      : triggerType === 'OPEN_SCHEDULE_CONSTRAINT' ? 'SCHEDULE_BLOCKER'
+      : triggerType === 'INBOUND_FIELD_REPORT' ? 'HSE_CRITICAL' : null;
+    if (!eventType || (channel !== 'WHATSAPP' && channel !== 'CALL')) return false;
+    return Boolean(await this.prisma.notificationRule.findFirst({
+      where: { tenantId, userId, eventType, channel, enabled: false }, select: { id: true },
+    }));
   }
 
   private async executeLiveAction(params: {
     ctx: AuthUserContext;
     ruleId: string;
     ruleName: string;
+    triggerType: AutomationTriggerType;
     item: SiteWorkingItem;
     action: AutomationActionStep;
     autoSimulateReply: boolean;
-  }): Promise<{ summary: string; missionId?: string; createdNewMission?: boolean }> {
+    recipient?: Recipient | null;
+  }): Promise<{ summary: string; missionId?: string; createdNewMission?: boolean; failed?: boolean }> {
     const { ctx, item, action } = params;
     const p = action.params;
 
     switch (action.type) {
       case 'AGENTIC_CONTACT_MISSION': {
-        // Anti-spam idempotency: reuse open mission for same rule + entity
-        const existingMission = await this.prisma.agentMission.findFirst({
-          where: {
-            tenantId: ctx.tenantId,
-            ruleId: params.ruleId,
-            entityId: item.entityId,
-            status: { in: ['IN_PROGRESS', 'WAITING_REPLY'] },
-          },
-        });
-        if (existingMission) {
-          return {
-            summary: `Gestión ya en curso con ${existingMission.targetName} (${MISSION_CHANNEL_LABELS[existingMission.currentChannel as MissionChannel] || existingMission.currentChannel})`,
-            missionId: existingMission.id,
-            createdNewMission: false,
-          };
+        const recipient = params.recipient;
+        if (!recipient) {
+          return { failed: true, summary: 'Sin destinatario activo y verificable. No se envió.' };
         }
 
-        const recipient = await this.resolveActionRecipient({
-          tenantId: ctx.tenantId,
-          projectId: item.projectId,
-          item,
-          actionParams: p,
-        });
-
-        const ladderRaw = Array.isArray(p.channelLadder)
-          ? (p.channelLadder as MissionChannel[]).filter((c) => MissionChannels.includes(c))
-          : (['CALL', 'WHATSAPP', 'EMAIL', 'ESCALATE_INTERNAL'] as MissionChannel[]);
-        const ladder: MissionChannel[] =
-          ladderRaw.length > 0
-            ? ladderRaw
-            : ['CALL', 'WHATSAPP', 'EMAIL', 'ESCALATE_INTERNAL'];
+        const config = MissionParamsSchema.safeParse(p);
+        if (!config.success) return { failed: true, summary: 'Configuración de contacto no válida.' };
+        const ladder = config.data.channelLadder ?? [...MissionChannels];
 
         const expectedFields = String(p.expectedFieldsText || 'fecha_despacho, compromiso')
           .split(',')
@@ -1141,10 +1207,10 @@ export class AutomationsService {
             p.objectiveTemplate ||
               'Confirmar fecha y hora exacta de despacho de {{material}} ({{oc}}) para {{obra}}.',
           ),
-          item,
+          forRecipient(item, recipient),
         );
 
-        const slaMinutes = Math.max(5, Number(p.slaMinutes ?? 30) || 30);
+        const slaMinutes = config.data.slaMinutes ?? 30;
 
         const mission = await this.prisma.agentMission.create({
           data: {
@@ -1152,6 +1218,10 @@ export class AutomationsService {
             projectId: item.projectId,
             ruleId: params.ruleId,
             contactId: recipient.contactId ?? null,
+            targetUserId: recipient.userId,
+            targetRole: recipient.role,
+            actorUserId: ctx.userId,
+            simulated: params.autoSimulateReply,
             targetName: recipient.name,
             targetRoleOrType: recipient.roleOrTypeLabel,
             targetPhone: recipient.phone ?? null,
@@ -1166,67 +1236,39 @@ export class AutomationsService {
             currentChannel: ladder[0],
             slaMinutes,
             status: 'IN_PROGRESS',
-            nextRetryAt: new Date(Date.now() + slaMinutes * 60_000),
+            nextRetryAt: null,
           },
+        }).catch((error: unknown) => {
+          if ((error as { code?: string }).code === 'P2002') return null;
+          throw error;
         });
+        if (!mission) return { summary: 'Gestión ya en curso para esta regla y registro.' };
 
-        await this.executeMissionCurrentStep({
-          ctx,
-          missionId: mission.id,
-          autoSimulateReply: params.autoSimulateReply,
-          contactNotes: recipient.notes,
+        const result = await this.executeMissionCurrentStep({
+          ctx, missionId: mission.id, autoSimulateReply: params.autoSimulateReply,
         });
-
-        return {
-          summary: `Misión iniciada con ${recipient.name} (${MISSION_CHANNEL_LABELS[ladder[0]]})`,
-          missionId: mission.id,
-          createdNewMission: true,
-        };
+        return { ...result, missionId: mission.id, createdNewMission: true };
       }
 
       case 'NOTIFY_INTERNAL_ROLE': {
-        const role = String(p.projectRole || 'SITE_CHIEF') as ProjectRole;
-        const channel = String(p.channel || 'WHATSAPP');
-        const msg = interpolateTemplate(String(p.messageTemplate || item.title), item);
-
-        const binding = await this.prisma.userProjectRole.findFirst({
-          where: { tenantId: ctx.tenantId, projectId: item.projectId, role },
-          include: { user: true },
-        });
-        const targetUser =
-          binding?.user ||
-          (await this.prisma.user.findFirst({
-            where: { tenantId: ctx.tenantId, phone: { not: null }, isActive: true },
-          }));
-
-        if (targetUser?.phone) {
-          if (channel === 'CALL' && this.voiceService) {
-            await this.voiceService
-              .createOutboundCall(ctx, {
-                to: targetUser.phone,
-                projectId: item.projectId,
-                objective: msg,
-              })
-              .catch(() => null);
-          } else if (this.whatsappService) {
-            await this.whatsappService
-              .sendMessage(
-                ctx,
-                { to: targetUser.phone, message: msg, projectId: item.projectId },
-                { skipOperationalSignals: true },
-              )
-              .catch(() => null);
-          }
-          return {
-            summary: `Aviso por ${channel === 'CALL' ? 'llamada' : 'WhatsApp'} enviado a ${targetUser.fullName}`,
-          };
+        const target = params.recipient;
+        if (!target?.userId || !target.phone) return { failed: true, summary: 'Sin responsable activo con teléfono.' };
+        const channel = p.channel === 'CALL' ? 'CALL' : 'WHATSAPP';
+        if (await this.optedOut(ctx.tenantId, target.userId, params.triggerType, channel)) {
+          return { failed: true, summary: 'El responsable desactivó el aviso por este canal.' };
         }
-        return { summary: `Sin teléfono configurado para ${PROJECT_ROLE_LABELS[role] || role}` };
+        const message = interpolateTemplate(String(p.messageTemplate || item.title), item);
+        try {
+          const delivery = await this.sendPhone(ctx, item.projectId, target.phone, message, channel, false);
+          return { summary: delivery.summary, failed: Boolean(delivery.pending) };
+        } catch {
+          return { failed: true, summary: 'No se pudo confirmar el aviso al responsable.' };
+        }
       }
 
       case 'CREATE_ACTION_ITEM': {
         const ownerRole = String(p.ownerRole || 'Adquisiciones');
-        const dueInDays = Math.max(0, Number(p.dueInDays ?? 1) || 1);
+        const dueInDays = Math.max(0, Number(p.dueInDays ?? 1) || 0);
         const title = interpolateTemplate(String(p.titleTemplate || item.title), item);
 
         await this.prisma.actionItem.create({
@@ -1258,7 +1300,7 @@ export class AutomationsService {
             data: {
               tenantId: ctx.tenantId,
               projectId: item.projectId,
-              wbsCode: item.wbsCode || 'G-04',
+              wbsCode: item.wbsCode || item.poNumber || item.entityId,
               taskName: title,
               cause: item.subtitle,
               sourceRef: item.poNumber || item.entityId,
@@ -1313,570 +1355,9 @@ export class AutomationsService {
     }
   }
 
-  private async executeMissionCurrentStep(params: {
-    ctx: AuthUserContext;
-    missionId: string;
-    autoSimulateReply: boolean;
-    contactNotes?: string;
-  }): Promise<void> {
-    const mission = await this.prisma.agentMission.findFirst({
-      where: { id: params.missionId, tenantId: params.ctx.tenantId },
-      include: { project: true, contact: true },
-    });
-    if (!mission) return;
-
-    const ladder = (Array.isArray(mission.channelLadderJson)
-      ? mission.channelLadderJson
-      : ['CALL', 'WHATSAPP', 'EMAIL', 'ESCALATE_INTERNAL']) as MissionChannel[];
-
-    const stepIndex = Math.min(mission.currentStepIndex, ladder.length - 1);
-    const channel = ladder[stepIndex] || 'ESCALATE_INTERNAL';
-    this.logger.log(
-      `[MISSION STEP] missionId=${mission.id} target="${mission.targetName}" step=${stepIndex + 1}/${ladder.length} channel=${channel} autoSim=${params.autoSimulateReply}`,
-    );
-    const expectedFields = Array.isArray(mission.expectedFieldsJson)
-      ? (mission.expectedFieldsJson as string[])
-      : [];
-    const notes = params.contactNotes || mission.contact?.agentNotes || '';
-
-    const governanceInstruction =
-      'Límite obligatorio: puedes consultar estado, pedir fechas exactas y coordinar entregas parciales, pero NUNCA comprometer pagos adicionales ni aprobar sobrecostos sin visto bueno de jefatura.';
-
-    // Auto-skip channel if contact lacks phone or email for that rung
-    if (
-      (channel === 'CALL' || channel === 'WHATSAPP') &&
-      !mission.targetPhone &&
-      stepIndex + 1 < ladder.length
-    ) {
-      await this.prisma.missionAttempt.create({
-        data: {
-          tenantId: mission.tenantId,
-          missionId: mission.id,
-          stepIndex,
-          channel,
-          recipient: 'Sin teléfono registrado',
-          outboundPayload: mission.objectivePrompt,
-          status: 'FAILED',
-          responseSummary: 'Contacto sin teléfono; pasando automáticamente al siguiente canal.',
-        },
-      });
-      await this.prisma.agentMission.update({
-        where: { id: mission.id },
-        data: {
-          currentStepIndex: stepIndex + 1,
-          currentChannel: ladder[stepIndex + 1],
-        },
-      });
-      return this.executeMissionCurrentStep(params);
-    }
-
-    if (channel === 'EMAIL' && !mission.targetEmail && stepIndex + 1 < ladder.length) {
-      await this.prisma.missionAttempt.create({
-        data: {
-          tenantId: mission.tenantId,
-          missionId: mission.id,
-          stepIndex,
-          channel,
-          recipient: 'Sin correo registrado',
-          outboundPayload: mission.objectivePrompt,
-          status: 'FAILED',
-          responseSummary: 'Contacto sin correo electrónico; pasando al siguiente canal.',
-        },
-      });
-      await this.prisma.agentMission.update({
-        where: { id: mission.id },
-        data: {
-          currentStepIndex: stepIndex + 1,
-          currentChannel: ladder[stepIndex + 1],
-        },
-      });
-      return this.executeMissionCurrentStep(params);
-    }
-
-    if (channel === 'CALL') {
-      const fullObjective = [
-        mission.objectivePrompt,
-        notes ? `Nota del contacto: ${notes}` : '',
-        governanceInstruction,
-      ]
-        .filter(Boolean)
-        .join(' ');
-
-      if (params.autoSimulateReply && this.voiceService) {
-        try {
-          const prevMode = this.voiceService.getTransportMode();
-          const useSim = prevMode === 'sim' || !this.voiceService.isConfigured;
-          if (useSim && prevMode !== 'sim') this.voiceService.setTransportMode('sim');
-          const call = await this.voiceService.createOutboundCall(params.ctx, {
-            to: mission.targetPhone!,
-            projectId: mission.projectId || undefined,
-            objective: fullObjective,
-          });
-          if (useSim && prevMode !== 'sim') this.voiceService.setTransportMode(prevMode);
-
-          const transcriptText = (call.transcript || [])
-            .map((t) => `${t.role === 'assistant' ? 'Destraba' : mission.targetName}: ${t.text}`)
-            .join('\n');
-
-          if (transcriptText) {
-            const evalOut = await this.roleSimulator.evaluateMissionOutcome({
-              objective: mission.objectivePrompt,
-              expectedFields,
-              channel: 'Llamada telefónica',
-              contactName: mission.targetName,
-              interactionText: transcriptText,
-            });
-
-            await this.prisma.missionAttempt.create({
-              data: {
-                tenantId: mission.tenantId,
-                missionId: mission.id,
-                stepIndex,
-                channel: 'CALL',
-                recipient: mission.targetPhone!,
-                outboundPayload: fullObjective,
-                status: evalOut.achieved ? 'ANSWERED_ACHIEVED' : 'WAITING_REPLY',
-                responseSummary: evalOut.summary,
-                transcriptJson: (call.transcript || []) as unknown as Prisma.InputJsonValue,
-              },
-            });
-
-            if (evalOut.achieved) {
-              await this.completeMissionAchieved({
-                ctx: params.ctx,
-                missionId: mission.id,
-                summary: evalOut.summary,
-                extractedData: evalOut.extractedData,
-                channelUsed: 'CALL',
-              });
-              return;
-            }
-          }
-        } catch (err) {
-          this.logger.warn(`Llamada en misión ${mission.id}: ${String(err)}`);
-        }
-      } else if (
-        this.voiceService &&
-        this.voiceService.getTransportMode() === 'real' &&
-        this.voiceService.isConfigured &&
-        this.voiceService.publicBaseUrl
-      ) {
-        // Real Twilio outbound call
-        await this.voiceService
-          .createOutboundCall(params.ctx, {
-            to: mission.targetPhone!,
-            projectId: mission.projectId || undefined,
-            objective: fullObjective,
-          })
-          .catch((e) => this.logger.warn(`Twilio call error: ${String(e)}`));
-      }
-
-      await this.prisma.missionAttempt.create({
-        data: {
-          tenantId: mission.tenantId,
-          missionId: mission.id,
-          stepIndex,
-          channel: 'CALL',
-          recipient: mission.targetPhone!,
-          outboundPayload: fullObjective,
-          status: 'WAITING_REPLY',
-          responseSummary: `Marcando a ${mission.targetName} (${mission.targetPhone}). Si no contesta en ${mission.slaMinutes} min, pasará automáticamente al siguiente canal.`,
-        },
-      });
-
-      await this.prisma.agentMission.update({
-        where: { id: mission.id },
-        data: {
-          status: 'WAITING_REPLY',
-          currentStepIndex: stepIndex,
-          currentChannel: 'CALL',
-          nextRetryAt: new Date(Date.now() + mission.slaMinutes * 60_000),
-        },
-      });
-
-      this.realtimeEvents.emit({
-        tenantId: mission.tenantId,
-        projectId: mission.projectId,
-        projectName: mission.project?.name,
-        type: 'mission_updated',
-        title: `Llamando a ${mission.targetName} · ${mission.entityTitle}`,
-        detail: `Paso ${stepIndex + 1} de ${ladder.length}: Llamada telefónica activa.`,
-      });
-      return;
-    }
-
-    if (channel === 'WHATSAPP') {
-      const waBody = [
-        `Hola ${mission.targetName}, te escribimos desde *${mission.project?.name || params.ctx.tenantName}* (gestión automática Destraba).`,
-        `Intentamos comunicarnos respecto a *${mission.entityTitle}*:`,
-        mission.objectivePrompt,
-        `¿Nos puedes confirmar por esta vía para coordinar recepción en obra? Gracias.`,
-      ].join('\n\n');
-
-      let replyText: string | undefined;
-      if (this.whatsappService) {
-        const prevMode = this.whatsappService.getTransportMode();
-        if (params.autoSimulateReply) {
-          this.whatsappService.setTransportMode('sim');
-        }
-        const res = await this.whatsappService
-          .sendMessage(
-            params.ctx,
-            {
-              to: mission.targetPhone!,
-              message: waBody,
-              projectId: mission.projectId || undefined,
-            },
-            { skipOperationalSignals: true },
-          )
-          .catch(() => null);
-
-        if (params.autoSimulateReply) {
-          this.whatsappService.setTransportMode(prevMode);
-          replyText = (res as { simulatedReply?: { text: string } } | null)?.simulatedReply?.text;
-        }
-      }
-
-      if (params.autoSimulateReply && replyText) {
-        const evalOut = await this.roleSimulator.evaluateMissionOutcome({
-          objective: mission.objectivePrompt,
-          expectedFields,
-          channel: 'WhatsApp',
-          contactName: mission.targetName,
-          interactionText: replyText,
-        });
-
-        await this.prisma.missionAttempt.create({
-          data: {
-            tenantId: mission.tenantId,
-            missionId: mission.id,
-            stepIndex,
-            channel: 'WHATSAPP',
-            recipient: mission.targetPhone!,
-            outboundPayload: waBody,
-            status: evalOut.achieved ? 'REPLIED_ACHIEVED' : 'REPLIED_INCOMPLETE',
-            responseSummary: evalOut.summary,
-            transcriptJson: [
-              { role: 'assistant', text: waBody, timestamp: new Date().toISOString() },
-              { role: 'user', text: replyText, timestamp: new Date().toISOString() },
-            ] as unknown as Prisma.InputJsonValue,
-          },
-        });
-
-        if (evalOut.achieved) {
-          await this.completeMissionAchieved({
-            ctx: params.ctx,
-            missionId: mission.id,
-            summary: evalOut.summary,
-            extractedData: evalOut.extractedData,
-            channelUsed: 'WHATSAPP',
-          });
-          return;
-        }
-      } else {
-        await this.prisma.missionAttempt.create({
-          data: {
-            tenantId: mission.tenantId,
-            missionId: mission.id,
-            stepIndex,
-            channel: 'WHATSAPP',
-            recipient: mission.targetPhone!,
-            outboundPayload: waBody,
-            status: 'WAITING_REPLY',
-            responseSummary: `WhatsApp enviado a ${mission.targetPhone}. Esperando respuesta (ventana ${mission.slaMinutes} min).`,
-            transcriptJson: [
-              { role: 'assistant', text: waBody, timestamp: new Date().toISOString() },
-            ] as unknown as Prisma.InputJsonValue,
-          },
-        });
-      }
-
-      await this.prisma.agentMission.update({
-        where: { id: mission.id },
-        data: {
-          status: 'WAITING_REPLY',
-          currentStepIndex: stepIndex,
-          currentChannel: 'WHATSAPP',
-          nextRetryAt: new Date(Date.now() + mission.slaMinutes * 60_000),
-        },
-      });
-
-      this.realtimeEvents.emit({
-        tenantId: mission.tenantId,
-        projectId: mission.projectId,
-        projectName: mission.project?.name,
-        type: 'mission_updated',
-        title: `Fallback a WhatsApp · ${mission.targetName}`,
-        detail: `Paso ${stepIndex + 1} de ${ladder.length}: Mensaje enviado por WhatsApp.`,
-      });
-      return;
-    }
-
-    if (channel === 'EMAIL') {
-      const subject = `[Coordinación Urgente · ${mission.project?.name || 'Obra'}] ${mission.entityTitle}`;
-      const body = [
-        `Estimado/a ${mission.targetName}:`,
-        '',
-        `Tras intentar contactarle por vía telefónica y mensajería, solicitamos confirmación urgente para la obra ${mission.project?.name || params.ctx.tenantName}:`,
-        '',
-        `• Referencia: ${mission.entityTitle}`,
-        `• Requerimiento: ${mission.objectivePrompt}`,
-        '',
-        'Agradecemos responder este correo indicando fecha, horario confirmado y detalle de entrega para coordinar recepción en bodega.',
-        '',
-        `Atentamente,\nOficina Técnica · ${params.ctx.tenantName} (vía Destraba)`,
-      ].join('\n');
-
-      const mailRes = await this.emailChannel.sendMissionEmail({
-        tenantId: mission.tenantId,
-        projectId: mission.projectId,
-        toEmail: mission.targetEmail!,
-        recipientName: mission.targetName,
-        subject,
-        body,
-        objective: mission.objectivePrompt,
-        simulateReply: params.autoSimulateReply,
-      });
-
-      if (params.autoSimulateReply && mailRes.simulatedReply) {
-        const evalOut = await this.roleSimulator.evaluateMissionOutcome({
-          objective: mission.objectivePrompt,
-          expectedFields,
-          channel: 'Correo electrónico',
-          contactName: mission.targetName,
-          interactionText: mailRes.simulatedReply.body,
-        });
-
-        await this.prisma.missionAttempt.create({
-          data: {
-            tenantId: mission.tenantId,
-            missionId: mission.id,
-            stepIndex,
-            channel: 'EMAIL',
-            recipient: mission.targetEmail!,
-            outboundPayload: `Asunto: ${subject}\n\n${body}`,
-            status: evalOut.achieved ? 'REPLIED_ACHIEVED' : 'WAITING_REPLY',
-            responseSummary: evalOut.summary,
-            transcriptJson: [
-              { role: 'assistant', text: `${subject}\n\n${body}`, timestamp: mailRes.sentAt },
-              {
-                role: 'user',
-                text: mailRes.simulatedReply.body,
-                timestamp: new Date().toISOString(),
-              },
-            ] as unknown as Prisma.InputJsonValue,
-          },
-        });
-
-        if (evalOut.achieved) {
-          await this.completeMissionAchieved({
-            ctx: params.ctx,
-            missionId: mission.id,
-            summary: evalOut.summary,
-            extractedData: evalOut.extractedData,
-            channelUsed: 'EMAIL',
-          });
-          return;
-        }
-      } else {
-        await this.prisma.missionAttempt.create({
-          data: {
-            tenantId: mission.tenantId,
-            missionId: mission.id,
-            stepIndex,
-            channel: 'EMAIL',
-            recipient: mission.targetEmail!,
-            outboundPayload: `Asunto: ${subject}\n\n${body}`,
-            status: 'WAITING_REPLY',
-            responseSummary: `Correo formal enviado a ${mission.targetEmail}. Esperando confirmación (${mission.slaMinutes} min).`,
-            transcriptJson: [
-              { role: 'assistant', text: `${subject}\n\n${body}`, timestamp: mailRes.sentAt },
-            ] as unknown as Prisma.InputJsonValue,
-          },
-        });
-      }
-
-      await this.prisma.agentMission.update({
-        where: { id: mission.id },
-        data: {
-          status: 'WAITING_REPLY',
-          currentStepIndex: stepIndex,
-          currentChannel: 'EMAIL',
-          nextRetryAt: new Date(Date.now() + mission.slaMinutes * 60_000),
-        },
-      });
-
-      this.realtimeEvents.emit({
-        tenantId: mission.tenantId,
-        projectId: mission.projectId,
-        projectName: mission.project?.name,
-        type: 'mission_updated',
-        title: `Fallback a Correo · ${mission.targetName}`,
-        detail: `Paso ${stepIndex + 1} de ${ladder.length}: Correo enviado a ${mission.targetEmail}.`,
-      });
-      return;
-    }
-
-    // Final rung: ESCALATE_INTERNAL
-    const chiefBinding = mission.projectId
-      ? await this.prisma.userProjectRole.findFirst({
-          where: {
-            tenantId: mission.tenantId,
-            projectId: mission.projectId,
-            role: { in: ['SITE_CHIEF', 'SITE_ADMIN'] },
-          },
-          include: { user: true },
-        })
-      : null;
-
-    const internalTarget =
-      chiefBinding?.user ||
-      (await this.prisma.user.findFirst({
-        where: { tenantId: mission.tenantId, isActive: true },
-        orderBy: { createdAt: 'asc' },
-      }));
-
-    const escSummary = `Agotados los canales con ${mission.targetName} (${mission.entityTitle}) sin respuesta confirmada. Escalado a ${internalTarget?.fullName || 'Jefe de Obra'} con tarea urgente.`;
-
-    if (mission.projectId) {
-      await this.prisma.actionItem.create({
-        data: {
-          tenantId: mission.tenantId,
-          projectId: mission.projectId,
-          title: `[Escalado sin respuesta] Intervenir directamente con ${mission.targetName} por ${mission.entityTitle}`,
-          ownerRole: 'Jefe de Obra',
-          dueDate: addDaysIso(0),
-          status: 'PENDING',
-        },
-      });
-    }
-
-    if (internalTarget?.phone && this.whatsappService) {
-      await this.whatsappService
-        .sendMessage(
-          params.ctx,
-          {
-            to: internalTarget.phone,
-            projectId: mission.projectId || undefined,
-            message: `🚨 *Escalamiento Destraba*\n${mission.targetName} no respondió por llamada, WhatsApp ni correo respecto a *${mission.entityTitle}*.\nSe asignó tarea prioritaria en consola para intervención directa.`,
-          },
-          { skipOperationalSignals: true },
-        )
-        .catch(() => null);
-    }
-
-    await this.prisma.missionAttempt.create({
-      data: {
-        tenantId: mission.tenantId,
-        missionId: mission.id,
-        stepIndex,
-        channel: 'ESCALATE_INTERNAL',
-        recipient: internalTarget?.fullName || 'Jefe de Obra',
-        outboundPayload: escSummary,
-        status: 'SENT',
-        responseSummary: escSummary,
-      },
-    });
-
-    const audit = await this.governance.appendAuditEntry(this.prisma, {
-      tenantId: mission.tenantId,
-      projectId: mission.projectId,
-      actorUserId: params.ctx.userId,
-      actorEmail: params.ctx.email,
-      folioPrefix: 'ESC',
-      action: 'AGENT_MISSION_ESCALATED_INTERNAL',
-      payload: {
-        missionId: mission.id,
-        targetName: mission.targetName,
-        entityTitle: mission.entityTitle,
-      },
-    });
-
-    await this.prisma.agentMission.update({
-      where: { id: mission.id },
-      data: {
-        status: 'ESCALATED',
-        currentStepIndex: stepIndex,
-        currentChannel: 'ESCALATE_INTERNAL',
-        outcomeSummary: escSummary,
-        resolvedAt: new Date(),
-      },
-    });
-
-    this.realtimeEvents.emit({
-      tenantId: mission.tenantId,
-      projectId: mission.projectId,
-      projectName: mission.project?.name,
-      type: 'mission_updated',
-      folio: audit.folio || undefined,
-      title: `Escalado a Jefatura · ${mission.entityTitle}`,
-      detail: escSummary,
-    });
-  }
-
-  private async completeMissionAchieved(params: {
-    ctx: AuthUserContext;
-    missionId: string;
-    summary: string;
-    extractedData: Record<string, string>;
-    channelUsed: MissionChannel;
-  }) {
-    const mission = await this.prisma.agentMission.update({
-      where: { id: params.missionId },
-      data: {
-        status: 'ACHIEVED',
-        outcomeSummary: params.summary,
-        extractedDataJson: params.extractedData as unknown as Prisma.InputJsonValue,
-        resolvedAt: new Date(),
-      },
-      include: { project: true },
-    });
-
-    // Governance rule: never approve financial changes autonomously; leave verified task/proposal for human confirmation
-    if (mission.projectId) {
-      await this.prisma.actionItem.create({
-        data: {
-          tenantId: mission.tenantId,
-          projectId: mission.projectId,
-          title: `Validar compromiso conseguido con ${mission.targetName} (${mission.entityTitle}): ${params.summary.slice(0, 140)}`,
-          ownerRole: 'Jefe de Obra',
-          dueDate: addDaysIso(0),
-          status: 'PENDING',
-        },
-      });
-    }
-
-    const audit = await this.governance.appendAuditEntry(this.prisma, {
-      tenantId: mission.tenantId,
-      projectId: mission.projectId,
-      actorUserId: params.ctx.userId,
-      actorEmail: params.ctx.email,
-      folioPrefix: 'MIS',
-      action: 'AGENT_MISSION_GOAL_ACHIEVED',
-      payload: {
-        missionId: mission.id,
-        channelUsed: params.channelUsed,
-        targetName: mission.targetName,
-        entityTitle: mission.entityTitle,
-        summary: params.summary,
-        extractedData: params.extractedData,
-      },
-    });
-
-    this.realtimeEvents.emit({
-      tenantId: mission.tenantId,
-      projectId: mission.projectId,
-      projectName: mission.project?.name,
-      type: 'mission_updated',
-      folio: audit.folio || undefined,
-      title: `Objetivo logrado con ${mission.targetName} (${MISSION_CHANNEL_LABELS[params.channelUsed]})`,
-      detail: params.summary,
-    });
-  }
-
   async listMissions(
     ctx: AuthUserContext,
-    filters?: { projectId?: string; status?: string },
+    filters?: { projectId?: string; status?: string; id?: string },
   ) {
     if (filters?.projectId) {
       authorizeProjectAccess(ctx, filters.projectId, 'read');
@@ -1894,6 +1375,7 @@ export class AutomationsService {
           : isElevated
             ? {}
             : { projectId: { in: assignedProjectIds } }),
+        ...(filters?.id ? { id: filters.id } : {}),
         ...(filters?.status ? { status: filters.status } : {}),
       },
       include: {
@@ -1918,6 +1400,7 @@ export class AutomationsService {
 
     return missions.map((m) => ({
       id: m.id,
+      simulated: m.simulated,
       projectId: m.projectId,
       projectName: m.project?.name || null,
       ruleId: m.ruleId,
@@ -1974,7 +1457,11 @@ export class AutomationsService {
       where: {
         tenantId: ctx.tenantId,
         ...(filters?.ruleId ? { ruleId: filters.ruleId } : {}),
-        ...(filters?.projectId ? { projectId: filters.projectId } : {}),
+        ...(filters?.projectId
+          ? { projectId: filters.projectId }
+          : ctx.tenantRole === 'MEMBER'
+            ? { projectId: { in: ctx.projectRoles.map(r => r.projectId) } }
+            : {}),
       },
       include: {
         rule: { select: { id: true, name: true } },
@@ -2002,231 +1489,531 @@ export class AutomationsService {
     }));
   }
 
+  private async sendPhone(
+    ctx: AuthUserContext,
+    projectId: string,
+    to: string,
+    message: string,
+    channel: 'CALL' | 'WHATSAPP',
+    forceSim: boolean,
+  ): Promise<ChannelResult> {
+    if (channel === 'CALL') {
+      const voice = this.voiceService;
+      if (!voice) throw new Error('Canal no disponible.');
+      const transportMode = forceSim ? 'sim' : voice.getTransportMode(ctx.tenantId);
+      if (transportMode === 'real' && !voice.isConfigured) throw new Error('Twilio sin configurar.');
+      const call = await voice.createOutboundCall(ctx, {
+        to, projectId, objective: message, transportMode,
+      }, { forceSim });
+      if (!call.callSid || ['failed', 'canceled', 'busy', 'no-answer'].includes(call.status)) {
+        throw new Error('Llamada no aceptada.');
+      }
+      const simulated = call.transportMode === 'sim';
+      return {
+        summary: simulated ? 'Llamada simulada.' : 'Solicitud de llamada aceptada por Twilio.',
+        simulated,
+        reply: simulated ? call.transcript.filter(t => t.role === 'user').map(t => t.text).join(' ') : undefined,
+      };
+    }
+    const wa = this.whatsappService;
+    if (!wa) throw new Error('Canal no disponible.');
+    const transportMode = forceSim ? 'sim' : wa.getTransportMode(ctx.tenantId);
+    const sent = await wa.sendMessage(ctx, { to, message, projectId, transportMode },
+      { skipOperationalSignals: true, forceSim });
+    if (!sent.queued || !sent.jobId) throw new Error('WhatsApp no aceptado.');
+    if (transportMode === 'sim') {
+      return { summary: 'WhatsApp simulado.', simulated: true, reply: sent.simulatedReply?.text };
+    }
+    const providerJobId = String(sent.jobId);
+    // Once enqueued, a temporary polling failure cannot prove delivery failed.
+    const { status } = await wa.waitForSend(ctx, providerJobId).catch(() => ({ status: 'PENDING' }));
+    if (status === 'FAILED') throw new Error('Envío fallido.');
+    if (status === 'PENDING') {
+      return { simulated: false, pending: true, providerJobId, summary: 'Envío en cola, pendiente de acuse de WhatsApp.' };
+    }
+    return { summary: 'Envío confirmado por WhatsApp.', simulated: false, providerJobId };
+  }
+
+  private async recipientStillActive(m: AgentMission) {
+    if (!m.projectId) return false;
+    if (m.contactId) {
+      const c = await this.contactsService.resolveBestExternalContact({
+        tenantId: m.tenantId, projectId: m.projectId, contactId: m.contactId,
+      });
+      return c && c.phone === m.targetPhone && c.email === m.targetEmail;
+    }
+    if (!m.targetUserId || !m.targetRole) return false;
+    const binding = await this.prisma.userProjectRole.findFirst({
+      where: {
+        tenantId: m.tenantId, projectId: m.projectId, userId: m.targetUserId, role: m.targetRole as ProjectRole,
+        user: { isActive: true, membership: { isNot: null } },
+      },
+      include: { user: true },
+    });
+    return binding && binding.user.phone === m.targetPhone && binding.user.email === m.targetEmail;
+  }
+
+  private async stopMission(missionId: string, summary: string, status = 'FAILED') {
+    await this.prisma.agentMission.update({
+      where: { id: missionId },
+      data: { status, nextRetryAt: null, resolvedAt: new Date(), outcomeSummary: summary },
+    });
+    return { summary, failed: status === 'FAILED' };
+  }
+
+  private async executeMissionCurrentStep(params: {
+    ctx: AuthUserContext;
+    missionId: string;
+    autoSimulateReply: boolean;
+  }): Promise<{ summary: string; failed?: boolean }> {
+    const { ctx, missionId, autoSimulateReply } = params;
+    const m = await this.prisma.agentMission.findFirst({
+      where: { id: missionId, tenantId: ctx.tenantId },
+      include: { project: true, rule: true },
+    });
+    if (!m?.projectId || !m.project || m.project.status !== 'ACTIVE' || !m.rule?.enabled ||
+        (m.rule.projectId && m.rule.projectId !== m.projectId)) {
+      return this.stopMission(missionId, 'La obra o la regla ya no está activa.', 'CANCELLED');
+    }
+    authorizeProjectAccess(ctx, m.projectId, 'write');
+    if (!await this.recipientStillActive(m)) {
+      return this.stopMission(missionId, 'El destinatario cambió o dejó de estar disponible.');
+    }
+    const ladder = m.channelLadderJson as MissionChannel[];
+    const { tenantId, projectId } = m;
+    for (let index = m.currentStepIndex; index < ladder.length; index++) {
+      const channel = ladder[index];
+      const position = { currentStepIndex: index, currentChannel: channel };
+      if (channel === 'ESCALATE_INTERNAL') {
+        return this.finishMission(ctx, m, index, 'ESCALATED',
+          'No hubo confirmación. Se requiere intervención del jefe de obra.');
+      }
+
+      const recipient = channel === 'EMAIL' ? m.targetEmail : m.targetPhone;
+      const ref = '#D' + randomUUID().slice(0, 8).toUpperCase();
+      const message = channel === 'WHATSAPP'
+        ? `Hola ${m.targetName}. ${m.project.name} · ${m.entityTitle}\n${m.objectivePrompt}\nIncluye ${ref} al responder a esta solicitud.`
+        : channel === 'EMAIL'
+          ? `Estimado/a ${m.targetName}:\n${m.project.name} · ${m.entityTitle}\n${m.objectivePrompt}`
+          : m.objectivePrompt + ' No comprometas pagos adicionales ni apruebes sobrecostos.';
+      const attempt = {
+        tenantId, missionId, channel, stepIndex: index,
+        recipient: recipient || 'Sin dirección registrada', outboundPayload: message,
+      };
+      if (m.targetUserId && await this.optedOut(tenantId, m.targetUserId,
+        (m.rule.triggerJson as unknown as AutomationTriggerConfig).type, channel)) {
+        await this.prisma.missionAttempt.create({ data: {
+          ...attempt, status: 'SKIPPED', responseSummary: 'El responsable desactivó el aviso por este canal.',
+        } });
+        continue;
+      }
+      let result: ChannelResult;
+      try {
+        if (!recipient) throw new Error('Sin destino.');
+        if (channel === 'EMAIL') {
+          const mail = await this.emailChannel.sendMissionEmail({
+            tenantId, projectId, recipientName: m.targetName, toEmail: recipient,
+            subject: `Coordinación de obra · ${m.entityTitle}`, body: message,
+            objective: m.objectivePrompt, simulateReply: autoSimulateReply, forceSim: m.simulated,
+          });
+          result = {
+            simulated: mail.transport === 'sim', reply: mail.simulatedReply?.body,
+            summary: mail.transport === 'sim' ? 'Correo simulado.' : 'Correo aceptado por el proveedor.',
+          };
+        } else {
+          result = await this.sendPhone(ctx, projectId, recipient, message, channel, m.simulated);
+        }
+      } catch (error) {
+        if (error instanceof QueueAcceptanceUnknown) {
+          const summary = 'No hay acuse de la cola de WhatsApp. Verifica el envío antes de reintentar.';
+          await this.prisma.missionAttempt.create({ data: { ...attempt, status: 'UNKNOWN', responseSummary: summary } });
+          return this.stopMission(m.id, summary);
+        }
+        await this.prisma.missionAttempt.create({ data: {
+          ...attempt, status: 'FAILED', responseSummary: !recipient
+            ? 'Faltan los datos de contacto para este canal.'
+            : 'Canal no disponible o envío rechazado.',
+        } });
+        continue;
+      }
+
+      const simulated = m.simulated || result.simulated;
+      const reply = simulated && autoSimulateReply ? result.reply : undefined;
+      const evaluation = reply ? await this.evaluateReply(m, channel, reply) : undefined;
+      const summary = evaluation?.summary ?? result.summary;
+      const timestamp = new Date().toISOString();
+      await this.prisma.missionAttempt.create({
+        data: {
+          ...attempt, providerJobId: result.providerJobId,
+          status: result.pending ? 'PENDING' : evaluation
+            ? evaluation.achieved ? 'REPLIED_ACHIEVED' : 'REPLIED_INCOMPLETE'
+            : 'WAITING_REPLY',
+          responseSummary: summary,
+          transcriptJson: [
+            { role: 'assistant', text: message, timestamp },
+            ...(reply ? [{ role: 'user', text: reply, timestamp }] : []),
+          ],
+        },
+      });
+      if (evaluation?.achieved) {
+        return this.finishMission(ctx, { ...m, simulated }, index, 'ACHIEVED', summary, evaluation.extractedData);
+      }
+      await this.prisma.agentMission.update({
+        where: { id: missionId },
+        data: {
+          ...position, status: 'WAITING_REPLY', simulated,
+          actorUserId: ctx.userId,
+          nextRetryAt: new Date(Date.now() + (result.pending ? RETRY_INTERVAL_MS : m.slaMinutes * 60_000)),
+        },
+      });
+      this.realtimeEvents.emit({
+        tenantId, projectId, projectName: m.project.name, type: 'mission_updated',
+        title: `${m.targetName} · ${m.entityTitle}`, detail: summary,
+      });
+      return { summary };
+    }
+    return this.stopMission(missionId, 'No quedan canales disponibles para obtener una respuesta.');
+  }
+
+  private evaluateReply(m: AgentMission, channel: MissionChannel, reply: string) {
+    return this.roleSimulator.evaluateMissionOutcome({
+      objective: m.objectivePrompt, expectedFields: m.expectedFieldsJson as string[],
+      channel: MISSION_CHANNEL_LABELS[channel], contactName: m.targetName, interactionText: reply,
+    });
+  }
+
+  private async finishMission(
+    ctx: AuthUserContext,
+    m: AgentMission,
+    index: number,
+    status: 'ACHIEVED' | 'ESCALATED',
+    summary: string,
+    extractedData?: Record<string, string>,
+  ) {
+    if (!m.projectId) throw new ForbiddenException();
+    const projectId = m.projectId;
+    authorizeProjectAccess(ctx, projectId, 'write');
+    const channel = (m.channelLadderJson as MissionChannel[])[index];
+    const achieved = status === 'ACHIEVED';
+    const title = achieved
+      ? `Validar compromiso conseguido con ${m.targetName} (${m.entityTitle})`
+      : `[Escalado sin respuesta] Intervenir con ${m.targetName} por ${m.entityTitle}`;
+    const scope = { tenantId: m.tenantId, projectId };
+    const outcome = m.simulated ? 'Simulación · ' + summary : summary;
+    await this.prisma.$transaction(async tx => {
+      await tx.agentMission.update({
+        where: { id: m.id, status: { in: ['IN_PROGRESS', 'PROCESSING'] } },
+        data: {
+          status, simulated: m.simulated, currentStepIndex: index, currentChannel: channel,
+          nextRetryAt: null, resolvedAt: new Date(), outcomeSummary: outcome, extractedDataJson: extractedData,
+        },
+      });
+      if (!achieved) {
+        await tx.missionAttempt.create({ data: {
+          tenantId: m.tenantId, missionId: m.id, stepIndex: index, channel,
+          recipient: 'Jefe de Obra', outboundPayload: title, status: m.simulated ? 'SIMULATED' : 'TASK_CREATED',
+          responseSummary: outcome,
+        } });
+      }
+      if (m.simulated) return;
+      await tx.actionItem.create({ data: {
+        ...scope, title, ownerRole: 'Jefe de Obra', dueDate: addDaysIso(0), status: 'PENDING',
+      } });
+      await this.governance.appendAuditEntry(tx, {
+        ...scope, actorUserId: ctx.userId, actorEmail: ctx.email, folioPrefix: achieved ? 'MIS' : 'ESC',
+        action: achieved ? 'AGENT_MISSION_GOAL_ACHIEVED' : 'AGENT_MISSION_ESCALATED_INTERNAL',
+        payload: { missionId: m.id, channel, summary, extractedData: extractedData || {} },
+      });
+    });
+    this.realtimeEvents.emit({ ...scope, type: 'mission_updated', title: m.simulated ? 'Simulación de gestión' : title, detail: outcome });
+    return { summary: outcome };
+  }
+
   async advanceMission(ctx: AuthUserContext, missionId: string, rawBody: unknown) {
     const parsed = AdvanceMissionSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      throw validationError(parsed.error);
-    }
+    if (!parsed.success) throw validationError(parsed.error);
+    await this.transition(ctx, missionId, parsed.data);
+    return (await this.listMissions(ctx, { id: missionId }))[0];
+  }
 
-    const mission = await this.prisma.agentMission.findFirst({
+  private async transition(
+    ctx: AuthUserContext,
+    missionId: string,
+    input: z.infer<typeof AdvanceMissionSchema>,
+    expectedVersion?: Date,
+    inbound = false,
+  ) {
+    const m = await this.prisma.agentMission.findFirst({
       where: { id: missionId, tenantId: ctx.tenantId },
       include: {
-        project: true,
-        contact: true,
-        attempts: { orderBy: { createdAt: 'desc' }, take: 1 },
+        project: true, rule: true,
+        attempts: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1 },
       },
     });
-    if (!mission) {
-      throw new NotFoundException('Gestión no encontrada.');
+    if (!m) throw new NotFoundException('Gestión no encontrada.');
+    if (!m.projectId) throw new ForbiddenException();
+    authorizeProjectAccess(ctx, m.projectId, 'write');
+    const { action } = input;
+    if (m.status !== 'WAITING_REPLY') throw new BadRequestException('La gestión no espera una respuesta.');
+    if (m.attempts[0]?.status === 'PENDING' && action !== 'CANCEL' && !inbound) {
+      throw new ConflictException('Espera el acuse del proveedor antes de avanzar.');
+    }
+    if (action === 'SIMULATE_CONTACT_REPLY' && !inbound && !m.simulated) {
+      throw new BadRequestException('No puedes simular una respuesta en un canal real.');
+    }
+    if (action !== 'CANCEL' && action !== 'SIMULATE_CONTACT_REPLY' && m.rule?.respectWorkingHours &&
+        !evaluateWorkingHoursWindow(new Date(), m.project?.workingHoursJson as WorkingHoursPolicy).withinWindow) {
+      throw new BadRequestException('La obra está fuera de horario.');
     }
 
-    if (mission.projectId) {
-      authorizeProjectAccess(ctx, mission.projectId, 'write');
-    }
-
-    if (mission.status === 'ACHIEVED' || mission.status === 'CANCELLED') {
-      throw new BadRequestException('Esta gestión ya se encuentra cerrada.');
-    }
-
-    const ladder = (Array.isArray(mission.channelLadderJson)
-      ? mission.channelLadderJson
-      : ['CALL', 'WHATSAPP', 'EMAIL', 'ESCALATE_INTERNAL']) as MissionChannel[];
-
-    const latestAttempt = mission.attempts[0];
-    const { action, replyText } = parsed.data;
-    this.logger.log(
-      `[MISSION ADVANCE] missionId=${mission.id} action=${action} currentChannel=${mission.currentChannel} hasReplyText=${Boolean(replyText)}`,
-    );
-
-    if (action === 'CANCEL') {
-      await this.prisma.agentMission.update({
-        where: { id: mission.id },
-        data: {
-          status: 'CANCELLED',
-          outcomeSummary: `Gestión cancelada manualmente por ${ctx.fullName}.`,
-          resolvedAt: new Date(),
-        },
-      });
-      return (await this.listMissions(ctx)).find((m) => m.id === mission.id);
-    }
-
-    if (action === 'RETRY_CURRENT_CHANNEL') {
-      await this.executeMissionCurrentStep({
-        ctx,
-        missionId: mission.id,
-        autoSimulateReply: false,
-      });
-      return (await this.listMissions(ctx)).find((m) => m.id === mission.id);
-    }
-
-    if (action === 'NO_ANSWER_NEXT_CHANNEL') {
-      if (latestAttempt && latestAttempt.status === 'WAITING_REPLY') {
+    // Claim exactly the state that was inspected. A second worker, webhook or
+    // operator must not dispatch the same next step or duplicate its task.
+    const claim = await this.prisma.agentMission.updateMany({
+      where: {
+        id: m.id, tenantId: ctx.tenantId, status: 'WAITING_REPLY',
+        updatedAt: expectedVersion ?? m.updatedAt, currentStepIndex: m.currentStepIndex,
+      },
+      data: { status: 'PROCESSING', nextRetryAt: null },
+    });
+    if (!claim.count) throw new ConflictException('La gestión cambió. Actualiza e inténtalo otra vez.');
+    try {
+      if (action === 'CANCEL') return await this.stopMission(m.id, 'Cancelada manualmente.', 'CANCELLED');
+      if (!await this.recipientStillActive(m) || m.project?.status !== 'ACTIVE' || !m.rule?.enabled ||
+          (m.rule.projectId && m.rule.projectId !== m.projectId)) {
+        return await this.stopMission(m.id, 'Cambió el destinatario, la obra o la regla.', 'CANCELLED');
+      }
+      const latest = m.attempts[0];
+      const channel = m.currentChannel as MissionChannel;
+      if (action === 'SIMULATE_CONTACT_REPLY') {
+        let reply = input.replyText?.trim();
+        if (!reply) {
+          const args = { tenantId: m.tenantId, projectId: m.projectId };
+          if (channel === 'CALL') {
+            const dialogue = await this.roleSimulator.simulateVoiceDialogue({
+              ...args, tenantName: ctx.tenantName, toPhone: m.targetPhone!, objective: m.objectivePrompt,
+            });
+            reply = dialogue.turns.filter(t => t.role === 'user').map(t => t.text).join(' ');
+          } else if (channel === 'WHATSAPP') {
+            reply = (await this.roleSimulator.simulateWhatsappReply({
+              ...args, toPhone: m.targetPhone!, outboundMessage: latest.outboundPayload,
+            })).replyText;
+          } else {
+            reply = (await this.roleSimulator.simulateEmailReply({
+              ...args, toEmail: m.targetEmail!, subject: m.entityTitle, outboundBody: latest.outboundPayload,
+            })).replyText;
+          }
+        }
+        const outcome = await this.evaluateReply(m, channel, reply);
+        const transcript = Array.isArray(latest.transcriptJson) ? latest.transcriptJson : [];
         await this.prisma.missionAttempt.update({
-          where: { id: latestAttempt.id },
+          where: { id: latest.id },
           data: {
-            status: 'NO_ANSWER',
-            responseSummary: `Sin respuesta tras ${mission.slaMinutes} min en ${MISSION_CHANNEL_LABELS[mission.currentChannel as MissionChannel] || mission.currentChannel}. Escalando al siguiente canal.`,
+            status: outcome.achieved ? 'REPLIED_ACHIEVED' : 'REPLIED_INCOMPLETE',
+            responseSummary: outcome.summary,
+            transcriptJson: [...transcript, { role: 'user', text: reply, timestamp: new Date().toISOString() }],
           },
         });
+        if (outcome.achieved) {
+          return await this.finishMission(ctx, m, m.currentStepIndex, 'ACHIEVED', outcome.summary, outcome.extractedData);
+        }
+        await this.prisma.agentMission.update({
+          where: { id: m.id },
+          data: { status: 'WAITING_REPLY', nextRetryAt: m.nextRetryAt },
+        });
+        return;
       }
-
-      const nextIdx = Math.min(mission.currentStepIndex + 1, ladder.length - 1);
-      const nextChannel = ladder[nextIdx];
-
-      await this.prisma.agentMission.update({
-        where: { id: mission.id },
-        data: {
-          currentStepIndex: nextIdx,
-          currentChannel: nextChannel,
-          status: 'IN_PROGRESS',
-        },
-      });
-
-      await this.executeMissionCurrentStep({
-        ctx,
-        missionId: mission.id,
-        autoSimulateReply: false,
-      });
-
-      return (await this.listMissions(ctx)).find((m) => m.id === mission.id);
-    }
-
-    // SIMULATE_CONTACT_REPLY on current channel
-    const channel = mission.currentChannel as MissionChannel;
-    const expectedFields = Array.isArray(mission.expectedFieldsJson)
-      ? (mission.expectedFieldsJson as string[])
-      : [];
-
-    let interactionText = replyText?.trim() || '';
-    let transcriptTurns: Array<{ role: 'assistant' | 'user'; text: string; timestamp: string }> =
-      latestAttempt && Array.isArray(latestAttempt.transcriptJson)
-        ? [...(latestAttempt.transcriptJson as Array<{ role: 'assistant' | 'user'; text: string; timestamp: string }>)]
-        : [];
-
-    if (!interactionText) {
-      if (channel === 'CALL') {
-        const simCall = await this.roleSimulator.simulateVoiceDialogue({
-          tenantId: mission.tenantId,
-          tenantName: ctx.tenantName,
-          projectId: mission.projectId || undefined,
-          projectName: mission.project?.name,
-          toPhone: mission.targetPhone || '+56900000000',
-          objective: mission.objectivePrompt,
-        });
-        transcriptTurns = simCall.turns.map((t) => ({
-          ...t,
-          timestamp: new Date().toISOString(),
-        }));
-        interactionText = simCall.turns
-          .map((t) => `${t.role === 'assistant' ? 'Destraba' : mission.targetName}: ${t.text}`)
-          .join('\n');
-      } else if (channel === 'WHATSAPP') {
-        const simWa = await this.roleSimulator.simulateWhatsappReply({
-          tenantId: mission.tenantId,
-          projectId: mission.projectId || undefined,
-          toPhone: mission.targetPhone || '+56900000000',
-          outboundMessage: latestAttempt?.outboundPayload || mission.objectivePrompt,
-        });
-        interactionText = simWa.replyText;
-        transcriptTurns.push({
-          role: 'user',
-          text: simWa.replyText,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        const simMail = await this.roleSimulator.simulateEmailReply({
-          tenantId: mission.tenantId,
-          projectId: mission.projectId || undefined,
-          toEmail: mission.targetEmail || 'contacto@proveedor.cl',
-          subject: mission.entityTitle,
-          outboundBody: latestAttempt?.outboundPayload || mission.objectivePrompt,
-          objective: mission.objectivePrompt,
-        });
-        interactionText = simMail.replyText;
-        transcriptTurns.push({
-          role: 'user',
-          text: simMail.replyText,
-          timestamp: new Date().toISOString(),
+      if (latest?.status === 'WAITING_REPLY') {
+        await this.prisma.missionAttempt.update({
+          where: { id: latest.id },
+          data: { status: action === 'RETRY_CURRENT_CHANNEL' ? 'RETRIED' : 'NO_ANSWER' },
         });
       }
-    } else {
-      transcriptTurns.push({
-        role: 'user',
-        text: interactionText,
-        timestamp: new Date().toISOString(),
+      if (action === 'NO_ANSWER_NEXT_CHANNEL') {
+        const next = m.currentStepIndex + 1;
+        const ladder = m.channelLadderJson as MissionChannel[];
+        if (next >= ladder.length) return await this.stopMission(m.id, 'Sin respuesta. Se agotaron los canales.');
+        await this.prisma.agentMission.update({
+          where: { id: m.id },
+          data: { currentStepIndex: next, currentChannel: ladder[next] },
+        });
+      }
+      await this.executeMissionCurrentStep({ ctx, missionId, autoSimulateReply: false });
+    } catch (error) {
+      await this.prisma.agentMission.updateMany({
+        where: { id: m.id, status: 'PROCESSING' },
+        data: { status: 'FAILED', resolvedAt: new Date(), outcomeSummary: 'Error de procesamiento. Revisa los intentos.' },
       });
+      throw error;
     }
-
-    const evalOut = await this.roleSimulator.evaluateMissionOutcome({
-      objective: mission.objectivePrompt,
-      expectedFields,
-      channel: MISSION_CHANNEL_LABELS[channel] || channel,
-      contactName: mission.targetName,
-      interactionText,
-    });
-
-    if (!evalOut.achieved && evalOut.followUpMessage) {
-      transcriptTurns.push({
-        role: 'assistant',
-        text: evalOut.followUpMessage,
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    if (latestAttempt) {
-      await this.prisma.missionAttempt.update({
-        where: { id: latestAttempt.id },
-        data: {
-          status: evalOut.achieved ? 'REPLIED_ACHIEVED' : 'REPLIED_INCOMPLETE',
-          responseSummary: evalOut.summary,
-          transcriptJson: transcriptTurns as unknown as Prisma.InputJsonValue,
-        },
-      });
-    }
-
-    if (evalOut.achieved) {
-      await this.completeMissionAchieved({
-        ctx,
-        missionId: mission.id,
-        summary: evalOut.summary,
-        extractedData: evalOut.extractedData,
-        channelUsed: channel,
-      });
-    }
-
-    return (await this.listMissions(ctx)).find((m) => m.id === mission.id);
   }
 
   async handleInboundWhatsappReply(params: {
     tenantId: string;
+    projectId?: string | null;
+    chatId: string;
+    isGroup?: boolean;
     fromPhone: string;
     text: string;
   }): Promise<boolean> {
+    const { tenantId, projectId, text, chatId } = params;
     const digits = normalizeDigits(params.fromPhone);
-    if (!digits || !params.text.trim()) return false;
-
-    const openMissions = await this.prisma.agentMission.findMany({
+    if (!projectId || params.isGroup || !digits || chatId !== digits + '@c.us') return false;
+    // The outbound message asks the contact to echo a per-attempt code.
+    // A shared phone number alone is never enough to infer which job they mean.
+    const refs = text.toUpperCase().match(/#D[A-F0-9]{8}\b/g);
+    if (!refs || refs.length !== 1) return false;
+    const open = await this.prisma.agentMission.findMany({
       where: {
-        tenantId: params.tenantId,
-        status: { in: ['WAITING_REPLY', 'IN_PROGRESS'] },
-        targetPhone: { not: null },
+        tenantId, projectId, simulated: false, currentChannel: 'WHATSAPP',
+        status: 'WAITING_REPLY', targetPhone: { not: null },
       },
-      include: {
-        attempts: { orderBy: { createdAt: 'desc' }, take: 1 },
-      },
-      orderBy: { updatedAt: 'desc' },
+      include: { attempts: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1 } },
     });
-
-    const match = openMissions.find((m) => normalizeDigits(m.targetPhone) === digits);
-    if (!match) return false;
-
-    const sysCtx = await this.resolveSystemContext(params.tenantId);
-    if (!sysCtx) return false;
-
-    await this.advanceMission(sysCtx, match.id, {
-      action: 'SIMULATE_CONTACT_REPLY',
-      replyText: params.text,
+    const matches = open.filter(m => {
+      const a = m.attempts[0];
+      return normalizeDigits(m.targetPhone) === digits && a?.channel === 'WHATSAPP'
+        && a.stepIndex === m.currentStepIndex && a.outboundPayload.includes(refs[0]);
     });
+    if (matches.length !== 1) return false;
+    const [match] = matches;
+    if (!match.actorUserId) return false;
+    const ctx = await this.resolveSystemContext(tenantId, match.actorUserId);
+    if (!ctx) return false;
+    await this.transition(ctx, match.id, {
+      action: 'SIMULATE_CONTACT_REPLY', replyText: text,
+    }, match.updatedAt, true);
     return true;
+  }
+
+  private retryTimer?: NodeJS.Timeout;
+  private polling = false;
+
+  onModuleInit() {
+    this.retryTimer = setInterval(() => {
+      void this.processDueWork().catch(() => this.logger.warn('No se pudo consultar la cola de gestiones.'));
+    }, RETRY_INTERVAL_MS);
+    this.retryTimer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.retryTimer) clearInterval(this.retryTimer);
+  }
+
+  private async reconcileWhatsapp(
+    ctx: AuthUserContext, mission: AgentMission,
+    attempt: { id: string; createdAt: Date; providerJobId: string | null },
+    now: Date,
+  ) {
+    const outcome = attempt.providerJobId && this.whatsappService
+      ? await this.whatsappService.getSendStatus(ctx, attempt.providerJobId).catch(() => null)
+      : null;
+    const delivered = outcome?.status === 'SENT';
+    const rejected = outcome?.status === 'FAILED';
+    const expired = !delivered && !rejected && now.getTime() - attempt.createdAt.getTime() >= 15 * 60_000;
+    const summary = delivered ? 'Envío confirmado por WhatsApp.'
+      : rejected ? 'WhatsApp no entregó el mensaje.'
+        : 'Sin acuse de WhatsApp. Verifica el envío antes de reintentar.';
+    // Only a definitive failure can advance to another channel. On a timeout
+    // the provider might have delivered the message, so stop for manual review.
+    await this.prisma.$transaction(async tx => {
+      const claimed = await tx.agentMission.updateMany({
+        where: { id: mission.id, status: 'WAITING_REPLY', updatedAt: mission.updatedAt },
+        data: expired
+          ? { status: 'FAILED', nextRetryAt: null, resolvedAt: now, outcomeSummary: summary }
+          : { nextRetryAt: new Date(now.getTime() + (delivered ? mission.slaMinutes * 60_000
+            : rejected ? 0 : RETRY_INTERVAL_MS)) },
+      });
+      if (claimed.count && (delivered || rejected || expired)) {
+        await tx.missionAttempt.update({
+          where: { id: attempt.id, status: 'PENDING' },
+          data: { status: delivered ? 'WAITING_REPLY' : rejected ? 'FAILED' : 'UNKNOWN', responseSummary: summary },
+        });
+      }
+    });
+  }
+
+  // PostgreSQL is the durable queue. Claim rows before any external effects;
+  // uncertain interrupted sends require manual review rather than a duplicate.
+  async processDueWork() {
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      const now = new Date();
+      const cutoff = new Date(now.getTime() - 15 * 60_000);
+      await this.prisma.agentMission.updateMany({
+        where: { status: { in: ['PROCESSING', 'IN_PROGRESS'] }, updatedAt: { lt: cutoff } },
+        data: { status: 'FAILED', nextRetryAt: null, resolvedAt: now, outcomeSummary: 'Intento interrumpido. Revisa el proveedor.' },
+      });
+      await this.prisma.automationRun.updateMany({
+        where: { status: 'PROCESSING', nextRetryAt: { lt: cutoff } },
+        data: { status: 'FAILED', nextRetryAt: null, summary: 'Ejecución interrumpida. Revisa los efectos.' },
+      });
+      const retryAt = new Date(now.getTime() + RETRY_INTERVAL_MS);
+      const queued = await this.prisma.automationRun.findMany({
+        where: { mode: 'LIVE', status: 'DEFERRED_HOURS', nextRetryAt: { lte: now } },
+        orderBy: { nextRetryAt: 'asc' }, take: 25, include: { rule: true, project: true },
+      });
+      for (const run of queued) {
+        const where = { id: run.id, status: 'DEFERRED_HOURS', nextRetryAt: run.nextRetryAt };
+        if (run.project && !evaluateWorkingHoursWindow(now, run.project.workingHoursJson as WorkingHoursPolicy).withinWindow) {
+          await this.prisma.automationRun.updateMany({ where, data: { nextRetryAt: retryAt } });
+          continue;
+        }
+        const claimed = await this.prisma.automationRun.updateMany({
+          where, data: { status: 'PROCESSING', nextRetryAt: now },
+        });
+        if (!claimed.count) continue;
+        try {
+          const ctx = run.actorUserId && await this.resolveSystemContext(run.tenantId, run.actorUserId);
+          const ids = z.array(z.string()).min(1).safeParse(run.deferredEntityIds);
+          if (!ctx || !run.rule.enabled || !run.projectId || !ids.success) throw new ForbiddenException();
+          await this.executeRuleInternal({
+            ctx, rule: this.mapRuleRow(run.rule), projectId: run.projectId, dryRun: false,
+            triggerSource: run.triggerSource === 'EVENT' ? 'EVENT' : 'MANUAL',
+            scopedEntityIds: ids.data, deferredRunId: run.id, autoSimulateReply: false, ignoreWorkingHours: false,
+          });
+        } catch {
+          await this.prisma.automationRun.updateMany({
+            where: { id: run.id, status: 'PROCESSING' },
+            data: { status: 'FAILED', nextRetryAt: null, summary: 'La ejecución diferida no pudo completarse.' },
+          });
+        }
+      }
+      const pending = await this.prisma.agentMission.findMany({
+        where: { status: 'WAITING_REPLY', nextRetryAt: { lte: now } },
+        orderBy: { nextRetryAt: 'asc' }, take: 25,
+        include: {
+          project: true, rule: true,
+          attempts: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1 },
+        },
+      });
+      for (const m of pending) {
+        const where = { id: m.id, status: 'WAITING_REPLY', updatedAt: m.updatedAt };
+        try {
+          if (!m.actorUserId || !m.projectId || !m.rule?.enabled || m.project?.status !== 'ACTIVE') {
+            throw new ForbiddenException();
+          }
+          const ctx = await this.resolveSystemContext(m.tenantId, m.actorUserId);
+          if (!ctx) throw new ForbiddenException();
+          authorizeProjectAccess(ctx, m.projectId, 'write');
+          if (m.attempts[0]?.status === 'PENDING') {
+            await this.reconcileWhatsapp(ctx, m, m.attempts[0], now);
+            continue;
+          }
+          if (m.rule.respectWorkingHours &&
+              !evaluateWorkingHoursWindow(now, m.project.workingHoursJson as WorkingHoursPolicy).withinWindow) {
+            await this.prisma.agentMission.updateMany({ where, data: { nextRetryAt: retryAt } });
+            continue;
+          }
+          await this.transition(ctx, m.id, { action: 'NO_ANSWER_NEXT_CHANNEL' }, m.updatedAt);
+        } catch {
+          await this.prisma.agentMission.updateMany({
+            where, data: { status: 'CANCELLED', resolvedAt: now, nextRetryAt: null, outcomeSummary: 'No se pudo autorizar el reintento.' },
+          });
+        }
+      }
+    } finally {
+      this.polling = false;
+    }
   }
 }

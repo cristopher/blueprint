@@ -71,6 +71,13 @@ export function scopedClient(prisma: PrismaClient) {
           };
           return query({ ...input, where: { AND: [input.where ?? {}, where] } });
         }
+        if (model === 'AuditCounter' && operation === 'upsert' && ctx.permissions.includes('plan.publish')) {
+          // A publication can only advance its own chain lock and BIT counter.
+          const id = input.where?.id;
+          const key = 'project/' + ctx.projectId;
+          if (id !== key && id !== key + '/BIT') throw new Error('Contador fuera del alcance de obra');
+          return query({ where: { id }, create: { id, sequence: 1 }, update: { sequence: { increment: 1 } } });
+        }
         if (reads.has(operation) && readable.has(model)) {
           // Unique keys must remain at the top level for findUnique.
           const where = input.where ?? {};

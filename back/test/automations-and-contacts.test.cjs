@@ -197,6 +197,70 @@ test('working-hours guard defers regular rules on weekends/nights but lets HSE 2
   assert.equal(hseEval.matchedItems[0].entityId, 'ev_1');
 });
 
+test('overnight shifts are anchored to their starting day and respect holidays', () => {
+  const policy = { timezone: 'UTC', days: ['MON'], start: '22:00', end: '06:00' };
+  const open = (iso, holidays = []) => evaluateWorkingHoursWindow(new Date(iso), { ...policy, holidays }).withinWindow;
+  assert.equal(open('2026-12-14T01:00:00Z'), false);
+  assert.equal(open('2026-12-14T23:59:00Z'), true);
+  assert.equal(open('2026-12-15T01:00:00Z'), true);
+  assert.equal(open('2026-12-15T01:00:00Z', ['2026-12-15']), false);
+  assert.equal(open('2026-12-15T01:00:00Z', ['2026-12-14']), false);
+  assert.equal(open('2026-12-15T06:01:00Z'), false);
+});
+
+test('a missing field, a meeting, an invalid date or a refusal is not a delivery commitment', async () => {
+  const simulator = new RoleSimulatorService({});
+  simulator.getModel = () => null;
+  const evaluate = (interactionText, expectedFields = ['fecha_despacho', 'compromiso']) =>
+    simulator.evaluateMissionOutcome({ interactionText, expectedFields, channel: 'Email', contactName: 'QA' });
+  for (const text of [
+    'Confirmado el despacho.',
+    'No puedo confirmar el despacho. No hay stock.',
+    'Confirmo la reunión de despacho para mañana a las 09:00',
+    'Mañana te confirmo si podemos hacer el despacho.',
+    'Confirmo el despacho para el 2026-13-45.',
+    'Confirmo el despacho para el 31/02.',
+    '¿Confirmamos entrega mañana?',
+    'Hay stock disponible hoy.',
+  ]) assert.equal((await evaluate(text)).achieved, false, text);
+  const positive = 'Confirmo despacho para el 21/12 a las 11:15.';
+  assert.equal((await evaluate(positive, ['cantidad_confirmada'])).achieved, false);
+  assert.equal((await evaluate(positive, ['fecha_llegada'])).achieved, false);
+  assert.equal((await evaluate(positive)).achieved, true);
+  assert.equal((await evaluate(positive)).extractedData.fecha_despacho, '21/12 a las 11:15');
+});
+
+test('Resend errors never fabricate replies and a force-simulated email never calls the provider', async t => {
+  const saved = { key: process.env.RESEND_API_KEY, transport: process.env.EMAIL_TRANSPORT };
+  process.env.RESEND_API_KEY = 'fixture-only';
+  process.env.EMAIL_TRANSPORT = 'real';
+  t.after(() => {
+    if (saved.key === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = saved.key;
+    if (saved.transport === undefined) delete process.env.EMAIL_TRANSPORT;
+    else process.env.EMAIL_TRANSPORT = saved.transport;
+  });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
+  const events = [];
+  const svc = new EmailChannelService({
+    siteEvent: { create: async ({ data }) => events.push(data) },
+  }, {
+    simulateEmailReply: async () => ({ senderName: 'QA', replySubject: 'Re', replyText: 'Confirmado.' }),
+  });
+  const message = {
+    tenantId: 'qa', projectId: 'test', toEmail: 'qa@example.test', recipientName: 'QA',
+    subject: 'QA', body: 'Delivery', simulateReply: true,
+  };
+  await assert.rejects(svc.sendMissionEmail(message), { status: 503 });
+  assert.equal(events.length, 0);
+  const result = await svc.sendMissionEmail({ ...message, forceSim: true });
+  assert.equal(result.transport, 'sim');
+  assert.equal(result.simulatedReply.body, 'Confirmado.');
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(events.length, 2);
+  assert.ok(events.every(event => event.extractedJson.simulated));
+});
+
 test('contacts service enforces contact channel presence, RBAC and matches PO supplier automatically', async () => {
   const contactsStore = [
     {
@@ -295,6 +359,13 @@ test('contacts service enforces contact channel presence, RBAC and matches PO su
     supplierName: 'Proveedor Acero A630-420H SpA',
   });
   assert.equal(matched.id, 'c_steel');
+  const scope = { tenantId: 't_1', projectId: 'p_1' };
+  assert.equal(await svc.resolveBestExternalContact({ ...scope, contactId: 'removed' }), null);
+  assert.equal(await svc.resolveBestExternalContact({ ...scope, supplierName: 'Acero' }), null);
+  assert.equal(await svc.resolveBestExternalContact({ ...scope, supplierName: 'Otro', materialName: 'Acero A630-420H' }), null);
+  contactsStore.push({ ...contactsStore[0], id: 'other' });
+  assert.equal(await svc.resolveBestExternalContact({ ...scope, materialName: 'Acero A630-420H' }), null);
+  assert.equal(await svc.resolveBestExternalContact({ ...scope, byTypeOnly: true, contactType: 'SUPPLIER' }), null);
 });
 
 test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladder and closes on concrete reply', async () => {
@@ -315,6 +386,7 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
       id: 'proj_1',
       tenantId: 't_1',
       code: 'OBRA-1',
+      status: 'ACTIVE',
       name: 'Edificio Cordillera',
       siteFixedDailyClp: 1850000,
       workingHoursJson: {
@@ -373,6 +445,8 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
     };
 
     const prisma = {
+      $transaction: async fn => fn(prisma),
+      auditCounter: { upsert: async () => ({ sequence: auditLogs.length + 1 }) },
       externalContact: {
         findMany: async () => [contact],
       },
@@ -385,6 +459,7 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
           fullName: 'Rodrigo Valdés',
           phone: '+56911110002',
           tenantRole: 'TENANT_ADMIN',
+          membership: { role: 'TENANT_ADMIN', rolesVersion: 1 },
           isActive: true,
           tenant: { slug: 'andes', name: 'Constructora Andes' },
           projectRoles: [{ projectId: 'proj_1', role: 'SITE_CHIEF' }],
@@ -406,6 +481,9 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
       },
       automationRule: {
         count: async () => rules.length,
+        createMany: async ({ data }) => {
+          for (const row of data) await prisma.automationRule.create({ data: row });
+        },
         create: async ({ data }) => {
           const row = {
             id: `rule_${rules.length + 1}`,
@@ -422,6 +500,7 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
         findFirst: async ({ where }) => rules.find((r) => r.id === where.id) || null,
         update: async ({ where, data }) => {
           const row = rules.find((r) => r.id === where.id);
+          if (data.enabled !== undefined) row.enabled = data.enabled;
           if (data.lastRunAt) row.lastRunAt = data.lastRunAt;
           if (data.runCount?.increment) row.runCount += data.runCount.increment;
           return row;
@@ -442,7 +521,7 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
             const mAttempts = attempts
               .filter((a) => a.missionId === m.id)
               .sort((a, b) => b.createdAt - a.createdAt);
-            return { ...m, project, contact, attempts: mAttempts.slice(0, 1) };
+            return { ...m, project, contact, rule: rules.find(r=>r.id===m.ruleId), attempts: mAttempts.slice(0, 1) };
           }
           return (
             missions.find(
@@ -453,8 +532,10 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
             ) || null
           );
         },
-        findMany: async () =>
-          missions.map((m) => ({
+        findMany: async ({ where }) =>
+          missions.filter(m => !where.currentChannel ||
+            (m.currentChannel === where.currentChannel && m.status === where.status && m.projectId === where.projectId))
+          .map((m) => ({
             ...m,
             project,
             rule: rules.find((r) => r.id === m.ruleId),
@@ -462,6 +543,10 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
             attempts: attempts.filter((a) => a.missionId === m.id),
           })),
         create: async ({ data }) => {
+          if (missions.some(m => m.ruleId === data.ruleId && m.entityId === data.entityId &&
+            ['IN_PROGRESS','WAITING_REPLY','PROCESSING'].includes(m.status))) {
+            throw Object.assign(new Error('Duplicate active mission'), { code: 'P2002' });
+          }
           const m = {
             id: `mis_${missions.length + 1}`,
             createdAt: new Date(),
@@ -479,13 +564,18 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
           Object.assign(m, data, { updatedAt: new Date() });
           return { ...m, project };
         },
-        updateMany: async () => ({ count: 1 }),
+        updateMany: async ({ where, data }) => {
+          const rows = missions.filter(m => (typeof where.id === 'string' ? m.id===where.id : where.id.in.includes(m.id))
+            && (!where.status || where.status === m.status));
+          rows.forEach(m => Object.assign(m, data));
+          return { count: rows.length };
+        },
       },
       missionAttempt: {
         create: async ({ data }) => {
           const a = {
             id: `att_${attempts.length + 1}`,
-            createdAt: new Date(),
+            createdAt: new Date(Date.now() + attempts.length),
             updatedAt: new Date(),
             responseSummary: null,
             transcriptJson: null,
@@ -530,7 +620,6 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
     const contactsSvc = new ContactsService(prisma, governance);
     const fakeWa = {
       getTransportMode: () => 'sim',
-      setTransportMode: () => ({ transportMode: 'sim' }),
       sendMessage: async (_ctx, body) => {
         waSent.push(body);
         return { queued: true, jobId: 'sim_1' };
@@ -544,7 +633,12 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
       realtime,
       emailSvc,
       roleSim,
-      undefined,
+      {
+        getTransportMode: () => 'sim',
+        createOutboundCall: async () => ({
+          callSid: 'SIM_1', transportMode: 'sim', status: 'completed', transcript: [],
+        }),
+      },
       fakeWa,
     );
 
@@ -570,6 +664,11 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
     assert.equal(dryRes.mode, 'DRY_RUN');
     assert.equal(dryRes.itemsMatched, 1);
     assert.equal(missions.length, 0);
+
+    // Saving or previewing a rule does not implicitly enable dispatch.
+    assert.equal(poChaseRule.enabled, false);
+    await assert.rejects(automations.runRule(ctx, poChaseRule.id, { dryRun: false }), { status: 400 });
+    await automations.updateRule(ctx, poChaseRule.id, { enabled: true });
 
     // 3. Live Run creates 1 mission starting at Step 0 (CALL)
     const liveRes = await automations.runRule(ctx, poChaseRule.id, {
@@ -611,16 +710,57 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
     assert.equal(afterNoWa.currentChannel, 'EMAIL');
     assert.equal(siteEvents.length, 1); // Outbound email persisted in SiteEvent
 
-    // 7. Supplier replies to email confirming partial delivery tomorrow 08:30 -> ACHIEVED + AuditLog + ActionItem!
+    // 7. A simulated confirmation closes the simulated conversation only.
     const afterEmailConfirm = await automations.advanceMission(ctx, missions[0].id, {
       action: 'SIMULATE_CONTACT_REPLY',
-      replyText: 'Confirmado despacho mañana a las 08:30 hrs con 2.200 kg en camión pluma.',
+      replyText: 'Confirmado despacho parcial mañana a las 08:30 hrs con 2.200 kg en camión pluma.',
     });
     assert.equal(afterEmailConfirm.status, 'ACHIEVED');
     assert.ok(afterEmailConfirm.extractedData.fecha_despacho.includes('08:30'));
     assert.equal(afterEmailConfirm.extractedData.cantidad_confirmada, '2.200 kg');
+    assert.equal(afterEmailConfirm.simulated, true);
+    assert.equal(actionItems.length, 0);
+    assert.ok(!auditLogs.some(a => a.action === 'AGENT_MISSION_GOAL_ACHIEVED'));
+
+    // 8. A genuine direct reply requires the right job, phone, project and channel.
+    fakeWa.getTransportMode = () => 'real';
+    fakeWa.waitForSend = async () => ({ status: 'SENT' });
+    rules[0].actionsJson = structuredClone(rules[0].actionsJson);
+    rules[0].actionsJson[0].params.channelLadder = ['WHATSAPP'];
+    await automations.runRule(ctx, poChaseRule.id, { dryRun: false });
+    const wa = waSent.at(-1);
+    const ref = wa.message.match(/#D[A-F0-9]{8}/)[0];
+    const inbound = {
+      tenantId: ctx.tenantId, projectId: project.id, fromPhone: contact.phone,
+      chatId: '56933330002@c.us', isGroup: false,
+      text: ref + ' Confirmado despacho parcial mañana 08:30 hrs, 2.200 kg.',
+    };
+    for (const changes of [{ isGroup:true }, { projectId:null }, { projectId:'other' }, { chatId:'qa@g.us' },
+      { fromPhone:'+57933330002' }, { text:'Reunión confirmada mañana' }]) {
+      assert.equal(await automations.handleInboundWhatsappReply({...inbound,...changes}), false);
+    }
+    assert.equal(await automations.handleInboundWhatsappReply(inbound), true);
+    assert.equal(missions[1].status, 'ACHIEVED');
     assert.ok(auditLogs.some((a) => a.folio && a.folio.startsWith('MIS-')));
     assert.ok(actionItems.some((ai) => ai.title.includes('Validar compromiso conseguido')));
+
+    // The provider accepted a job but hasn't confirmed delivery yet.
+    fakeWa.waitForSend = async () => ({ status: 'PENDING' });
+    await automations.runRule(ctx, poChaseRule.id, { dryRun: false });
+    const pending = missions.at(-1);
+    const pendingAttempt = attempts.at(-1);
+    assert.equal(pending.status, 'WAITING_REPLY');
+    assert.equal(pendingAttempt.status, 'PENDING');
+    assert.ok(pendingAttempt.providerJobId);
+    await assert.rejects(automations.advanceMission(ctx, pending.id, {
+      action: 'RETRY_CURRENT_CHANNEL',
+    }), { status: 409 });
+    const sends = waSent.length;
+    fakeWa.getSendStatus = async () => ({ status: 'SENT' });
+    await automations.reconcileWhatsapp(ctx, pending, pendingAttempt, new Date());
+    assert.equal(pendingAttempt.status, 'WAITING_REPLY');
+    assert.ok(pending.nextRetryAt > new Date(Date.now() + 60000));
+    assert.equal(waSent.length, sends);
   } finally {
     if (prevApiKey !== undefined) process.env.OPENAI_API_KEY = prevApiKey;
   }

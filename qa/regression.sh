@@ -1,0 +1,27 @@
+#!/bin/sh
+# Uses two fresh databases because the original API checks mutate the demo seed.
+set -eu
+cd "$(dirname "$0")/.."
+project="destraba-regression-$$"
+export QA_UI_PORT=0
+compose() {
+  docker compose --env-file /dev/null -p "$project" -f qa/compose.yaml -f qa/browser.yaml "$@"
+}
+trap 'compose down' EXIT
+compose up --build -d --wait web model worker
+compose run --rm --no-deps checks
+compose down
+compose up -d --wait web model worker
+compose exec -T api npm run db:seed
+compose exec -T api node < qa/d03-scope.cjs
+for suite in d03 decisions weekly automations; do
+  compose exec -T api node --input-type=module < "qa/$suite.mjs"
+done
+node qa/regression-browser.mjs "http://$(compose port web 80)"
+compose exec -T api node --input-type=module < qa/communications-signals.mjs
+# Fail without printing a credential. The marker was supplied by the decisions test.
+if compose logs web api | grep -Eq 'QA_QUERY_MARKER|events/stream[?]token='; then
+  echo 'An event subscription query was logged' >&2
+  exit 1
+fi
+echo 'HTTP, database, browser, communications and access log checks passed'

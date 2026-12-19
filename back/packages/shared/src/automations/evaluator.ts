@@ -119,12 +119,23 @@ export function evaluateWorkingHoursWindow(
     if (year && month && day) localDate = `${year}-${month}-${day}`;
     if (hour && minute) localTime = `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
   } catch {
-    // Fallback to UTC fields if timezone fails
+    return { withinWindow: false, localDate, localTime: '', localDay: '',
+      reason: 'Zona horaria de obra no válida. Revisa la configuración.' };
   }
 
   const localDay = WEEKDAY_MAP[weekdayShort] || 'MON';
+  const nowMin = toMinutes(localTime);
+  const startMin = toMinutes(policy.start);
+  const endMin = toMinutes(policy.end);
+  // A Monday 22:00–06:00 shift includes early Tuesday, not early Monday.
+  const afterMidnight = startMin > endMin && nowMin <= endMin;
+  const shiftDate = afterMidnight
+    ? new Date(Date.parse(localDate) - 86_400_000).toISOString().slice(0, 10)
+    : localDate;
+  const days = Object.values(WEEKDAY_MAP);
+  const shiftDay = afterMidnight ? days[(days.indexOf(localDay) + 6) % 7] : localDay;
 
-  if (policy.holidays.includes(localDate)) {
+  if (policy.holidays.includes(localDate) || policy.holidays.includes(shiftDate)) {
     return {
       withinWindow: false,
       localDate,
@@ -134,7 +145,7 @@ export function evaluateWorkingHoursWindow(
     };
   }
 
-  if (!policy.days.includes(localDay)) {
+  if (!policy.days.includes(shiftDay)) {
     return {
       withinWindow: false,
       localDate,
@@ -143,10 +154,6 @@ export function evaluateWorkingHoursWindow(
       reason: `Fuera de días hábiles (${DAY_LABEL_ES[localDay] || localDay} ${localTime}). Horario de obra: ${formatDaysEs(policy.days)} ${policy.start}–${policy.end}.`,
     };
   }
-
-  const nowMin = toMinutes(localTime);
-  const startMin = toMinutes(policy.start);
-  const endMin = toMinutes(policy.end);
 
   const within =
     startMin <= endMin
@@ -206,7 +213,7 @@ export function filterTriggerCandidates(
       const matched = items.filter(
         (i) =>
           i.entityType === 'PURCHASE_ORDER' &&
-          (i.poDispatchRequested === false || i.poDelayDays >= minDelay),
+          (i.poDispatchRequested === false || (i.poDelayDays > 0 && i.poDelayDays >= minDelay)),
       );
       return {
         matched,
@@ -352,7 +359,7 @@ export function evaluateConditionStep(
   }
 }
 
-function previewActionStep(items: SiteWorkingItem[], step: AutomationActionStep): string[] {
+export function previewActionStep(items: SiteWorkingItem[], step: AutomationActionStep): string[] {
   const { type, params } = step;
   return items.slice(0, 3).map((item) => {
     switch (type) {
@@ -371,7 +378,7 @@ function previewActionStep(items: SiteWorkingItem[], step: AutomationActionStep)
         return `Contacto: ${who} · Escalera (${params.slaMinutes ?? 30} min): ${ladderText} · Objetivo: "${truncateClean(goal, 190)}"`;
       }
       case 'NOTIFY_INTERNAL_ROLE': {
-        const roleLabel =
+        const roleLabel = item.matchedContactName ||
           PROJECT_ROLE_LABELS[params.projectRole as keyof typeof PROJECT_ROLE_LABELS] ||
           String(params.projectRole || 'Jefe de Obra');
         const ch = params.channel === 'CALL' ? 'Llamada' : 'WhatsApp';
@@ -443,9 +450,7 @@ export function evaluateAutomationPipeline(params: {
     });
   }
 
-  const hasHse =
-    current.some((i) => i.isHseCritical) ||
-    rule.conditions.some((c) => c.type === 'IS_HSE_CRITICAL' && String(c.params.mustBeHse) !== 'false');
+  const hasHse = current.length > 0 && current.every(i => i.isHseCritical);
 
   const whCheck = evaluateWorkingHoursWindow(referenceDate, params.projectWorkingHours);
   const deferredByWorkingHours =

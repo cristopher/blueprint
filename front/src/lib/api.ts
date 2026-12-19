@@ -90,6 +90,7 @@ export interface TenantUserItem {
 }
 
 export interface WaStatusResponse {
+  transportMode: 'real' | 'sim';
   status: string;
   canLink: boolean;
   canSend: boolean;
@@ -110,10 +111,18 @@ export interface WaMediaInfo {
 }
 
 export interface WaMessageItem {
+  projectId?: string | null;
   id: string;
   channel: string;
   senderRef: string;
-  extractedJson?: { chatName?: string; media?: WaMediaInfo } | null;
+  extractedJson?: {
+    chatName?: string;
+    chatId?: string;
+    direction?: 'inbound' | 'outbound';
+    simulated?: boolean;
+    to?: string;
+    media?: WaMediaInfo;
+  } | null;
   senderName: string | null;
   rawText: string;
   capturedAt: string;
@@ -248,6 +257,43 @@ async function fetchAuthorized(path: string, options: RequestInit = {}, defaultH
   return { res, signal };
 }
 
+// Native EventSource cannot set an Authorization header. Reconnect through
+// fetchAuthorized so a stream ending at JWT expiry uses the normal token rotation.
+export function subscribeToEvents(onMessage: (data: string) => void) {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, lifetime.signal]);
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  async function connect() {
+    if (signal.aborted) return;
+    try {
+      const { res } = await fetchAuthorized('/events/stream', { signal, headers: { Accept: 'text/event-stream' } });
+      if (res.status === 401 || res.status === 403) return;
+      if (!res.ok || !res.body || !res.headers.get('content-type')?.startsWith('text/event-stream')) {
+        throw new Error('No se pudo abrir el canal de eventos.');
+      }
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let pending = '';
+      while (!signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        pending += value;
+        const frames = pending.split(/\r?\n\r?\n/);
+        pending = frames.pop() ?? '';
+        for (const frame of frames) {
+          const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+            .map(line => line.slice(5).trimStart()).join('\n');
+          if (data && !signal.aborted) onMessage(data);
+        }
+      }
+    } catch {
+      // Network loss is transient. Logout and unmount cancel both reads and retries.
+    }
+    if (!signal.aborted) retry = setTimeout(connect, 2000);
+  }
+  void connect();
+  return () => { controller.abort(); clearTimeout(retry); };
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const { res, signal } = await fetchAuthorized(path, options, { 'Content-Type': 'application/json' });
   const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
@@ -348,10 +394,10 @@ export const api = {
     requestBlob(`/whatsapp/messages/${encodeURIComponent(eventId)}/media`, { signal }),
   waSendStatus: (jobId: string, signal?: AbortSignal) =>
     request<{ status: 'SENT' | 'FAILED' | 'PENDING' }>(`/whatsapp/send/${jobId}`, { signal }),
-  waSend: (to: string, message: string, projectId?: string) =>
+  waSend: (to: string, message: string, projectId?: string, transportMode?: 'real' | 'sim') =>
     request<{ queued: boolean; jobId: string }>('/whatsapp/send', {
       method: 'POST',
-      body: JSON.stringify({ to, message, projectId }),
+      body: JSON.stringify({ to, message, projectId, transportMode }),
     }),
   aiStatus: () => request<{ configured: boolean; provider: string; model: string }>('/ai/status'),
   aiAsk: (question: string, projectId?: string) =>
@@ -424,6 +470,7 @@ export const api = {
       }>;
     }>('/voice/status'),
   voiceCall: (payload: {
+    transportMode?: 'real' | 'sim';
     to: string;
     projectId?: string;
     objective?: string;
@@ -491,7 +538,7 @@ export const api = {
     projectId: string,
     payload: { constraintId: string; costClp: string; recoverDays: number },
   ) =>
-    request<{ projectId: string; scenario: RealScenario | null }>(
+    request<{ projectId: string; scenario: RealScenario; revision: string }>(
       `/planning/projects/${encodeURIComponent(projectId)}/simulate`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
@@ -502,10 +549,12 @@ export const api = {
       costClp: string;
       recoverDays: number;
       title?: string;
+      idempotencyKey: string;
+      expectedRevision: string;
       status: 'APPROVED' | 'REJECTED';
     },
   ) =>
-    request<RealPlanningProject>(
+    request<RealPlanningProject & { receipt: { id: string; folio: string } }>(
       `/planning/projects/${encodeURIComponent(projectId)}/decisions`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
@@ -557,6 +606,13 @@ export const api = {
     request<{ ok: boolean }>(`/automations/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  previewAutomation: (
+    rule: UpsertAutomationPayload,
+    options: { projectId?: string; ignoreWorkingHours?: boolean },
+  ) => request<AutomationRunResult>('/automations/preview', {
+    method: 'POST',
+    body: JSON.stringify({ rule, ...options }),
+  }),
   runAutomation: (
     id: string,
     payload: {
@@ -819,6 +875,7 @@ export interface MissionAttemptItem {
 }
 
 export interface AgentMissionItem {
+  simulated?: boolean;
   id: string;
   projectId: string | null;
   projectName: string | null;
@@ -909,6 +966,7 @@ export interface RealPlanningConstraint {
 }
 
 export interface RealPlanningProject {
+  revision: string;
   planError: string | null;
   canPublish: boolean;
   baseline: SavedPlan | null;
@@ -977,6 +1035,7 @@ export interface AlertActionLog {
 }
 
 export interface PreventiveAlert {
+  notificationNote?: string;
   id: string;
   projectId: string;
   projectName: string;

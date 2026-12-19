@@ -17,29 +17,39 @@ interface WeeklyPlanPanelProps {
   onChanged?: () => void;
 }
 
-export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: WeeklyPlanPanelProps) {
-  const [projectId, setProjectId] = useState(projects[0]?.id || '');
+export function WeeklyPlanPanel(props: WeeklyPlanPanelProps) {
+  const [selected, selectProject] = useState('');
+  const projectId = props.projects.find(p => p.id === selected)?.id ?? props.projects[0]?.id;
+  if (!projectId) return null;
+  // A new project starts with no prior file, actions or pending responses.
+  return <WeeklyProject key={projectId} {...props} projectId={projectId} selectProject={selectProject} />;
+}
+
+function WeeklyProject({ projects, projectId, selectProject, decisionProjects, onChanged }: WeeklyPlanPanelProps & {
+  projectId: string;
+  selectProject: (id: string) => void;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [uploads, setUploads] = useState<WeeklyUploadRecord[]>([]);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [latestUpload, setLatestUpload] = useState<WeeklyUploadRecord>();
+  const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!projectId && projects[0]?.id) {
-      setProjectId(projects[0].id);
-    }
-  }, [projectId, projects]);
+  const request = useRef(0);
+  const busy = uploading || deciding;
 
   const loadAlerts = useCallback(async () => {
+    const serial = ++request.current;
     try {
-      const data = await api.listWeeklyAlerts();
-      setUploads(data);
-    } catch {
-      // ignore initial error
+      const data = await api.listWeeklyAlerts(projectId);
+      if (request.current === serial) setLatestUpload(data.find(u => u.projectId === projectId));
+    } catch (err) {
+      if (request.current !== serial) return;
+      setLatestUpload(undefined);
+      setError(err instanceof Error ? err.message : 'No se pudieron cargar los avisos de esta obra.');
     }
-  }, []);
+  }, [projectId]);
 
   useEffect(() => {
     void loadAlerts();
@@ -47,7 +57,7 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
-    if (!file || !projectId) return;
+    if (!file || busy) return;
     setUploading(true);
     setError(null);
     try {
@@ -67,21 +77,20 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
     alertId: string,
     action: 'approve' | 'dismiss' | 'call_manager',
   ) {
-    const key = `${alertId}:${action}`;
-    setBusyKey(key);
+    if (busy || !latestUpload?.alerts.some(a => a.id === alertId)) return;
+    setDeciding(true);
     setError(null);
     try {
       await api.executeWeeklyAlertAction(alertId, action);
       await loadAlerts();
       onChanged?.();
     } catch (err) {
+      await loadAlerts();
       setError(err instanceof Error ? err.message : 'No se pudo completar la acción.');
     } finally {
-      setBusyKey(null);
+      setDeciding(false);
     }
   }
-
-  const latestUpload = uploads[0];
 
   return (
     <div className="space-y-5 mb-8">
@@ -98,8 +107,9 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
         <select
           aria-label="Obra"
           value={projectId}
-          onChange={(e) => setProjectId(e.target.value)}
-          className="h-9 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] min-w-[210px]"
+          disabled={busy}
+          onChange={(e) => selectProject(e.target.value)}
+          className="h-9 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] min-w-0 max-w-full"
         >
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -111,6 +121,7 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
         <input
           ref={fileInputRef}
           type="file"
+          disabled={busy}
           accept=".xlsx,.xls,.csv"
           required
           aria-label="Archivo de planificación semanal"
@@ -120,7 +131,7 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
 
         <button
           type="submit"
-          disabled={uploading || !file || !projectId}
+          disabled={busy || !file}
           className="h-9 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
         >
           <Upload className="w-3.5 h-3.5" />
@@ -129,7 +140,7 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
       </form>
 
       {error && (
-        <div className="px-3.5 py-2.5 rounded-[6px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[13px]">
+        <div role="alert" className="px-3.5 py-2.5 rounded-[6px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[13px]">
           {error}
         </div>
       )}
@@ -198,14 +209,14 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
                               Sin OC en ERP
                             </span>
                           )}
-                          <span className="px-2 py-0.5 rounded bg-[#F3F4F6] text-[#4B525E]">
+                          {alert.plannedStart && <span className="px-2 py-0.5 rounded bg-[#F3F4F6] text-[#4B525E]">
                             Inicio {alert.plannedStart}
-                          </span>
+                          </span>}
                         </div>
                       </div>
 
                       {/* Human-in-the-loop single decision */}
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         {status === 'APPROVED' ? (
                           <span className="px-3 py-1.5 rounded-[6px] bg-[#DCFCE7] text-[#166534] text-[12.5px] font-semibold inline-flex items-center gap-1.5">
                             <CheckCircle2 className="w-4 h-4" />
@@ -219,7 +230,7 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
                           <>
                             <button
                               type="button"
-                              disabled={busyKey === `${alert.id}:dismiss`}
+                              disabled={busy}
                               onClick={() => void handleDecision(alert.id, 'dismiss')}
                               className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] hover:bg-[#F3F4F6] text-[#4B525E] text-[12.5px] font-medium inline-flex items-center gap-1"
                             >
@@ -228,7 +239,7 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
                             </button>
                             <button
                               type="button"
-                              disabled={busyKey === `${alert.id}:approve`}
+                              disabled={busy}
                               onClick={() => void handleDecision(alert.id, 'approve')}
                               className="h-9 px-3.5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
                             >
@@ -240,7 +251,9 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
                       </div>
                     </div>
 
-                    {/* Compact Autonomous Agent Activity Strip (all configured recipients) */}
+                    {alert.notificationNote && (
+                      <p role="status" className="text-[12.5px] text-[#92400E]">{alert.notificationNote}</p>
+                    )}
                     {visibleActions.length > 0 && (
                       <div className="pt-2.5 border-t border-[#ECEAE3] grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-[12.5px]">
                         {visibleActions.map((act) => {
@@ -257,7 +270,7 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
                                   Llamada · {act.targetName}
                                 </span>
                                 <span className="text-[11px] text-[#157347] font-medium whitespace-nowrap">
-                                  {act.status === 'ok' ? '✓ Verificado' : 'Error'}
+                                  {act.status === 'ok' ? (act.summary ? 'Completada' : 'Iniciada') : 'Error'}
                                 </span>
                               </div>
                               <p className="text-[#374151] line-clamp-2">
@@ -292,7 +305,7 @@ export function WeeklyPlanPanel({ projects, decisionProjects, onChanged }: Weekl
                                   WhatsApp · {act.targetName}
                                 </span>
                                 <span className="text-[11px] text-[#157347] font-medium whitespace-nowrap">
-                                  {act.status === 'ok' ? '✓ Avisado' : 'Error'}
+                                  {act.status === 'ok' ? (act.replyText ? 'Respondido' : 'En cola') : 'Error'}
                                 </span>
                               </div>
                               <p className="text-[#14532D] line-clamp-2">

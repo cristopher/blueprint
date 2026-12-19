@@ -67,6 +67,10 @@ function normText(value?: string | null): string {
     .trim();
 }
 
+function companyKey(value?: string | null) {
+  return normText(value).replace(/\b(spa|ltda|s\.?a)\.?$/, '').trim();
+}
+
 @Injectable()
 export class ContactsService {
   constructor(
@@ -123,7 +127,13 @@ export class ContactsService {
       include: {
         project: { select: { id: true, code: true, name: true } },
         agentMissions: {
-          where: { status: { in: ['IN_PROGRESS', 'WAITING_REPLY'] } },
+          where: {
+            tenantId: ctx.tenantId,
+            status: { in: ['IN_PROGRESS', 'PROCESSING', 'WAITING_REPLY'] },
+            ...(filters?.projectId
+              ? { projectId: filters.projectId }
+              : isElevated ? {} : { projectId: { in: assignedProjectIds } }),
+          },
           select: { id: true, status: true, currentChannel: true, entityTitle: true },
         },
       },
@@ -160,13 +170,12 @@ export class ContactsService {
         const typeKey = (ContactTypes.includes(c.contactType as ContactType)
           ? c.contactType
           : 'SUPPLIER') as ContactType;
-        const matchNeedle = normText(c.erpSupplierMatch || c.company);
+        const matchNeedle = companyKey(c.erpSupplierMatch || c.company);
         const linkedPos = matchNeedle
           ? openPos
               .filter((po) => {
                 if (c.projectId && po.projectId !== c.projectId) return false;
-                const sup = normText(po.supplierName);
-                return sup.includes(matchNeedle) || matchNeedle.includes(sup);
+                return companyKey(po.supplierName) === matchNeedle;
               })
               .map((po) => ({
                 id: po.id,
@@ -218,7 +227,7 @@ export class ContactsService {
 
     if (projectId) {
       const proj = await this.prisma.project.findFirst({
-        where: { id: projectId, tenantId: ctx.tenantId },
+        where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
       });
       if (!proj) {
         throw new BadRequestException('La obra seleccionada no pertenece a tu constructora.');
@@ -283,7 +292,14 @@ export class ContactsService {
           : null
         : existing.projectId;
 
+    this.ensureCanWriteContact(ctx, existing.projectId);
     this.ensureCanWriteContact(ctx, nextProjectId);
+    if (nextProjectId && !await this.prisma.project.findFirst({
+      where: { tenantId: ctx.tenantId, id: nextProjectId, status: 'ACTIVE' },
+      select: { id: true },
+    })) {
+      throw new BadRequestException('La obra seleccionada no está disponible.');
+    }
 
     const nextPhone =
       parsed.data.phone !== undefined ? parsed.data.phone?.trim() || null : existing.phone;
@@ -297,7 +313,7 @@ export class ContactsService {
     }
 
     const updated = await this.prisma.externalContact.update({
-      where: { id: existing.id },
+      where: { id: existing.id, tenantId: ctx.tenantId, projectId: existing.projectId },
       data: {
         projectId: nextProjectId,
         ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
@@ -357,7 +373,7 @@ export class ContactsService {
     this.ensureCanWriteContact(ctx, existing.projectId);
 
     await this.prisma.externalContact.update({
-      where: { id: existing.id },
+      where: { id: existing.id, tenantId: ctx.tenantId, projectId: existing.projectId },
       data: { isActive: false },
     });
 
@@ -383,6 +399,7 @@ export class ContactsService {
     supplierName?: string | null;
     materialName?: string | null;
     contactType?: string | null;
+    byTypeOnly?: boolean;
   }) {
     const contacts = await this.prisma.externalContact.findMany({
       where: {
@@ -390,47 +407,33 @@ export class ContactsService {
         isActive: true,
         ...(params.projectId
           ? { OR: [{ projectId: params.projectId }, { projectId: null }] }
-          : {}),
+          : { projectId: null }),
+        ...(params.contactId ? { id: params.contactId }
+          : params.contactType ? { contactType: params.contactType } : {}),
       },
       orderBy: [{ projectId: 'desc' }, { createdAt: 'asc' }],
     });
 
-    if (contacts.length === 0) return null;
-
-    if (params.contactId) {
-      const explicit = contacts.find((c) => c.id === params.contactId);
-      if (explicit) return explicit;
+    // Never substitute a different person for an explicit request. Do not guess
+    // when two people are equally qualified for an automatic match.
+    if (params.contactId) return contacts.find((c) => c.id === params.contactId) ?? null;
+    const unique = (rows: typeof contacts) => {
+      const local = rows.filter(c => c.projectId === params.projectId);
+      const candidates = local.length ? local : rows;
+      return candidates.length === 1 ? candidates[0] : null;
+    };
+    if (params.byTypeOnly) return params.contactType ? unique(contacts) : null;
+    const supplier = companyKey(params.supplierName);
+    if (supplier) {
+      return unique(contacts.filter(c => companyKey(c.erpSupplierMatch || c.company) === supplier));
     }
-
-    const supNeedle = normText(params.supplierName);
-    if (supNeedle) {
-      const bySupplier = contacts.find((c) => {
-        const matchKey = normText(c.erpSupplierMatch || c.company);
-        return matchKey && (supNeedle.includes(matchKey) || matchKey.includes(supNeedle));
-      });
-      if (bySupplier) return bySupplier;
-    }
-
-    const matNeedle = normText(params.materialName);
-    if (matNeedle) {
-      const bySpecialty = contacts.find((c) => {
-        const spec = normText(`${c.specialty || ''} ${c.company || ''} ${c.roleLabel || ''}`);
-        return (
-          spec &&
-          matNeedle
-            .split(/\s+/)
-            .filter((w) => w.length >= 4)
-            .some((word) => spec.includes(word))
-        );
-      });
-      if (bySpecialty) return bySpecialty;
-    }
-
-    if (params.contactType) {
-      const byType = contacts.find((c) => c.contactType === params.contactType);
-      if (byType) return byType;
-    }
-
-    return contacts[0];
+    const material = normText(params.materialName);
+    if (material.length < 4) return null;
+    return unique(contacts.filter(c =>
+      normText(c.specialty).split(/[,;]+/).some(term => {
+        const key = term.trim();
+        return key.length >= 4 && (material.includes(key) || key.includes(material));
+      }),
+    ));
   }
 }

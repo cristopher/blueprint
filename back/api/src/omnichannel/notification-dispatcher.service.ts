@@ -22,7 +22,6 @@ export interface DispatchNotificationInput {
   whatsappMessage: string;
   voiceObjective: string;
   excludePhone?: string;
-  maxRecipientsPerChannel?: number;
 }
 
 export interface DispatchedDelivery {
@@ -53,16 +52,20 @@ export class NotificationDispatcherService {
   ) {}
 
   private normalizeDigits(raw?: string | null): string {
-    return (raw || '').replace(/[^\d]/g, '').slice(-9);
+    const digits = (raw || '').replace(/\D/g, '');
+    return /^9\d{8}$/.test(digits) ? '56' + digits : digits;
   }
 
   private async resolveSystemContext(
     tenantId: string,
     explicitCtx?: AuthUserContext,
   ): Promise<AuthUserContext | null> {
-    if (explicitCtx) return explicitCtx;
+    if (explicitCtx) return explicitCtx.tenantId === tenantId ? explicitCtx : null;
     const admin = await this.prisma.user.findFirst({
-      where: { tenantId, isActive: true },
+      where: {
+        tenantId, isActive: true, tenant: { status: 'ACTIVE' },
+        membership: { role: { in: ['TENANT_ADMIN', 'OPERATIONS_MANAGER'] } },
+      },
       orderBy: { createdAt: 'asc' },
       include: { tenant: true, membership: true, projectRoles: true },
     });
@@ -83,17 +86,24 @@ export class NotificationDispatcherService {
     };
   }
 
+  async noDeliveryReason({ tenantId, eventType }: Pick<DispatchNotificationInput, 'tenantId' | 'eventType'>) {
+    const rules = await this.prisma.notificationRule.findMany({
+      where: { tenantId, eventType }, select: { enabled: true },
+    });
+    if (!rules.length) return 'No hay reglas de notificación configuradas.';
+    if (rules.every(rule => !rule.enabled)) return 'Las notificaciones de este tipo están desactivadas.';
+    return 'No hay destinatarios habilitados para esta obra o un remitente disponible.';
+  }
+
   async dispatch(input: DispatchNotificationInput): Promise<DispatchedDelivery[]> {
+    const callMode = this.voiceService?.getTransportMode(input.tenantId);
+    const whatsappMode = this.whatsappService?.getTransportMode(input.tenantId);
     const rules = await this.prisma.notificationRule.findMany({
       where: {
         tenantId: input.tenantId,
         eventType: input.eventType,
         enabled: true,
-        user: {
-          isActive: true,
-          membership: { isNot: null },
-          phone: { not: null },
-        },
+        user: { tenantId: input.tenantId },
       },
       include: {
         user: {
@@ -111,8 +121,7 @@ export class NotificationDispatcherService {
     if (!authCtx) return [];
 
     const excludeDigits = this.normalizeDigits(input.excludePhone);
-    const maxPerChannel = input.maxRecipientsPerChannel ?? 4;
-    const channelCounts = { WHATSAPP: 0, CALL: 0 };
+    const suppressed: Array<{ userId: string; channel: string; reason: string }> = [];
     const selectedRules: Array<{
       rule: (typeof rules)[number];
       phone: string;
@@ -120,103 +129,123 @@ export class NotificationDispatcherService {
     }> = [];
 
     for (const rule of rules) {
+      if (!rule.user.isActive || !rule.user.membership) {
+        suppressed.push({ userId: rule.user.id, channel: rule.channel, reason: 'inactive' });
+        continue;
+      }
       const phone = rule.user.phone?.trim();
-      if (!phone) continue;
-      if (excludeDigits && this.normalizeDigits(phone) === excludeDigits) continue;
+      if (!phone || (excludeDigits && this.normalizeDigits(phone) === excludeDigits)) {
+        suppressed.push({ userId: rule.user.id, channel: rule.channel, reason: phone ? 'excluded' : 'missing_phone' });
+        continue;
+      }
 
       // Respect project scoping for MEMBER users
       if (
-        input.projectId &&
         (rule.user.membership?.role ?? 'MEMBER') === 'MEMBER' &&
-        !rule.user.projectRoles.some((pr) => pr.projectId === input.projectId)
+        (!input.projectId || !rule.user.projectRoles.some((pr) => pr.projectId === input.projectId))
       ) {
+        suppressed.push({ userId: rule.user.id, channel: rule.channel, reason: 'unassigned' });
         continue;
       }
 
       const channel = rule.channel === 'CALL' ? 'CALL' : 'WHATSAPP';
-      if (channelCounts[channel] >= maxPerChannel) continue;
-      channelCounts[channel] += 1;
       selectedRules.push({ rule, phone, channel });
     }
 
-    const deliveriesRaw = await Promise.all(
-      selectedRules.map(async ({ rule, phone, channel }): Promise<DispatchedDelivery | null> => {
-        if (channel === 'CALL' && this.voiceService) {
-          try {
-            const call = await this.voiceService.createOutboundCall(authCtx, {
+    const deliver = async ({ rule, phone, channel }: (typeof selectedRules)[number]): Promise<DispatchedDelivery> => {
+      if (channel === 'CALL' && this.voiceService) {
+        try {
+          const call = await this.voiceService.createOutboundCall(authCtx, {
+            to: phone,
+            projectId: input.projectId || undefined,
+            transportMode: callMode,
+            objective: `Llamar a ${rule.user.fullName}. ${input.voiceObjective}`,
+          });
+          return {
+            userId: rule.user.id,
+            userName: rule.user.fullName,
+            phone,
+            channel: 'CALL',
+            status: 'ok',
+            detail: call.summary
+              ? `Llamada completada · ${call.summary}`
+              : `Llamada iniciada (${call.callSid || call.id})`,
+            summary: call.summary,
+            transcript: call.transcript?.length ? call.transcript : undefined,
+            timestamp: new Date().toISOString(),
+          };
+        } catch (err) {
+          return {
+            userId: rule.user.id,
+            userName: rule.user.fullName,
+            phone,
+            channel: 'CALL',
+            status: 'error',
+            detail: err instanceof Error ? err.message : 'Error al llamar',
+            timestamp: new Date().toISOString(),
+          };
+        }
+      }
+      if (channel === 'WHATSAPP' && this.whatsappService) {
+        try {
+          const res = await this.whatsappService.sendMessage(
+            authCtx,
+            {
               to: phone,
+              message: input.whatsappMessage,
+              transportMode: whatsappMode,
               projectId: input.projectId || undefined,
-              objective: `Llamar a ${rule.user.fullName}. ${input.voiceObjective}`,
-            });
-            return {
-              userId: rule.user.id,
-              userName: rule.user.fullName,
-              phone,
-              channel: 'CALL',
-              status: 'ok',
-              detail: call.summary
-                ? `Llamada completada · ${call.summary}`
-                : `Llamada iniciada (${call.callSid || call.id})`,
-              summary: call.summary,
-              transcript: call.transcript?.length ? call.transcript : undefined,
-              timestamp: new Date().toISOString(),
-            };
-          } catch (err) {
-            return {
-              userId: rule.user.id,
-              userName: rule.user.fullName,
-              phone,
-              channel: 'CALL',
-              status: 'error',
-              detail: err instanceof Error ? err.message : 'Error al llamar',
-              timestamp: new Date().toISOString(),
-            };
+            },
+            { skipOperationalSignals: true },
+          );
+          const reply = (res as { simulatedReply?: { senderName: string; text: string } })
+            .simulatedReply;
+          if (!reply) {
+            const { status } = await this.whatsappService.waitForSend(authCtx, res.jobId);
+            if (status !== 'SENT') throw new Error(status === 'FAILED'
+              ? 'Falló el envío por WhatsApp.'
+              : 'WhatsApp aún no ha confirmado el envío.');
           }
+          return {
+            userId: rule.user.id,
+            userName: rule.user.fullName,
+            phone,
+            channel: 'WHATSAPP',
+            status: 'ok',
+            detail: reply
+              ? `WhatsApp enviado y respondido por ${reply.senderName}`
+              : 'WhatsApp confirmó el envío.',
+            replyText: reply?.text,
+            timestamp: new Date().toISOString(),
+          };
+        } catch (err) {
+          return {
+            userId: rule.user.id,
+            userName: rule.user.fullName,
+            phone,
+            channel: 'WHATSAPP',
+            status: 'error',
+            detail: err instanceof Error ? err.message : 'Error al enviar WhatsApp',
+            timestamp: new Date().toISOString(),
+          };
         }
-        if (channel === 'WHATSAPP' && this.whatsappService) {
-          try {
-            const res = await this.whatsappService.sendMessage(
-              authCtx,
-              {
-                to: phone,
-                message: input.whatsappMessage,
-                projectId: input.projectId || undefined,
-              },
-              { skipOperationalSignals: true },
-            );
-            const reply = (res as { simulatedReply?: { senderName: string; text: string } })
-              .simulatedReply;
-            return {
-              userId: rule.user.id,
-              userName: rule.user.fullName,
-              phone,
-              channel: 'WHATSAPP',
-              status: 'ok',
-              detail: reply
-                ? `WhatsApp enviado y respondido por ${reply.senderName}`
-                : `WhatsApp encolado (job ${res.jobId})`,
-              replyText: reply?.text,
-              timestamp: new Date().toISOString(),
-            };
-          } catch (err) {
-            return {
-              userId: rule.user.id,
-              userName: rule.user.fullName,
-              phone,
-              channel: 'WHATSAPP',
-              status: 'error',
-              detail: err instanceof Error ? err.message : 'Error al enviar WhatsApp',
-              timestamp: new Date().toISOString(),
-            };
-          }
-        }
-        return null;
-      }),
-    );
+      }
+      return {
+        userId: rule.user.id, userName: rule.user.fullName, phone, channel,
+        status: 'error', detail: 'Canal no disponible.', timestamp: new Date().toISOString(),
+      };
+    };
 
-    const deliveries = deliveriesRaw.filter((d): d is DispatchedDelivery => d !== null);
+    // Limit concurrent provider requests, never the number of eligible safety recipients.
+    const deliveries: DispatchedDelivery[] = [];
+    await Promise.all((['CALL', 'WHATSAPP'] as const).map(async channel => {
+      const recipients = selectedRules.filter(item => item.channel === channel);
+      for (let i = 0; i < recipients.length; i += 4) {
+        deliveries.push(...await Promise.all(recipients.slice(i, i + 4).map(deliver)));
+      }
+    }));
 
-    if (deliveries.length > 0) {
+    if (deliveries.length || suppressed.length) {
       const audit = this.governance
         ? await this.governance
             .appendAuditEntry(this.prisma, {
@@ -229,6 +258,7 @@ export class NotificationDispatcherService {
               payload: {
                 eventType: input.eventType,
                 count: deliveries.length,
+                suppressed,
                 recipients: deliveries.map((d) => ({
                   user: d.userName,
                   channel: d.channel,

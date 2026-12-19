@@ -52,6 +52,11 @@ export class AutomationsController {
     return this.automationsService.deleteRule(user, id);
   }
 
+  @Post('preview')
+  preview(@CurrentUser() user: AuthUserContext, @Body() body: unknown) {
+    return this.automationsService.preview(user, body);
+  }
+
   @Post(':id/run')
   runRule(
     @CurrentUser() user: AuthUserContext,

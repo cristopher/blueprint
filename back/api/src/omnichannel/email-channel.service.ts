@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { EventChannel, type Prisma } from '@destraba/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { RoleSimulatorService } from './role-simulator.service';
@@ -12,6 +12,7 @@ export interface SendMissionEmailInput {
   body: string;
   objective?: string;
   simulateReply?: boolean;
+  forceSim?: boolean;
 }
 
 export interface SendMissionEmailResult {
@@ -28,7 +29,7 @@ export interface SendMissionEmailResult {
 @Injectable()
 export class EmailChannelService {
   private readonly logger = new Logger(EmailChannelService.name);
-  private transportMode: 'real' | 'sim' =
+  private readonly transportMode: 'real' | 'sim' =
     process.env.EMAIL_TRANSPORT === 'sim'
       ? 'sim'
       : process.env.EMAIL_TRANSPORT === 'real' || Boolean((process.env.RESEND_API_KEY || '').trim())
@@ -53,11 +54,6 @@ export class EmailChannelService {
     };
   }
 
-  setTransportMode(mode: 'real' | 'sim') {
-    this.transportMode = mode;
-    return this.getStatus();
-  }
-
   async sendMissionEmail(input: SendMissionEmailInput): Promise<SendMissionEmailResult> {
     const sentAt = new Date().toISOString();
     let messageId = `mail_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -66,47 +62,24 @@ export class EmailChannelService {
     const resendKey = (process.env.RESEND_API_KEY || '').trim();
     const fromAddr = (process.env.EMAIL_FROM || 'Destraba Obras <onboarding@resend.dev>').trim();
 
-    this.logger.log(
-      `[EMAIL] Preparando envío mode=${this.transportMode} resendConfigured=${Boolean(resendKey)} from="${fromAddr}" to="${input.toEmail}" subject="${input.subject}"`,
-    );
-
-    if (this.transportMode === 'real' && resendKey) {
-      try {
-        const res = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${resendKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: fromAddr,
-            to: [input.toEmail],
-            subject: input.subject,
-            text: input.body,
-          }),
-        });
-        const rawText = await res.text();
-        if (res.ok) {
-          const json = JSON.parse(rawText || '{}') as { id?: string };
-          if (json.id) messageId = json.id;
-          transport = 'resend';
-          this.logger.log(
-            `[EMAIL][RESEND OK] status=${res.status} id=${messageId} to=${input.toEmail}`,
-          );
-        } else {
-          this.logger.warn(
-            `[EMAIL][RESEND ERROR] status=${res.status} to=${input.toEmail} body=${rawText.slice(0, 300)} — registrando respaldo en bandeja local.`,
-          );
-        }
-      } catch (err) {
-        this.logger.error(
-          `[EMAIL][RESEND EXCEPTION] to=${input.toEmail} error=${err instanceof Error ? err.message : String(err)}`,
-        );
+    // A simulation is chosen before attempting delivery. A failed provider
+    // request must never turn into a successful synthetic conversation.
+    if (!input.forceSim && this.transportMode === 'real') {
+      if (!resendKey) throw new ServiceUnavailableException('Correo sin configurar.');
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        signal: AbortSignal.timeout(10_000),
+        headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: fromAddr, to: [input.toEmail], subject: input.subject, text: input.body }),
+      });
+      if (!res.ok) {
+        this.logger.warn(`Resend rechazó la solicitud (HTTP ${res.status}).`);
+        throw new ServiceUnavailableException('El proveedor rechazó el correo.');
       }
-    } else {
-      this.logger.log(
-        `[EMAIL][SIM] Envío registrado en bandeja local to=${input.toEmail} id=${messageId}`,
-      );
+      const result = await res.json() as { id?: string };
+      if (!result.id) throw new ServiceUnavailableException('Correo sin acuse del proveedor.');
+      messageId = result.id;
+      transport = 'resend';
     }
 
     await this.prisma.siteEvent
@@ -121,6 +94,7 @@ export class EmailChannelService {
           rawText: `Para: ${input.recipientName} <${input.toEmail}>\nAsunto: ${input.subject}\n\n${input.body}`,
           extractedJson: {
             direction: 'outbound',
+            simulated: transport === 'sim',
             toEmail: input.toEmail,
             recipientName: input.recipientName,
             subject: input.subject,

@@ -4,11 +4,8 @@ import {
   PhoneIncoming,
   PhoneOutgoing,
   PhoneOff,
-  Play,
-  Pause,
   RefreshCw,
   Sparkles,
-  Volume2,
   Plus,
 } from 'lucide-react';
 import { api, type ProjectItem, type TenantUserItem } from '../lib/api';
@@ -25,15 +22,12 @@ const NON_DIGIT_RE = /[^\d]/g;
 const EMPTY_CALLS: VoiceCallItem[] = [];
 
 function normalizePhoneKey(raw?: string | null): string {
-  return (raw || '').replace(NON_DIGIT_RE, '').slice(-9);
+  return (raw || '').replace(NON_DIGIT_RE, '');
 }
-
-const WAVEFORM_BARS = [18, 32, 24, 42, 28, 48, 36, 22, 40, 30, 46, 26, 38, 20, 34, 44, 28, 36, 22, 30, 42, 26, 18, 28];
 
 export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
   const [status, setStatus] = useState<VoiceStatusData | null>(null);
   const [selectedId, setSelectedId] = useState<string>('');
-  const [playingVisual, setPlayingVisual] = useState(false);
   const [showDialer, setShowDialer] = useState(false);
   const [to, setTo] = useState('');
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
@@ -48,7 +42,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
       const data = await api.voiceStatus();
       setStatus(data);
     } catch {
-      // ignore transient error
+      setStatus(null);
     }
   }, []);
 
@@ -79,7 +73,6 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
 
   const handleSelectCall = useCallback((id: string) => {
     setSelectedId(id);
-    setPlayingVisual(false);
   }, []);
 
   function resolveContactLabel(call: VoiceCallItem): { title: string; subtitle: string } {
@@ -96,12 +89,13 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
 
   async function handleStartCall(e: React.FormEvent) {
     e.preventDefault();
-    if (!to.trim()) return;
+    if (!to.trim() || !status?.configured || calling) return;
     setCalling(true);
     setError(null);
     try {
       const res = await api.voiceCall({
         to: to.trim(),
+        transportMode: status.transportMode,
         projectId: effectiveProjectId || undefined,
         objective: objective.trim() || undefined,
       });
@@ -119,14 +113,10 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
     try {
       await api.voiceHangup(id);
       await loadStatus();
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo colgar la llamada.');
     }
   }
-
-  const estimatedDuration = activeCall
-    ? `0:${String(Math.min(59, Math.max(12, (activeCall.transcript?.length || 2) * 8))).padStart(2, '0')}`
-    : '0:00';
 
   return (
     <div className="bg-white overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
@@ -135,7 +125,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
         <div className="h-14 px-4 bg-[#132347] text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <PhoneCall className="w-5 h-5" />
-            <span className="font-semibold text-[15px]">Llamadas de obra</span>
+            <span className="font-semibold text-[15px]">{status?.transportMode === 'sim' ? 'Simulador de voz' : 'Llamadas de obra'}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -157,10 +147,11 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
           </div>
         </div>
 
+        {error && !showDialer && <p role="alert" className="p-2 text-sm text-red-800">{error}</p>}
         {showDialer && (
           <form
             onSubmit={handleStartCall}
-            className="p-3.5 border-b border-[#E2E0D8] bg-[#F8F9FA] space-y-2.5"
+            className="p-3.5 overflow-y-auto border-b border-[#E2E0D8] bg-[#F8F9FA] space-y-2.5"
           >
             <div>
               <label className="block text-[11px] font-medium text-[#4B525E] mb-1">
@@ -174,7 +165,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
               >
                 <option value="">Selecciona a quién llamar...</option>
                 {users
-                  .filter((u) => u.phone)
+                  .filter((u) => u.phone && u.isActive)
                   .map((u) => (
                     <option key={u.id} value={u.phone || ''}>
                       {u.fullName} ({u.phone})
@@ -207,10 +198,11 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                 className="w-full p-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[12px]"
               />
             </div>
+            {!status?.configured && <div className="text-sm text-red-800">Canal de voz no disponible.</div>}
             {error && <div className="text-[12px] text-[#B42318]">{error}</div>}
             <button
               type="submit"
-              disabled={calling || !to}
+              disabled={calling || !to || !status?.configured}
               className="w-full h-9 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium"
             >
               {calling ? 'Conectando llamada...' : 'Iniciar llamada ahora'}
@@ -293,7 +285,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                 </div>
                 <div className="text-[12px] text-[#6B7280]">
                   {activeCall.projectName ? `${activeCall.projectName} · ` : ''}
-                  {activeCall.to} · {new Date(activeCall.createdAt).toLocaleString('es-CL')}
+                  {activeCall.direction === 'inbound' ? activeCall.from : activeCall.to} · {new Date(activeCall.createdAt).toLocaleString('es-CL')}
                 </div>
               </div>
               {['initiating', 'queued', 'ringing', 'in-progress'].includes(activeCall.status) && (
@@ -309,45 +301,6 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
             </header>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              {/* Visual Audio Recording Strip (UI icon only, no audio generation) */}
-              <div className="bg-white border border-[#E2E0D8] rounded-[8px] px-4 py-3 flex items-center gap-3.5">
-                <button
-                  type="button"
-                  onClick={() => setPlayingVisual((v) => !v)}
-                  className="w-10 h-10 rounded-full bg-[#132347] hover:bg-[#1C3263] text-white flex items-center justify-center shrink-0 transition-colors"
-                  aria-label={playingVisual ? 'Pausar grabación' : 'Reproducir grabación'}
-                  title="Registro de audio de la llamada"
-                >
-                  {playingVisual ? (
-                    <Pause className="w-4 h-4" />
-                  ) : (
-                    <Play className="w-4 h-4 ml-0.5" />
-                  )}
-                </button>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between text-[12px] mb-1">
-                    <span className="font-medium text-[#17191C] inline-flex items-center gap-1.5">
-                      <Volume2 className="w-3.5 h-3.5 text-[#1C3D8C]" />
-                      Audio de la llamada
-                    </span>
-                    <span className="font-mono text-[11px] text-[#6B7280]">
-                      {estimatedDuration}
-                    </span>
-                  </div>
-                  <div className="flex items-end gap-1 h-7">
-                    {WAVEFORM_BARS.map((h, i) => (
-                      <span
-                        key={i}
-                        style={{ height: `${Math.round((h / 48) * 100)}%` }}
-                        className={`flex-1 rounded-full transition-colors ${
-                          playingVisual && i < 12 ? 'bg-[#1C3D8C]' : 'bg-[#CBD5E1]'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-
               {/* AI Summary */}
               {activeCall.summary && (
                 <div className="bg-[#EBF0FA] border border-[#C5D4F2] rounded-[8px] p-4 space-y-1">
@@ -415,7 +368,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
           </>
         ) : (
           <div className="flex-1 flex items-center justify-center text-[14px] text-[#6B7280]">
-            Selecciona una llamada para ver su audio y transcripción.
+            Selecciona una llamada para ver su transcripción.
           </div>
         )}
       </section>

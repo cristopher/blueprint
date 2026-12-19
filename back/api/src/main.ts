@@ -27,7 +27,7 @@ async function bootstrap() {
     const started = Date.now();
     res.on('finish', () => {
       const ms = Date.now() - started;
-      const safeUrl = req.originalUrl.replace(/([?&]token=)[^&]+/i, '$1[redacted]');
+      const safeUrl = req.path;
       const msg = `${req.method} ${safeUrl} -> ${res.statusCode} (${ms}ms)`;
       if (res.statusCode >= 500) httpLogger.error(msg);
       else if (res.statusCode >= 400) httpLogger.warn(msg);

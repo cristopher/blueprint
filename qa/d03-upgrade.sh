@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 project="destraba-upgrade-$$"
-compose() { docker compose -p "$project" -f qa/compose.yaml "$@"; }
+compose() { docker compose --env-file /dev/null -p "$project" -f qa/compose.yaml "$@"; }
 sql() { compose exec -T db psql -qAt -v ON_ERROR_STOP=1 -U qa -d qa; }
 trap 'compose down' EXIT
 compose up -d --wait db
@@ -34,6 +34,17 @@ INSERT INTO "PlanningConstraint" (id,"tenantId","projectId","wbsCode","taskName"
  VALUES ('delay','t','p','A','Fundaciones','Demora','test','Test',now());
 INSERT INTO "PlanVersion" (id,"tenantId","projectId","versionNumber",label,"calendarJson","siteFixedDailyClp",kind,"createdAt")
  VALUES ('revision','t','p',2,'Revisión','{}',1234,'REVISION',now() + interval '1 day');
+-- Prior versions permitted races. A migration must keep history while closing duplicate work.
+INSERT INTO "PlanningDecision" (id,"tenantId","projectId","constraintId",folio,"wbsCode",title,"costClp",
+  "recoverDays","projectedBenefitClp",status,"decidedByUserId","decidedByEmail")
+ SELECT 'dec' || n,'t','p','delay','DEC-009','A','Despacho','450000',1,'750000','APPROVED','u','admin@example.com'
+ FROM generate_series(1,2) n;
+INSERT INTO "AutomationRule" (id,"tenantId",name,"isStarter","starterKey","triggerJson","conditionsJson","actionsJson","updatedAt")
+ SELECT 'rule' || n,'t','Despacho',true,'weekly','{}','[]','[]',now() FROM generate_series(1,2) n;
+INSERT INTO "AgentMission" (id,"tenantId","projectId","ruleId","targetName","targetRoleOrType","entityType",
+  "entityId","entityTitle","objectivePrompt","expectedFieldsJson","channelLadderJson","updatedAt")
+ SELECT 'mission' || n,'t','p','rule1','Proveedor','SUPPLIER','PO','po1','Compra','Despacho','[]','[]',now()
+ FROM generate_series(1,2) n;
 SQL
 fi
 for run in 1 2; do
@@ -50,6 +61,10 @@ SQL
 if [ "${FROM_MAIN:-0}" = 1 ]; then
   test "$(echo 'SELECT name FROM "GanttTask" WHERE "planVersionId"=$$legacy$$' | sql)" = Fundaciones
   test "$(echo 'SELECT "planVersion" FROM "PlanningConstraint" WHERE id=$$delay$$' | sql)" = 1
+  test "$(echo 'SELECT count(*),count(DISTINCT folio),count("legacyFolio"),sum("costClp"::int) FROM "PlanningDecision"' | sql)" = '2|2|1|900000'
+  test "$(echo 'SELECT sequence FROM "AuditCounter" WHERE id=$$project/p/DEC$$' | sql)" = 9
+  test "$(echo 'SELECT count(*),count("starterKey"),count(*) FILTER(WHERE enabled) FROM "AutomationRule"' | sql)" = '2|1|1'
+  test "$(echo 'SELECT count(*),count(*) FILTER(WHERE status=$$CANCELLED$$) FROM "AgentMission"' | sql)" = '2|1'
 fi
 test "$result" = 'TENANT_ADMIN|SITE_ADMIN|12345|f|t'
 test "$(echo 'SELECT "isDemo" FROM "User" WHERE id=$$s$$' | sql)" = t

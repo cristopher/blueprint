@@ -79,6 +79,8 @@ const MISSION_STATUS_STYLE: Record<
   string,
   { label: string; color: string; bg: string; border: string }
 > = {
+  PROCESSING: { label: 'Procesando', color: '#1C3D8C', bg: '#EBF0FA', border: '#C5D4F2' },
+  FAILED: { label: 'Entrega fallida', color: '#B42318', bg: '#FEF3F2', border: '#FECDCA' },
   ACHIEVED: {
     label: 'Objetivo logrado',
     color: '#157347',
@@ -385,10 +387,20 @@ export function AutomationsPanel({
     null,
   );
 
-  const canEdit =
-    currentUser.tenantRole === 'TENANT_ADMIN' ||
-    currentUser.tenantRole === 'OPERATIONS_MANAGER' ||
-    currentUser.projectRoles.some((r) => r.role !== 'AUDITOR_ITO');
+  const canWriteGlobal = currentUser.tenantRole === 'TENANT_ADMIN' ||
+    currentUser.tenantRole === 'OPERATIONS_MANAGER';
+  const canWrite = (projectId: string | null) => canWriteGlobal ||
+    currentUser.projectRoles.some(r => r.projectId === projectId && r.role !== 'AUDITOR_ITO');
+  const writableProjects = projects.filter(p => canWrite(p.id));
+  const canEdit = draft ? canWrite(draft.projectId) : canWriteGlobal || writableProjects.length > 0;
+  const canExecute = canEdit && !isNewDraft && !dirty && draft?.enabled === true;
+
+  function resetTestOptions() {
+    setRunProjectId('');
+    setIgnoreWorkingHoursForTest(true);
+    setAutoSimulateReplyOnLive(false);
+    setLastTraceResult(null);
+  }
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -420,18 +432,27 @@ export function AutomationsPanel({
   }, [loadAll]);
 
   useEffect(() => {
-    const onSse = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ type?: string }>).detail;
-      if (detail?.type === 'mission_updated') {
-        void api.listMissions().then((list) => {
-          setMissions(list);
-          setSelectedMission((curr) => (curr ? list.find((m) => m.id === curr.id) || curr : null));
-        });
-      }
+    let sequence = 0;
+    const refresh = () => {
+      const request = ++sequence;
+      void api.listMissions().then(list => {
+        if (request !== sequence) return;
+        setMissions(list);
+        setSelectedMission(curr => curr ? list.find(m => m.id === curr.id) ?? null : null);
+      }).catch(() => setBanner({ kind: 'warn', text: 'No se pudo actualizar el estado de las gestiones.' }));
     };
+    const onSse = (ev: Event) => {
+      if ((ev as CustomEvent<{ type?: string }>).detail?.type === 'mission_updated') refresh();
+    };
+    // Provider receipts can arrive without a new conversation event.
+    const timer = hubTab === 'missions' ? window.setInterval(refresh, 15000) : undefined;
     window.addEventListener('destraba:sse-event', onSse);
-    return () => window.removeEventListener('destraba:sse-event', onSse);
-  }, []);
+    return () => {
+      sequence++;
+      window.clearInterval(timer);
+      window.removeEventListener('destraba:sse-event', onSse);
+    };
+  }, [hubTab]);
 
   const traceByStepId = useMemo(() => {
     const map = new Map<string, StepExecutionTraceItem>();
@@ -471,7 +492,7 @@ export function AutomationsPanel({
     let inFlightMissions = 0;
     let achievedMissions = 0;
     for (const m of missions) {
-      if (m.status === 'WAITING_REPLY' || m.status === 'IN_PROGRESS') {
+      if (['WAITING_REPLY', 'IN_PROGRESS', 'PROCESSING'].includes(m.status)) {
         inFlightMissions += 1;
       } else if (m.status === 'ACHIEVED') {
         achievedMissions += 1;
@@ -485,7 +506,7 @@ export function AutomationsPanel({
     setDraft(structuredClone(rule));
     setIsNewDraft(false);
     setDirty(false);
-    setLastTraceResult(null);
+    resetTestOptions();
     setSettingsOpen(false);
     setBanner(null);
     setViewMode('editor');
@@ -497,8 +518,7 @@ export function AutomationsPanel({
         try {
           const res = await api.runAutomation(rule.id, {
             dryRun: true,
-            projectId: runProjectId || undefined,
-            ignoreWorkingHours: ignoreWorkingHoursForTest,
+            ignoreWorkingHours: true,
           });
           setLastTraceResult(res);
           const runList = await api.listAutomationRuns();
@@ -529,7 +549,7 @@ export function AutomationsPanel({
           projectCode: null,
           name: `${tpl.name} (copia)`,
           description: tpl.description,
-          enabled: true,
+          enabled: false,
           isStarter: false,
           starterKey: null,
           respectWorkingHours: tpl.respectWorkingHours,
@@ -548,7 +568,7 @@ export function AutomationsPanel({
           projectCode: null,
           name: '',
           description: '',
-          enabled: true,
+          enabled: false,
           isStarter: false,
           starterKey: null,
           respectWorkingHours: true,
@@ -571,10 +591,11 @@ export function AutomationsPanel({
           updatedAt: nowIso,
         };
 
+    if (!canWriteGlobal) freshDraft.projectId = writableProjects[0]?.id ?? null;
     setDraft(freshDraft);
     setIsNewDraft(true);
     setDirty(true);
-    setLastTraceResult(null);
+    resetTestOptions();
     setSettingsOpen(false);
     setBanner(null);
     setViewMode('editor');
@@ -588,35 +609,32 @@ export function AutomationsPanel({
     setDraft(null);
     setIsNewDraft(false);
     setDirty(false);
-    setLastTraceResult(null);
+    resetTestOptions();
     setSettingsOpen(false);
     setViewMode('hub');
     window.scrollTo(0, 0);
   }
 
   function updateDraft(mutator: (next: AutomationRuleItem) => void) {
-    if (!draft) return;
+    if (!draft || !canEdit || busyAction) return;
     const copy = structuredClone(draft);
     mutator(copy);
+    if (draft.projectId !== copy.projectId) resetTestOptions();
+    setLastTraceResult(null);
     setDraft(copy);
     setDirty(true);
   }
 
-  async function persistDraft(): Promise<AutomationRuleItem | null> {
-    if (!draft) return null;
-    const cleanName = draft.name.trim() || 'Regla personalizada de obra';
+  function rulePayload(rule: AutomationRuleItem) {
+    const { description, projectId, enabled, respectWorkingHours, trigger, conditions, actions } = rule;
+    return { name: rule.name.trim() || 'Regla personalizada de obra', description, projectId,
+      enabled, respectWorkingHours, trigger, conditions, actions };
+  }
 
+  async function persistDraft(): Promise<AutomationRuleItem | null> {
+    if (!draft || !canEdit) return null;
     if (isNewDraft) {
-      const created = await api.createAutomation({
-        name: cleanName,
-        description: draft.description,
-        projectId: draft.projectId,
-        enabled: draft.enabled,
-        respectWorkingHours: draft.respectWorkingHours,
-        trigger: draft.trigger,
-        conditions: draft.conditions,
-        actions: draft.actions,
-      });
+      const created = await api.createAutomation(rulePayload(draft));
       setRules((prev) => [created, ...prev]);
       setDraft(structuredClone(created));
       setIsNewDraft(false);
@@ -624,17 +642,8 @@ export function AutomationsPanel({
       return created;
     }
 
-    const updated = await api.updateAutomation(draft.id, {
-      name: cleanName,
-      description: draft.description,
-      projectId: draft.projectId,
-      enabled: draft.enabled,
-      respectWorkingHours: draft.respectWorkingHours,
-      trigger: draft.trigger,
-      conditions: draft.conditions,
-      actions: draft.actions,
-    });
-    setRules((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    const updated = await api.updateAutomation(draft.id, rulePayload(draft));
+    setRules(prev => prev.map(r => r.id === updated.id ? updated : r));
     setDraft(structuredClone(updated));
     setDirty(false);
     return updated;
@@ -700,23 +709,19 @@ export function AutomationsPanel({
   }
 
   async function handleRunCurrentRule(dryRun: boolean) {
-    if (!draft) return;
+    if (!draft || busyAction || (!dryRun && !canExecute)) return;
     setBusyAction(true);
     setBanner(null);
     try {
-      let targetRuleId = draft.id;
-      if ((isNewDraft || dirty) && canEdit) {
-        const saved = await persistDraft();
-        if (!saved) return;
-        targetRuleId = saved.id;
-      }
-
-      const res = await api.runAutomation(targetRuleId, {
-        dryRun,
-        projectId: runProjectId || undefined,
+      const options = {
+        projectId: draft.projectId ? undefined : runProjectId || undefined,
         ignoreWorkingHours: ignoreWorkingHoursForTest,
-        autoSimulateReply: dryRun ? false : autoSimulateReplyOnLive,
-      });
+      };
+      const res = dryRun
+        ? isNewDraft || dirty
+          ? await api.previewAutomation(rulePayload(draft), options)
+          : await api.runAutomation(draft.id, { dryRun: true, ...options })
+        : await api.runAutomation(draft.id, { dryRun: false, autoSimulateReply: autoSimulateReplyOnLive });
 
       setLastTraceResult(res);
 
@@ -735,7 +740,7 @@ export function AutomationsPanel({
       } else if (res.deferredByWorkingHours && !dryRun) {
         setBanner({
           kind: 'warn',
-          text: `${res.summary} Abre Ajustes si deseas omitir el horario laboral en esta prueba.`,
+          text: `${res.summary} Se reintentará en horario laboral.`,
         });
       }
     } catch (err) {
@@ -1107,9 +1112,10 @@ export function AutomationsPanel({
         {/* Barra superior única sticky */}
         <div className="sticky top-0 z-20 bg-white border border-[#E2E0D8] rounded-[10px] px-4 py-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="flex items-center gap-3 min-w-0 flex-1 basis-60">
               <button
                 type="button"
+                disabled={busyAction}
                 onClick={backToGallery}
                 className="h-9 px-3 rounded-[6px] border border-[#E2E0D8] hover:border-[#C8C5BA] bg-[#FAF9F6] text-[13px] font-medium text-[#17191C] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
@@ -1160,7 +1166,7 @@ export function AutomationsPanel({
             </div>
 
             {/* Acciones de barra superior */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 w-full min-w-0 lg:w-auto">
               {!isNewDraft && (
                 <div className="inline-flex items-center gap-2 px-2.5 h-9 rounded-[6px] border border-[#E2E0D8] bg-[#FAF9F6] text-[12.5px] font-medium text-[#17191C]">
                   <span>{draft.enabled ? 'Activa' : 'Pausada'}</span>
@@ -1204,12 +1210,13 @@ export function AutomationsPanel({
                 <>
                   <button
                     type="button"
-                    disabled={busyAction}
+                    disabled={busyAction || !canExecute}
+                    title={!canExecute ? "Guarda y activa la regla para ejecutar" : undefined}
                     onClick={() => void handleRunCurrentRule(false)}
-                    className="h-9 px-3.5 rounded-[6px] bg-[#157347] hover:bg-[#115E3A] text-white text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                    className="h-9 px-3.5 rounded-[6px] bg-[#157347] hover:bg-[#115E3A] disabled:opacity-45 text-white text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                   >
                     <Play className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    Ejecutar
+                    {autoSimulateReplyOnLive ? 'Probar respuestas' : 'Ejecutar'}
                   </button>
 
                   <button
@@ -1249,8 +1256,8 @@ export function AutomationsPanel({
                   ariaLabel="Obra a vigilar"
                   value={draft.projectId || ''}
                   options={[
-                    { value: '', label: 'Todas las obras de la constructora' },
-                    ...projects.map((p): DropdownOption => ({
+                    ...(canWriteGlobal || !draft.projectId ? [{ value: '', label: 'Todas las obras de la constructora' }] : []),
+                    ...projects.filter(p => canWrite(p.id) || p.id === draft.projectId).map((p): DropdownOption => ({
                       value: p.id,
                       label: `Solo ${p.name} (${p.code})`,
                     })),
@@ -1291,7 +1298,8 @@ export function AutomationsPanel({
                 <DropdownSelect
                   fullWidth
                   ariaLabel="Obra para simulación"
-                  value={runProjectId}
+                  disabled={!!draft.projectId}
+                  value={draft.projectId || runProjectId}
                   options={[
                     { value: '', label: 'Evaluar sobre todas mis obras' },
                     ...projects.map((p): DropdownOption => ({
@@ -1299,7 +1307,7 @@ export function AutomationsPanel({
                       label: `${p.name} (${p.code})`,
                     })),
                   ]}
-                  onChange={setRunProjectId}
+                  onChange={v => { setRunProjectId(v); setLastTraceResult(null); }}
                 />
               </div>
 
@@ -1311,7 +1319,7 @@ export function AutomationsPanel({
                     onChange={(e) => setIgnoreWorkingHoursForTest(e.target.checked)}
                     className="rounded border-[#C8C5BA]"
                   />
-                  <span>Omitir horario laboral al probar o ejecutar manualmente</span>
+                  <span>Omitir horario laboral solo al simular</span>
                 </label>
 
                 <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -1321,7 +1329,7 @@ export function AutomationsPanel({
                     onChange={(e) => setAutoSimulateReplyOnLive(e.target.checked)}
                     className="rounded border-[#C8C5BA]"
                   />
-                  <span>Simular respuesta automática inmediata al ejecutar</span>
+                  <span>Probar respuestas sin llamadas, envíos ni tareas reales</span>
                 </label>
               </div>
             </div>
@@ -1880,7 +1888,7 @@ export function AutomationsPanel({
 
                       <ToggleSwitch
                         checked={r.enabled}
-                        disabled={!canEdit}
+                        disabled={!canWrite(r.projectId)}
                         ariaLabel={`Activar o pausar ${r.name}`}
                         onChange={() => void handleToggleRuleInGallery(r)}
                       />
@@ -1923,7 +1931,7 @@ export function AutomationsPanel({
                 {/* Pie de tarjeta */}
                 <div className="mt-4 pt-3 border-t border-[#EFEDE7] flex items-center justify-between gap-2 text-[12.5px]">
                   <span className="text-[#6B7280] truncate">
-                    {r.runCount > 0
+                    {!r.enabled ? 'Pausada' : r.runCount > 0
                       ? `${r.runCount} ${r.runCount === 1 ? 'ejecución' : 'ejecuciones'}`
                       : r.respectWorkingHours
                         ? 'Listo · Horario laboral'
@@ -1974,7 +1982,8 @@ export function AutomationsPanel({
           ) : (
             missions.map((m) => {
               const st = MISSION_STATUS_STYLE[m.status] || MISSION_STATUS_STYLE.IN_PROGRESS;
-              const isOpen = m.status === 'WAITING_REPLY' || m.status === 'IN_PROGRESS';
+              const pending = m.attempts.at(-1)?.status === 'PENDING';
+              const isOpen = m.status === 'WAITING_REPLY' && !pending;
               return (
                 <div
                   key={m.id}
@@ -1991,7 +2000,7 @@ export function AutomationsPanel({
                             borderColor: st.border,
                           }}
                         >
-                          {st.label}
+                          {m.simulated && 'Simulación · '}{pending ? 'En espera de entrega' : st.label}
                         </span>
                         <span className="text-[15px] font-semibold text-[#17191C]">
                           {m.entityTitle}
@@ -2022,9 +2031,9 @@ export function AutomationsPanel({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {isOpen && canEdit && (
+                      {isOpen && canWrite(m.projectId) && (
                         <>
-                          <button
+                          {m.simulated && <button
                             type="button"
                             disabled={busyAction}
                             onClick={() =>
@@ -2034,7 +2043,7 @@ export function AutomationsPanel({
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                             Simular que responde
-                          </button>
+                          </button>}
                           <button
                             type="button"
                             disabled={busyAction}
@@ -2050,7 +2059,7 @@ export function AutomationsPanel({
                       )}
                       <button
                         type="button"
-                        onClick={() => setSelectedMission(m)}
+                        onClick={() => { setCustomReplyDraft(''); setSelectedMission(m); }}
                         className="h-9 px-3.5 rounded-[6px] bg-white border border-[#C8C5BA] hover:border-[#1C3D8C] text-[#17191C] text-[13px] font-medium whitespace-nowrap"
                       >
                         Ver detalle ({m.attempts.length})
@@ -2279,18 +2288,24 @@ export function AutomationsPanel({
                   </div>
                 )}
 
-              {(selectedMission.status === 'WAITING_REPLY' ||
-                selectedMission.status === 'IN_PROGRESS') &&
-                canEdit && (
+              {selectedMission.status === 'WAITING_REPLY' && canWrite(selectedMission.projectId) && (
                   <div className="rounded-[8px] border border-[#C5D4F2] bg-[#EBF0FA]/45 p-4 space-y-3">
                     <div className="text-[13px] font-semibold text-[#1C3D8C]">
-                      Probar comportamiento ante respuesta o silencio
+                      {selectedMission.simulated ? 'Seguimiento de la simulación' : 'Seguimiento de la gestión'}
                     </div>
 
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         disabled={busyAction}
+                        onClick={() => void handleAdvanceMission(selectedMission.id, 'CANCEL')}
+                        className="h-9 px-3 rounded-md bg-white border text-[12.5px]"
+                      >
+                        Cancelar gestión
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction || selectedMission.attempts.at(-1)?.status === 'PENDING'}
                         onClick={() =>
                           void handleAdvanceMission(selectedMission.id, 'NO_ANSWER_NEXT_CHANNEL')
                         }
@@ -2300,7 +2315,7 @@ export function AutomationsPanel({
                         No contesta → Siguiente canal
                       </button>
 
-                      <button
+                      {selectedMission.simulated && <button
                         type="button"
                         disabled={busyAction}
                         onClick={() =>
@@ -2310,10 +2325,10 @@ export function AutomationsPanel({
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         Simular respuesta automática
-                      </button>
+                      </button>}
                     </div>
 
-                    <div className="space-y-1.5 pt-1">
+                    {selectedMission.simulated && <div className="space-y-1.5 pt-1">
                       <label className="block text-[12px] font-medium text-[#4B525E]">
                         O escribe qué responde el contacto en este canal:
                       </label>
@@ -2339,7 +2354,7 @@ export function AutomationsPanel({
                           Evaluar
                         </button>
                       </div>
-                    </div>
+                    </div>}
                   </div>
                 )}
 
@@ -2357,7 +2372,7 @@ export function AutomationsPanel({
                       <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#17191C]">
                         <ChannelIcon channel={att.channel} className="w-4 h-4 text-[#1C3D8C]" />
                         <span>
-                          Intento {idx + 1}: {att.channelLabel}
+                          Intento {idx + 1}: {att.channelLabel} · {att.status}
                         </span>
                       </div>
                       <span className="font-numeric text-[11.5px] text-[#6B7280]">

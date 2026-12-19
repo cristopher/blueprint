@@ -1,8 +1,40 @@
-# Destraba end-to-end QA · 19 December 2026
+# Destraba regression checks
+
+## Run the full suite
+
+Use Docker Compose, Node.js 22, the installed backend and frontend workspaces, and Playwright with Chromium. Run these commands from the repository root. If Playwright is installed outside the workspace, set `QA_PLAYWRIGHT` to its local `index.mjs` path.
+
+```sh
+(cd back && npm test && npm run typecheck)
+(cd front && npm test && npm run typecheck && npm run build)
+sh qa/d03-upgrade.sh
+FROM_MAIN=1 sh qa/d03-upgrade.sh
+sh qa/regression.sh
+```
+
+The [regression script](regression.sh) builds the current checkout and runs the original [HTTP suite](checks.mjs) on its own seed. It starts a second database for the domain and browser tests, assigns a temporary loopback port and tears down both stacks. Only the web proxy is exposed on the host. The worker and model use local fixtures. The API has no production credentials. The [browser runner](regression-browser.mjs) uses a new context for every walkthrough and checks the event subscription headers. Screenshots go to a temporary directory.
+
+| Workflow | Regression coverage |
+| --- | --- |
+| Projects, team and sessions | [Browser](browser.mjs), [publication](d03-browser.mjs), [roles and revisions](d03.mjs), [database scope](d03-scope.cjs) |
+| Decisions and audit | [Two concurrent reviewers, stale proposals, retry keys, AI costs and signed entries](decisions.mjs), [server-backed approval and rejection](d04.mjs) |
+| Weekly imports | [Inventory, dates, permissions and notification policy](weekly.mjs), [CSV, XLSX and project switching](weekly-browser.mjs) |
+| Automation and contacts | [Scope, recipients, simulated delivery, de-duplication, deadlines and reopening](automations.mjs), [editor and directory](automation-editor.mjs) |
+| Voice, WhatsApp and safety | [Signed upgrade, transport separation, attachment controls, drafts and errors](communications-browser.mjs), [BullMQ reports, media authorization and five recipients](communications-signals.mjs) |
+
+The automation tests move database deadlines into the past and wait for the actual polling worker. The browser and HTTP checks exercise authenticated provider fixtures. Real delivery, live call audio, carrier behavior and model quality require separate provider testing.
+
+## Upgrade and behavior notes
+
+- Apply the database migrations before deploying the updated API. [0005](../back/packages/database/prisma/migrations/0005_qa_integrity/migration.sql) preserves prior decision amounts and tasks. It records duplicate folios in `PlanningDecision.legacyFolio` and renames the later receipts. Reconcile flagged costs with the original approvals. It also pauses extra starter copies and cancels duplicate active missions. Existing signed records stay intact.
+- New rules start paused. A preview of an unsaved draft creates no rule or run. A manual launch processes at most three matches per project. Weekly events process the new shortages from that upload. Unconfirmed WhatsApp sends stop for review after 15 minutes. Groups remain read-only.
+- The event stream now requires a bearer header. Real voice callbacks require `TWILIO_AUTH_TOKEN` and the matching HTTPS `PUBLIC_BASE_URL`. Set `VOICE_DEFAULT_TENANT_SLUG` to the active tenant receiving inbound calls. Voice and WhatsApp overrides are isolated by tenant and reset to the configured defaults at API restart.
+
+## Historical baseline from 19 December 2026
 
 **103 of 103 integration checks passed.** All 95 original checks ran again, including the nine that previously failed. Eight new checks cover registration validation, seed budgets, trimmed duplicates, dates, overnight shifts and assignment edits. The Playwright walkthrough, 24 backend tests, four frontend tests, builds and type checks passed.
 
-[Original results](evidence/api-before.csv) · [Final results](evidence/api-checks.csv) · [Browser checks](browser.mjs)
+[Original results](evidence/api-before.csv) · [Original retest](evidence/api-checks.csv) · [Browser checks](browser.mjs)
 
 | Test area | Passed | Failed |
 | --- | ---: | ---: |
@@ -13,7 +45,7 @@
 | WhatsApp transport, inbox and access controls | 17 | 0 |
 | AI context, classification and permissions | 10 | 0 |
 
-## Retest findings
+### Historical findings
 
 - **Account switching.** A Litoral administrator opened a project draft in tab A. Tab B logged out and signed in as Andes. Tab A returned to login on logout, then loaded the Andes heading and workspace together. PostgreSQL contained zero projects with the draft code `TABS-QA`. A separate test checks a late inbox response and blocks a stale write before it reaches the network. Two tabs sharing an expired session now coordinate renewal where Web Locks are supported. [Before](evidence/01-tab-identity.png) · [After](evidence/05-tab-fixed.png)
 - **Demo accounts.** The original shared password, shortcuts and automatic seeding remain enabled for testing by request. Verified all five local accounts and their project counts, budget accounts and WhatsApp permissions. The Andes test administrator can still access the linked phone. Keep this configuration private. Docker publishes web, API, PostgreSQL and Redis on loopback. The configured WhatsApp owner identifier is reserved during public sign-up.
@@ -59,7 +91,7 @@ docker compose -p destraba-browserqa -f qa/compose.yaml -f qa/browser.yaml down
 
 The live login and status checks and the separate worker stop and restart are excluded from these commands.
 
-The historical [D04 walkthrough](d04.mjs) used the original local routes and checks the portfolio, task details, slack, transport costs, keyboard access to reports, simulated decisions and project permissions. It checks widths from 320 to 1366 pixels. See the [desktop simulator](evidence/d04-simulator.png) and [mobile project view](evidence/d04-project-mobile.png). The isolated QA site uses simulated providers and synthetic project data.
+The [D04 walkthrough](d04.mjs) publishes a plan and imports a real shortage in a synthetic tenant. It checks keyboard navigation, signed and invalid costs, a simulated API outage and retry, decision receipts, permissions and responsive layouts from 320 to 1366 pixels.
 
 ## D03
 
@@ -77,4 +109,4 @@ docker compose -p destraba-d03-qa -f qa/compose.yaml down
 
 [Scope checks](d03-scope.cjs) exercise the Prisma extension and database constraints. [HTTP checks](d03.mjs) verify the three seeded projects, tenant separation, concurrent publication, exact amounts, version history, weekly approvals, delay calculations across revisions and role changes with the original token. Use a fresh stack for these checks, since the other walkthroughs create additional projects.
 
-For the [browser check](d03-browser.mjs), use the isolated browser stack described above. Import `projectQA` from `./qa/d03-browser.mjs` and run `await projectQA(await browser.newPage(), 'http://127.0.0.1:55174')` in a fresh browser. The older walkthroughs use the pre-merge navigation and local D04 aliases. It creates a separate synthetic company, checks the editor and published view at five viewport widths, reloads the schedule, checks that a live refresh cannot overwrite a concurrent publication and verifies role edits and revocation. [Published schedule](evidence/d03-publication.png)
+For the [browser check](d03-browser.mjs), use the isolated browser stack described above. Import `projectQA` from `./qa/d03-browser.mjs` and run `await projectQA(await browser.newPage(), 'http://127.0.0.1:55174')` in a fresh browser. The walkthrough creates a separate synthetic company, checks the editor and published view at five viewport widths, reloads the schedule, checks that a live refresh cannot overwrite a concurrent publication and verifies role edits and revocation. [Published schedule](evidence/d03-publication.png)

@@ -77,7 +77,8 @@ test('the live event stream rechecks project access per event, including after r
     isDemo: false, membership: { role: 'MEMBER' }, projectRoles: roles,
   }) } });
   const seen = [];
-  const subscription = (await controller.stream('session')).subscribe(({ data }) => seen.push(data.projectId));
+  await assert.rejects(controller.stream('session'), {status: 401});
+  const subscription = (await controller.stream('Bearer session')).subscribe(({ data }) => seen.push(data.projectId));
   try {
     const alert = projectId => events.emit({ type: 'hse_alert', projectId, tenantId: 't', title:'QA', detail:'QA' });
     alert('south');
@@ -132,7 +133,8 @@ test('weekly dispatch never reuses removed, inactive or cleared recipients', asy
 
 test('voice creation, history and hangup respect the current project roles', async () => {
   const service = Object.create(VoiceService.prototype);
-  Object.assign(service,{recentCalls:[],callContexts:new Map(),transportMode:'sim',persistToDisk:()=>{},
+  const { TransportModes } = require('../api/dist/omnichannel/transport-mode');
+  Object.assign(service,{recentCalls:[],callContexts:new Map(),modes:new TransportModes('sim'),persistToDisk:()=>{},
     prisma:{project:{findFirst:async()=>({name:'Norte'})}}});
   const body = {projectId:'norte', to:'+56911112222', objective:'Solo norte'};
   const call = await service.createOutboundCall(principal,body);

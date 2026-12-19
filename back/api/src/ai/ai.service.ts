@@ -1,3 +1,4 @@
+import { GovernanceService } from '../governance/governance.service';
 import { BadRequestException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateObject, generateText } from 'ai';
@@ -53,7 +54,7 @@ const ClassificationOutputSchema = z.object({
 export class AiService {
   private readonly logger = new Logger(AiService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly governance: GovernanceService) {}
 
   private getModel() {
     const apiKey = process.env.OPENAI_API_KEY?.trim();
@@ -131,11 +132,13 @@ export class AiService {
       throw new BadRequestException('Obra no encontrada en tu constructora.');
     }
 
-    const recentEvents = await this.prisma.siteEvent.findMany({
+    const events = await this.prisma.siteEvent.findMany({
       where: { tenantId: ctx.tenantId, projectId: projectFilter },
       orderBy: { createdAt: 'desc' },
-      take: 10,
+      take: 30,
     });
+    const recentEvents = events.filter(e => !e.externalId?.startsWith('sim_') &&
+      !(e.extractedJson as { simulated?: boolean } | null)?.simulated).slice(0, 10);
 
     const citations: AnswerCitation[] = [];
 
@@ -277,15 +280,14 @@ export class AiService {
       prompt: `Contexto verificado de la constructora:\n${JSON.stringify(contextSummary, null, 2)}\n\nPregunta del usuario:\n${parsed.data.question}`,
     });
 
-    await this.prisma.auditLog.create({
-      data: {
-        tenantId: ctx.tenantId,
-        projectId: parsed.data.projectId,
-        actorUserId: ctx.userId,
-        actorEmail: ctx.email,
-        action: 'AI_ASK',
-        payloadJson: { model: modelName, question: parsed.data.question },
-      },
+    await this.governance.appendAuditEntry(this.prisma, {
+      tenantId: ctx.tenantId,
+      projectId: parsed.data.projectId,
+      actorUserId: ctx.userId,
+      actorEmail: ctx.email,
+      action: 'AI_ASK',
+      folioPrefix: 'AI',
+      payload: { model: modelName },
     });
 
     return {
@@ -313,14 +315,13 @@ export class AiService {
       prompt: `Reporte recibido en obra:\n"${parsed.data.text}"`,
     });
 
-    await this.prisma.auditLog.create({
-      data: {
-        tenantId: ctx.tenantId,
-        actorUserId: ctx.userId,
-        actorEmail: ctx.email,
-        action: 'AI_CLASSIFY',
-        payloadJson: { model: modelName, result: result.object },
-      },
+    await this.governance.appendAuditEntry(this.prisma, {
+      tenantId: ctx.tenantId,
+      actorUserId: ctx.userId,
+      actorEmail: ctx.email,
+      action: 'AI_CLASSIFY',
+      folioPrefix: 'AI',
+      payload: { model: modelName, result: result.object },
     });
 
     return {

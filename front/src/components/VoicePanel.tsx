@@ -4,11 +4,12 @@ import { api, type ProjectItem } from '../lib/api';
 
 interface VoicePanelProps {
   projects: ProjectItem[];
+  mode: 'sim' | 'real';
 }
 
 type VoiceStatusData = Awaited<ReturnType<typeof api.voiceStatus>>;
 
-export function VoicePanel({ projects }: VoicePanelProps) {
+export function VoicePanel({ projects, mode }: VoicePanelProps) {
   const [status, setStatus] = useState<VoiceStatusData | null>(null);
   const [loading, setLoading] = useState(true);
   const [to, setTo] = useState('+569');
@@ -26,6 +27,7 @@ export function VoicePanel({ projects }: VoicePanelProps) {
       const data = await api.voiceStatus();
       setStatus(data);
     } catch (err) {
+      setStatus(null);
       setError(err instanceof Error ? err.message : 'No se pudo cargar estado de llamadas');
     } finally {
       setLoading(false);
@@ -56,19 +58,24 @@ export function VoicePanel({ projects }: VoicePanelProps) {
     }
   }
 
+  const modeChanged = status && mode !== status.transportMode;
+  const canCall = !calling && status?.configured && !modeChanged;
+
   async function handleCall(e: React.FormEvent) {
     e.preventDefault();
+    if (!canCall) return;
     setError(null);
     setSuccessMsg(null);
     setCalling(true);
     try {
       const res = await api.voiceCall({
         to,
+        transportMode: mode,
         projectId: projectId || undefined,
         objective: objective.trim() || undefined,
         voice,
       });
-      setSuccessMsg(`Llamada iniciada hacia ${res.to} (SID: ${res.callSid || res.id})`);
+      setSuccessMsg(mode === 'sim' ? `Simulación completada con ${res.to}.` : `Llamada iniciada hacia ${res.to}.`);
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al iniciar la llamada');
@@ -159,7 +166,7 @@ export function VoicePanel({ projects }: VoicePanelProps) {
 
               <button
                 type="submit"
-                disabled={calling || !status?.configured}
+                disabled={!canCall}
                 className="h-10 px-5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 transition-colors"
               >
                 <PhoneForwarded className="w-4 h-4" />
@@ -167,6 +174,7 @@ export function VoicePanel({ projects }: VoicePanelProps) {
               </button>
             </div>
 
+            {modeChanged && <p role="alert">El modo de voz cambió. Recarga la página antes de llamar.</p>}
             {error && (
               <div className="p-3 rounded-[6px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[13px] flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -185,7 +193,7 @@ export function VoicePanel({ projects }: VoicePanelProps) {
 
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-[15px] font-semibold text-[#17191C]">Estado de Twilio</h3>
+            <h3 className="text-[15px] font-semibold text-[#17191C]">Estado de voz</h3>
             <button
               type="button"
               onClick={loadStatus}
@@ -198,6 +206,8 @@ export function VoicePanel({ projects }: VoicePanelProps) {
 
           {loading ? (
             <div className="text-[13px] text-[#6B7280]">Cargando...</div>
+          ) : status?.transportMode === 'sim' ? (
+            <p className="text-sm">Simulador activo. Las llamadas de prueba no usan la red telefónica.</p>
           ) : (
             <div className="space-y-3 text-[13px]">
               <div className="flex items-center justify-between">
