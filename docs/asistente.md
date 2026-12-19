@@ -1,4 +1,4 @@
-# Asistente de obra
+# Destrabito, asistente de obra
 
 Entra a tu constructora y pulsa el búho de casco blanco, abajo a la derecha. Arrástralo y suéltalo para acercarlo a la esquina más próxima. Con un movimiento rápido puedes lanzarlo hacia otra esquina. También puedes enfocarlo con el teclado y usar las cuatro flechas. Con **Esc** puedes minimizar el panel y conservar la conversación.
 

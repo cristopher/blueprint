@@ -20,6 +20,7 @@ import type { NavTab } from '../App';
 import type { Outcome, Result } from './tools';
 import { confidential, prepareCommand } from './engine';
 import { Owl } from './Owl';
+import { ReplyMarkdown } from './ReplyMarkdown';
 import { useOwlDrag } from './useOwlDrag';
 import { useDictation } from './dictation';
 import './assistant.css';
@@ -305,7 +306,8 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
           type="button"
           ref={launcher}
           className="owl-character"
-          title="Abrir asistente de obra · Arrastra o usa las flechas para cambiar de esquina"
+          title="Abrir Destrabito · Arrastra o usa las flechas para cambiar de esquina"
+          aria-description="Destrabito. Usa las flechas para cambiar de esquina."
           aria-label="Abrir asistente de obra"
           aria-expanded={false}
           {...handlers}
@@ -326,7 +328,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
     <section
       className="owl-panel"
       role="dialog"
-      aria-label="Asistente de obra"
+      aria-label="Destrabito, asistente de obra"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
@@ -337,7 +339,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
       <header>
         {!welcome && <Owl action={animation} />}
         <div className="owl-context">
-          <strong>Asistente de obra</strong>
+          <strong>Destrabito</strong>
           <label>
             <select
               aria-label="Obra de referencia"
@@ -438,7 +440,11 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
               key={i}
               className={'owl-turn' + (turn.fromUser ? ' owl-user' : '') + (turn.failed ? ' owl-error' : '')}
             >
-              <p>{turn.text}</p>
+              {turn.format ? (
+                <ReplyMarkdown text={turn.text} report={turn.format === 'report'} />
+              ) : (
+                <p>{turn.text}</p>
+              )}
               {turn.path && (
                 <button type="button" onClick={() => visit(turn.path!)}>
                   Ver en la app <ArrowUpRight size={14} />

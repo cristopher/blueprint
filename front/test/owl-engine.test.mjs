@@ -61,6 +61,20 @@ test('visible project resolution honors explicit scope, diacritics and ambiguity
   assert.equal(localCommand('Abre planificación').tool, 'navigate');
   assert.equal(localCommand('Selecciona la obra C-01').tool, 'select_project');
 });
+test('Destrabito introduces itself locally and retains Markdown and citations in answers', async t => {
+  const greeting = await prepareCommand(input('¿Cómo te llamas?'));
+  assert.match(greeting.text, /Destrabito/);
+  assert.equal(greeting.format, 'markdown');
+  const answer = '## Costo diario\n\n- **$100.000** CLP';
+  const citations = [{ label: 'Ver obra', path: '/#obra-p' }];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ answer, citations }));
+  const { byName } = await bundle('catalog');
+  const result = await byName.get('ask').prepare(input('¿Cuál es el costo?'), {});
+  assert.equal(result.format, 'markdown');
+  assert.equal(result.text, answer);
+  assert.deepEqual(result.links, citations);
+});
+
 test('auditor help describes read-only access', async () => {
   const auditor = { ...user, tenantRole: 'MEMBER', projectRoles: [{ role: 'AUDITOR_ITO', projectId: 'p' }] };
   const result = await prepareCommand({ ...input('¿Qué puedes hacer?'), user: auditor });
