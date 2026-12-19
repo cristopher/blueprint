@@ -111,7 +111,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
           value={projectId}
           disabled={busy}
           onChange={(e) => selectProject(e.target.value)}
-          className="h-9 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] min-w-0 max-w-full"
+          className="min-h-11 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] min-w-0 max-w-full"
         >
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -128,13 +128,13 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
           required
           aria-label="Archivo de planificación semanal"
           onChange={(e) => setFile(e.target.files?.[0] || null)}
-          className="h-9 flex-1 min-w-[200px] px-2 py-1 rounded-[6px] border border-[#D4D2C9] bg-[#FAF9F6] text-[12.5px]"
+          className="min-h-11 flex-1 min-w-0 max-w-full basis-[200px] px-2 py-1 rounded-[6px] border border-[#D4D2C9] bg-[#FAF9F6] text-[12.5px]"
         />
 
         <button
           type="submit"
           disabled={busy || !file}
-          className="h-9 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+          className="min-h-11 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
         >
           <Upload className="w-3.5 h-3.5" />
           <span>{uploading ? 'Procesando…' : 'Subir plan'}</span>
@@ -258,7 +258,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                               type="button"
                               disabled={busy}
                               onClick={() => void handleDecision(alert.id, 'dismiss')}
-                              className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] hover:bg-[#F3F4F6] text-[#4B525E] text-[12.5px] font-medium inline-flex items-center gap-1"
+                              className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] hover:bg-[#F3F4F6] text-[#4B525E] text-[12.5px] font-medium inline-flex items-center gap-1"
                             >
                               <X className="w-3.5 h-3.5" />
                               <span>Descartar</span>
@@ -267,7 +267,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                               type="button"
                               disabled={busy}
                               onClick={() => void handleDecision(alert.id, 'approve')}
-                              className="h-9 px-3.5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                              className="min-h-11 px-3.5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
                             >
                               <Check className="w-3.5 h-3.5" />
                               <span>Autorizar despacho</span>

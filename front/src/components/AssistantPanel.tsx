@@ -173,7 +173,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
             <button
               type="submit"
               disabled={asking}
-              className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex items-center gap-2 disabled:opacity-60"
+              className="min-h-11 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex items-center gap-2 disabled:opacity-60"
             >
               <Send className="w-4 h-4" strokeWidth={1.75} />
               {asking ? 'Consultando...' : 'Consultar ahora'}
@@ -236,7 +236,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
             <button
               type="submit"
               disabled={classifying}
-              className="h-10 px-4 rounded-[6px] border border-[#1C3D8C] text-[#1C3D8C] hover:bg-[#EBF0FA] text-[14px] font-medium disabled:opacity-60"
+              className="min-h-11 px-4 rounded-[6px] border border-[#1C3D8C] text-[#1C3D8C] hover:bg-[#EBF0FA] text-[14px] font-medium disabled:opacity-60"
             >
               {classifying ? 'Revisando aviso...' : 'Clasificar aviso'}
             </button>

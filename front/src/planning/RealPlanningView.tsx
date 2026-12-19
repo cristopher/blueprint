@@ -591,7 +591,7 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
             <button
               type="button"
               onClick={() => void loadPortfolio()}
-              className="text-[12px] text-[#1C3D8C] hover:underline"
+              className="text-[12px] text-[#1C3D8C] hover:underline shrink-0 whitespace-nowrap min-h-11"
             >
               Actualizar
             </button>

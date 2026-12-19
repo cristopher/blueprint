@@ -28,7 +28,7 @@ import {
   clearTokens,
   getAccessToken,
   subscribeToEvents,
-  TENANT_ROLE_TEXT,
+  TENANT_ROLE_TEXT, PROJECT_ROLE_TEXT,
   type AuthUser,
   type LiveHseEvent,
   type ProjectItem,
@@ -338,7 +338,7 @@ export function App() {
           </div>
         </div>
 
-        <nav className="grid grid-cols-2 gap-1 px-2 py-2 lg:block lg:flex-1 lg:px-3 lg:py-4 lg:space-y-1">
+        <nav className="flex overflow-x-auto gap-1 px-2 py-1 lg:block lg:flex-1 lg:px-3 lg:py-4 lg:space-y-1">
           {NAV_ITEMS.map((item) => {
             if (item.id === 'erp' && !erpProjects.length) return null;
             const Icon = item.icon;
@@ -351,7 +351,7 @@ export function App() {
                 onMouseEnter={() => void item.preload()}
                 onFocus={() => void item.preload()}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full min-h-10 px-1.5 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[13px] lg:text-[14px] font-medium transition-colors ${
+                className={`shrink-0 whitespace-nowrap lg:w-full min-h-11 px-2 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[13px] lg:text-[14px] font-medium transition-colors ${
                   active
                     ? 'bg-[#24407D] text-white'
                     : 'text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white'
@@ -377,14 +377,16 @@ export function App() {
       </aside>
 
       <div className={`flex-1 flex flex-col min-w-0 ${isFullBleed ? 'min-h-0 overflow-hidden' : ''}`}>
-        <header className="h-[56px] shrink-0 gap-3 py-2 bg-white border-b border-[#E2E0D8] px-4 lg:px-8 flex items-center justify-between">
+        <header className="min-h-[56px] shrink-0 gap-2 py-2 bg-white border-b border-[#E2E0D8] px-4 lg:px-8 flex items-center justify-between">
           <h1 className="text-[17px] font-semibold text-[#17191C]">
             {NAV_LABEL_BY_ID.get(activeTab)}
           </h1>
           <div className="min-w-0 text-right wrap-anywhere">
             <div className="text-[13px] font-medium text-[#17191C]">{user.fullName}</div>
             <div className="text-[12px] text-[#6B7280]">
-              {TENANT_ROLE_TEXT[user.tenantRole] || user.tenantRole}
+              {user.tenantRole === 'MEMBER' && user.projectRoles.length === 1
+                ? [PROJECT_ROLE_TEXT[user.projectRoles[0].role] || user.projectRoles[0].role, projects[0]?.code].filter(Boolean).join(' · ')
+                : TENANT_ROLE_TEXT[user.tenantRole] || user.tenantRole}
             </div>
           </div>
         </header>
