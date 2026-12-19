@@ -1,7 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs');
@@ -17,6 +16,7 @@ Object.assign(process.env, {
   VOICE_TRANSPORT: 'real', TWILIO_ACCOUNT_SID: 'qa-account', TWILIO_AUTH_TOKEN: 'fixture',
   TWILIO_API_KEY_SID: '', TWILIO_API_KEY_SECRET: '', TWILIO_PHONE_NUMBER: '+56900000000',
   PUBLIC_BASE_URL: 'https://qa.example.test', OPENAI_API_KEY: 'test-only',
+  OPENAI_LIVE_MODEL: '', OPENAI_LIVE_BACKEND_MODEL: '', OPENAI_REALTIME_MODEL: 'gpt-realtime',
 });
 const ctx = { tenantId: 'one', tenantSlug: 'andes', tenantRole: 'TENANT_ADMIN', userId: 'admin', projectRoles: [] };
 const other = { ...ctx, tenantId: 'two', tenantSlug: 'litoral' };
@@ -336,8 +336,10 @@ class MockSocket extends EventEmitter {
   static OPEN = 1;
   static CONNECTING = 0;
   static created = [];
-  constructor() {
+  constructor(url, options) {
     super();
+    this.url = url;
+    this.options = options;
     this.readyState = 0;
     this.sent = [];
     MockSocket.created.push(this);
@@ -386,44 +388,144 @@ test('disconnects during connection and after model loss close both sides', t =>
   assert.equal(active.ctx.status, 'failed');
 });
 
-test('bridge forwards audio and transcripts, interrupts outstanding playback after response.done', t => {
-  const { phone, model, ctx } = bridge(t);
+test('Live starts with the configured call, then streams PCMU in both directions', t => {
+  const { phone, model, ctx: call, service } = bridge(t);
+  Object.assign(call, { voice: 'ash', projectName: 'Torre A', objective: 'Consultar avance' });
+  assert.equal(service.getStatus(ctx).realtimeModel, 'gpt-live-1.2');
+  assert.equal(model.url, 'wss://api.openai.com/v1/live/sessions');
+  assert.equal(model.options.headers.Authorization, 'Bearer test-only');
   model.open();
-  assert.equal(model.sent[0].type, 'session.update');
-  phone.message({ event: 'media', media: { timestamp: 5, payload: 'AA==' } });
-  assert.equal(model.sent.at(-1).audio, 'AA==');
-  model.message({ type: 'response.output_audio.delta', item_id: 'item', delta: 'AQ==' });
-  assert.equal(phone.sent.at(-2).media.payload, 'AQ==');
-  model.message({ type: 'response.output_audio_transcript.done', transcript: 'Hola' });
-  model.message({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'Recibido' });
-  assert.deepEqual(ctx.transcript.map(t => t.text), ['Hola', 'Recibido']);
-  assert.ok(ctx.logs.some(l => l.event === 'audio.received'));
-  assert.ok(ctx.logs.some(l => l.event === 'audio.sent'));
-  model.message({ type: 'response.done' });
-  phone.message({ event: 'media', media: { timestamp: 205, payload: 'AA==' } });
-  model.message({ type: 'input_audio_buffer.speech_started' });
-  assert.equal(phone.sent.at(-1).event, 'clear');
-  assert.equal(model.sent.at(-1).audio_end_ms, 200);
+  phone.message({ event: 'media', media: { payload: 'AA==' } });
+  assert.equal(model.sent.length, 1);
+  const [start] = model.sent;
+  assert.equal(start.type, 'session.start');
+  assert.equal(start.session.model, 'gpt-live-1.2');
+  assert.deepEqual(start.session.audio, { format: { type: 'audio/pcmu', rate: 8000 }, output: { voice: 'ash' } });
+  assert.match(start.session.instructions, /español natural de Chile/);
+  assert.equal(start.session.input[0].role, 'developer');
+  assert.match(start.session.input[0].content[0].text, /Torre A.*Consultar avance/);
+  assert.equal(start.session.delegation.type, 'responses');
+  assert.equal(start.session.delegation.responses.model, 'gpt-6-luna');
+  assert.equal(start.session.delegation.responses.tools[0].name, 'end_call');
+  model.message({ type: 'session.started' });
+  phone.message({ event: 'media', media: { payload: '/w==' } });
+  assert.deepEqual(model.sent.slice(1), [
+    { type: 'session.input_audio.append', audio: 'AA==' },
+    { type: 'session.input_audio.append', audio: '/w==' },
+  ]);
+  model.message({ type: 'session.output_audio.delta', delta: 'AQ==' });
+  assert.deepEqual(phone.sent.at(-1), { event: 'media', streamSid: 'stream', media: { payload: 'AQ==' } });
+  assert.ok(call.logs.some(l => l.event === 'audio.received'));
+  assert.ok(call.logs.some(l => l.event === 'audio.sent'));
   phone.message({ event: 'stop' });
+  assert.equal(model.sent.at(-1).type, 'session.close');
+  assert.equal(model.readyState, 1);
+  model.message({ type: 'session.closed', reason: 'close_requested', usage: { seconds: 3 } });
   assert.equal(model.readyState, 3);
+  assert.equal(call.status, 'completed');
 });
 
-test('end call waits for the farewell playback acknowledgement', async t => {
+test('Live keeps both speakers and trailing transcript fragments during close', t => {
+  const { phone, model, ctx } = bridge(t);
+  model.open();
+  model.message({ type: 'session.started' });
+  model.message({ type: 'session.output_transcript.delta', delta: 'Hola', start_ms: 0, end_ms: 250 });
+  model.message({ type: 'session.input_transcript.delta', delta: 'Sí', start_ms: 150, end_ms: 350 });
+  model.message({ type: 'session.output_transcript.delta', delta: ', ¿cómo estás?', start_ms: 250, end_ms: 850 });
+  model.message({ type: 'session.input_transcript.delta', delta: ' sí', start_ms: 350, end_ms: 500 });
+  phone.close();
+  model.message({ type: 'session.input_transcript.delta', delta: 'Todo bien.', start_ms: 2500, end_ms: 2900 });
+  model.message({ type: 'session.closed', reason: 'close_requested' });
+  assert.deepEqual(ctx.transcript.map(t => [t.role, t.text]), [
+    ['assistant', 'Hola, ¿cómo estás?'], ['user', 'Sí sí'], ['user', 'Todo bien.'],
+  ]);
+});
+
+test('Live startup rejection and timeout terminate the call without exposing provider details', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const reject of [true, false]) {
+    const { phone, model, ctx } = bridge(t);
+    model.open();
+    if (reject) model.message({ type: 'error', error: { message: 'private details' } });
+    else t.mock.timers.tick(11000);
+    assert.equal(ctx.status, 'failed');
+    assert.equal(phone.readyState, 3);
+    assert.equal(model.readyState, 3);
+    assert.doesNotMatch(JSON.stringify(ctx.logs), /private details/);
+  }
+});
+
+test('Live releases the socket if final usage never arrives', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { phone, model, ctx } = bridge(t);
+  model.open();
+  model.message({ type: 'session.started' });
+  phone.close();
+  t.mock.timers.tick(16000);
+  assert.equal(model.readyState, 3);
+  assert.equal(ctx.status, 'completed');
+});
+
+test('delegated end_call waits for the farewell and Twilio playback acknowledgement', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { service, phone, model, ctx } = bridge(t);
   const ended = [];
   service.hangupCall = async sid => { ended.push(sid); service.markStatus(ctx, 'completed'); };
   model.open();
-  model.message({ type: 'response.function_call_arguments.done', name: 'end_call',
-    call_id: 'end', arguments: JSON.stringify({ reason: 'fin', summary: 'Conforme' }) });
-  model.message({ type: 'response.done' });
+  model.message({ type: 'session.started' });
+  const end = { type: 'response.event', event: { type: 'response.output_item.done', item: {
+    type: 'function_call', name: 'end_call', call_id: 'end',
+    arguments: JSON.stringify({ reason: 'fin', summary: 'Conforme' }),
+  } } };
+  model.message(end);
+  model.message(end);
+  assert.equal(model.sent.filter(e => e.type === 'response.item.create').length, 1);
+  assert.equal(model.sent.at(-2).item.call_id, 'end');
   assert.equal(model.sent.at(-1).type, 'response.create');
+  model.message({ type: 'response.event', event: { type: 'response.completed' } });
+  model.message({ type: 'session.output_audio.delta', delta: '/w==' });
+  t.mock.timers.tick(1200);
+  assert.equal(phone.sent.at(-1).event, 'media');
+  model.message({ type: 'session.output_audio.delta', delta: 'AQ==' });
+  t.mock.timers.tick(400);
+  model.message({ type: 'session.output_audio.delta', delta: 'Ag==' });
+  t.mock.timers.tick(400);
+  assert.equal(phone.sent.at(-1).event, 'media');
+  model.message({ type: 'session.output_audio.delta', delta: '/w==' });
+  t.mock.timers.tick(700);
   assert.deepEqual(ended, []);
-  model.message({ type: 'response.output_audio.delta', item_id: 'item', delta: 'AQ==' });
-  model.message({ type: 'response.done' });
-  assert.equal(phone.sent.at(-1).mark.name, 'endCallFarewell');
-  phone.message({ event: 'mark', mark: { name: 'endCallFarewell' } });
-  await sleep(600);
+  const firstMark = phone.sent.at(-1).mark;
+  assert.ok(firstMark.name);
+  model.message({ type: 'session.output_audio.delta', delta: 'AQ==' });
+  phone.message({ event: 'mark', mark: firstMark });
+  assert.deepEqual(ended, []);
+  t.mock.timers.tick(900);
+  const finalMark = phone.sent.at(-1).mark;
+  assert.notEqual(finalMark.name, firstMark.name);
+  phone.message({ event: 'mark', mark: finalMark });
+  await Promise.resolve();
   assert.deepEqual(ended, ['call']);
   assert.equal(ctx.status, 'completed');
   assert.equal(ctx.summary, 'Conforme');
+  model.message({ type: 'session.closed', reason: 'close_requested' });
+});
+
+test('a missing farewell acknowledgement cannot leave a phone call running', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { service, phone, model } = bridge(t);
+  let hangups = 0;
+  service.hangupCall = async () => { hangups++; };
+  model.open();
+  model.message({ type: 'session.started' });
+  model.message({ type: 'response.event', event: { type: 'response.output_item.done', item: {
+    type: 'function_call', name: 'end_call', call_id: 'end',
+    arguments: JSON.stringify({ reason: 'fin', summary: 'Conforme' }),
+  } } });
+  model.message({ type: 'session.output_audio.delta', delta: 'AQ==' });
+  t.mock.timers.tick(9000);
+  await Promise.resolve();
+  assert.equal(hangups, 1);
+  assert.equal(phone.readyState, 3);
+  assert.equal(model.sent.at(-1).type, 'session.close');
+  model.message({ type: 'session.closed', reason: 'close_requested' });
 });

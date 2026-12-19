@@ -135,7 +135,7 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
             }`}
           >
             <PhoneCall className="w-4 h-4" />
-            <span>Twilio Voice (OpenAI Realtime)</span>
+            <span>Twilio Voice (GPT Live)</span>
           </button>
 
           <button

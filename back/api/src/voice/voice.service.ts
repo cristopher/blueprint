@@ -24,6 +24,8 @@ export interface VoiceTranscriptEntry {
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  startMs?: number;
+  endMs?: number;
 }
 
 export interface VoiceLogEntry {
@@ -184,6 +186,10 @@ export class VoiceService {
     return Boolean((process.env.OPENAI_API_KEY || '').trim());
   }
 
+  get liveModel(): string {
+    return process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.2';
+  }
+
   private get trialRequired() {
     return process.env.AUTO_SEED_DEMO === 'true' || process.env.NODE_ENV === 'demo' ||
       Boolean(process.env.VOICE_ALLOWED_DESTINATION || process.env.VOICE_TRIAL_KEY);
@@ -291,6 +297,32 @@ export class VoiceService {
     this.persistToDisk();
   }
 
+  // Live delivers interleaved fragments without turn IDs. Keep each speaker's
+  // whitespace intact and split on pauses in the audio timeline.
+  appendLiveTranscript(
+    ctx: VoiceCallContext,
+    role: VoiceTranscriptEntry['role'],
+    delta: string,
+    startMs: number,
+    endMs: number,
+  ) {
+    if (!delta || typeof delta !== 'string') return;
+    const entries = ctx.transcript;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const previous = entries[i];
+      if (previous.role !== role) continue;
+      if (previous.endMs !== undefined && startMs - previous.endMs < 1000) {
+        previous.text += delta;
+        previous.endMs = endMs;
+        // The next segment, log or close persists the accumulated text.
+        return;
+      }
+      break;
+    }
+    entries.push({ role, text: delta, timestamp: new Date().toISOString(), startMs, endMs });
+    this.persistToDisk();
+  }
+
   appendLog(
     ctx: VoiceCallContext | undefined,
     source: 'twilio' | 'openai' | 'system',
@@ -391,7 +423,7 @@ export class VoiceService {
       publicBaseUrl: this.publicBaseUrl || null,
       incomingWebhookUrl: base ? `${base}/api/v1/voice/incoming` : null,
       mediaStreamUrl: base ? `${wsBase}/api/v1/voice/media-stream` : null,
-      realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime',
+      realtimeModel: this.liveModel,
       recentCalls: restricted ? [] : this.recentCalls.filter(call => {
         const mode = call.transportMode ?? (call.callSid?.startsWith('SIM_') ? 'sim' : 'real');
         return mode === transportMode && this.canAccessCall(user, call, 'read');

@@ -99,10 +99,10 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="text-[16px] font-semibold text-[#17191C]">
-                Iniciar llamada con Asistente IA (OpenAI Realtime)
+                {mode === 'sim' ? 'Simular llamada' : 'Iniciar llamada con GPT Live'}
               </h2>
               <p className="text-[13px] text-[#6B7280] mt-0.5">
-                Twilio Media Streams + OpenAI Realtime API en español de Chile.
+                {mode === 'sim' ? 'Simulación de diálogo sin marcar el número.' : 'Llamada por Twilio en español de Chile.'}
               </p>
             </div>
             <PhoneCall className="w-5 h-5 text-[#132347]" />
@@ -238,7 +238,7 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-[#6B7280]">OpenAI Realtime</span>
+                <span className="text-[#6B7280]">GPT Live</span>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[12px] font-medium ${
                     status?.openaiConfigured
