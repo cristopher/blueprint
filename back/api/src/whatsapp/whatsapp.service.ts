@@ -33,6 +33,7 @@ import { EventChannel, type Prisma } from '@destraba/database';
 import { AiService } from '../ai/ai.service';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
+import { AutomationsService } from '../automations/automations.service';
 import { GovernanceService } from '../governance/governance.service';
 import {
   RealtimeEventsService,
@@ -93,6 +94,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(forwardRef(() => NotificationDispatcherService))
     private readonly notificationDispatcher?: NotificationDispatcherService,
+    @Optional()
+    @Inject(forwardRef(() => AutomationsService))
+    private readonly automationsService?: AutomationsService,
   ) {}
 
   private async evaluateOperationalSignal(params: {
@@ -413,7 +417,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     const resolvedSenderName =
       matchedUser?.fullName || (msg.isGroup ? senderRef : msg.chatName) || senderRef;
 
-    await this.prisma.siteEvent.upsert({
+    const savedEvent = await this.prisma.siteEvent.upsert({
       where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
       update: {},
       create: {
@@ -429,6 +433,27 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         capturedAt: new Date(msg.timestampIso),
       },
     });
+
+    if (digits) {
+      await this.automationsService
+        ?.handleInboundWhatsappReply({
+          tenantId,
+          fromPhone: digits,
+          text: rawText,
+        })
+        .catch(() => false);
+    }
+
+    if (savedEvent?.id) {
+      void this.automationsService
+        ?.triggerByEvent({
+          tenantId,
+          projectId,
+          triggerType: 'INBOUND_FIELD_REPORT',
+          scopedEntityIds: [savedEvent.id],
+        })
+        .catch(() => []);
+    }
 
     await this.evaluateOperationalSignal({
       tenantId,

@@ -415,13 +415,87 @@ async function main() {
       data: {
         tenantId: andes.id,
         projectId: cordillera.id,
-        name: 'Despacho Sanitarios del Pacífico',
+        name: 'Patricio Salinas',
         company: 'Sanitarios del Pacífico S.A.',
-        roleLabel: 'Proveedor OC-412',
+        contactType: 'SUPPLIER',
+        specialty: 'Artefactos sanitarios y grifería',
+        roleLabel: 'Ejecutivo Despachos OC-412',
         phone: '+56933330001',
         email: 'despacho@sanitariospacifico.cl',
+        preferredChannel: 'CALL',
+        slaMinutes: 30,
+        erpSupplierMatch: 'Sanitarios del Pacífico',
+        agentNotes: 'Despacha de lunes a viernes hasta las 16:30. Solicitar número de guía y chofer.',
       },
     });
+  } else {
+    await prisma.externalContact.update({
+      where: { id: existingSupplier.id },
+      data: {
+        contactType: 'SUPPLIER',
+        specialty: 'Artefactos sanitarios y grifería',
+        erpSupplierMatch: 'Sanitarios del Pacífico',
+        preferredChannel: 'CALL',
+        slaMinutes: 30,
+      },
+    });
+  }
+
+  const extraContacts = [
+    {
+      name: 'Héctor Morales',
+      company: 'Transportes Rápidos Cordillera Ltda.',
+      contactType: 'TRANSPORTER',
+      specialty: 'Flete expreso camión pluma 15 ton',
+      roleLabel: 'Coordinador de Flota',
+      phone: '+56933330004',
+      email: 'flota@transportescordillera.cl',
+      preferredChannel: 'CALL',
+      slaMinutes: 20,
+      erpSupplierMatch: 'Transportes Rápidos Cordillera',
+      agentNotes: 'Disponible para flete de emergencia en Región Metropolitana con 3 horas de aviso.',
+    },
+    {
+      name: 'Juan Carlos Tapia',
+      company: 'Subcontrato Enfierradura ENF-01',
+      contactType: 'SUBCONTRACTOR',
+      specialty: 'Enfierradura obra gruesa',
+      roleLabel: 'Capataz General Enfierradura',
+      phone: '+56933330005',
+      email: 'jtapia@enfierraduraenf01.cl',
+      preferredChannel: 'WHATSAPP',
+      slaMinutes: 45,
+      erpSupplierMatch: 'ENF-01',
+      agentNotes: 'Cuadrilla de 8 maestros en terreno; responde más rápido por WhatsApp en horario de losa.',
+    },
+    {
+      name: 'Carolina Fuentes',
+      company: 'Inspección Técnica Andina (ITO)',
+      contactType: 'ITO',
+      specialty: 'Recepción estructural y liberación de hormigonado',
+      roleLabel: 'Inspectora Técnica Residente',
+      phone: '+56933330006',
+      email: 'cfuentes@itoandina.cl',
+      preferredChannel: 'EMAIL',
+      slaMinutes: 60,
+      erpSupplierMatch: null,
+      agentNotes: 'Exige aviso previo de 4 horas para recepción de enfierradura antes de hormigonar.',
+    },
+  ];
+
+  for (const ec of extraContacts) {
+    const found = await prisma.externalContact.findFirst({
+      where: { tenantId: andes.id, email: ec.email },
+    });
+    if (!found) {
+      await prisma.externalContact.create({
+        data: {
+          tenantId: andes.id,
+          projectId: null,
+          ...ec,
+        },
+      });
+    }
   }
 
   // Dataset oficial Hack CChC 2026: obra_demo_chile_mvp.json (Edificio Oficinas Cordillera)
@@ -690,11 +764,55 @@ async function main() {
         data: {
           tenantId: andes.id,
           projectId: mvpProject.id,
-          name: 'Despacho Acero A630-420H',
+          name: 'Roberto Aguilera',
           company: 'Proveedor Acero A630-420H',
-          roleLabel: 'Proveedor OC-2026-4455',
+          contactType: 'SUPPLIER',
+          specialty: 'Acero A630-420H dimensionado y barras',
+          roleLabel: 'Jefe de Despacho OC-2026-4455',
           phone: '+56933330002',
           email: 'despacho@aceroschile.cl',
+          preferredChannel: 'CALL',
+          slaMinutes: 25,
+          erpSupplierMatch: 'Proveedor Acero A630-420H',
+          agentNotes: 'Puede liberar entregas parciales de 2.000 kg si se confirma recepción antes de las 14:00.',
+        },
+      });
+    } else {
+      await prisma.externalContact.update({
+        where: { id: existingSteelVendor.id },
+        data: {
+          contactType: 'SUPPLIER',
+          specialty: 'Acero A630-420H dimensionado y barras',
+          erpSupplierMatch: 'Proveedor Acero A630-420H',
+          preferredChannel: 'CALL',
+          slaMinutes: 25,
+        },
+      });
+    }
+
+    const existingMachineryVendor = await prisma.externalContact.findFirst({
+      where: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        company: 'Arriendos Maquinaria Central',
+      },
+    });
+    if (!existingMachineryVendor) {
+      await prisma.externalContact.create({
+        data: {
+          tenantId: andes.id,
+          projectId: mvpProject.id,
+          name: 'Gonzalo Riquelme',
+          company: 'Arriendos Maquinaria Central',
+          contactType: 'MACHINERY_RENTAL',
+          specialty: 'Excavadoras, grúa torre y soporte mecánico',
+          roleLabel: 'Soporte Flota OC-2026-4382',
+          phone: '+56933330003',
+          email: 'soporte@maquinariacentral.cl',
+          preferredChannel: 'CALL',
+          slaMinutes: 30,
+          erpSupplierMatch: 'Arriendos Maquinaria Central',
+          agentNotes: 'Atiende fallas mecánicas en terreno y reposición de equipo en menos de 6 horas.',
         },
       });
     }

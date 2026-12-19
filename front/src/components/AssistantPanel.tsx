@@ -20,9 +20,11 @@ interface AssistantPanelProps {
   onNavigate?: (path: string, section: 'planning' | 'decisions') => void;
 }
 
+const BOLD_TOKEN_RE = /(\*\*[^*]+\*\*)/g;
+
 function renderFormattedAnswer(text: string) {
   return text.split('\n').map((line, lineIdx) => {
-    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    const parts = line.split(BOLD_TOKEN_RE);
     return (
       <div key={lineIdx} className={line.trim() === '' ? 'h-2' : undefined}>
         {parts.map((part, i) =>

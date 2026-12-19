@@ -2,14 +2,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
   BadRequestException,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
+  forwardRef,
 } from '@nestjs/common';
 import * as XLSX from 'xlsx';
 import { PrismaService } from '../prisma/prisma.service';
 import { GovernanceService } from '../governance/governance.service';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
+import { AutomationsService } from '../automations/automations.service';
 import { VoiceService } from '../voice/voice.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import type { AuthUserContext } from '../common/tenant-context';
@@ -103,6 +106,9 @@ export class WeeklyPlanningService {
     private readonly voiceService: VoiceService,
     private readonly whatsappService: WhatsappService,
     @Optional() private readonly notificationDispatcher?: NotificationDispatcherService,
+    @Optional()
+    @Inject(forwardRef(() => AutomationsService))
+    private readonly automationsService?: AutomationsService,
   ) {
     this.storagePath =
       process.env.WEEKLY_PLAN_LOG_PATH ||
@@ -590,6 +596,14 @@ export class WeeklyPlanningService {
           }
         }
       }
+      await this.automationsService
+        ?.triggerByEvent({
+          tenantId: ctx.tenantId,
+          projectId: project.id,
+          triggerType: 'WEEKLY_PLAN_SHORTAGE',
+          ctx,
+        })
+        .catch(() => []);
     }
 
     return record;

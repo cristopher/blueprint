@@ -5,7 +5,12 @@ export interface DomainStreamEvent {
   id: string;
   tenantId: string;
   projectId?: string | null;
-  type: 'hse_alert' | 'constraint_created' | 'decision_resolved' | 'notifications_dispatched';
+  type:
+    | 'hse_alert'
+    | 'constraint_created'
+    | 'decision_resolved'
+    | 'notifications_dispatched'
+    | 'mission_updated';
   folio?: string;
   title: string;
   detail: string;

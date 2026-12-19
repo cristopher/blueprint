@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Check, Diamond, GitBranch } from 'lucide-react';
 import { dateOf, day } from '@shared/planning/calendar';
 import type { ScheduledTask } from '@shared/planning/contracts';
@@ -15,7 +15,7 @@ function range(task: ScheduledTask) {
   return span(task) === 1 ? start : start + ' – ' + date(dateOf(day(task.earlyEndExclusive) - 1));
 }
 
-export function Gantt({ result }: { result: Forecast }) {
+export const Gantt = memo(function Gantt({ result }: { result: Forecast }) {
   const { baseline, forecast, assumptions, withoutAction } = result;
   const [selected, setSelected] = useState(assumptions.constraints[0].wbs);
   const first = day(baseline.tasks[0].earlyStart);
@@ -24,13 +24,30 @@ export function Gantt({ result }: { result: Forecast }) {
     left: (day(task.earlyStart) - first) * 100 / count + '%',
     width: span(task) * 100 / count + '%',
   });
-  const ticks = Array.from({ length: count }, (_, i) => {
-    const value = dateOf(first + i);
-    const weekday = new Date(value + 'T00:00:00Z').getUTCDay();
-    return { value, day: value.slice(-2), label: 'DLMMJVS'[weekday], weekend: weekday === 0 || weekday === 6 };
-  });
-  const active = forecast.tasks.find(t => t.wbs === selected)!;
-  const base = baseline.tasks.find(t => t.wbs === selected)!;
+  const ticks = useMemo(
+    () =>
+      Array.from({ length: count }, (_, i) => {
+        const value = dateOf(first + i);
+        const weekday = new Date(value + 'T00:00:00Z').getUTCDay();
+        return {
+          value,
+          day: value.slice(-2),
+          label: 'DLMMJVS'[weekday],
+          weekend: weekday === 0 || weekday === 6,
+        };
+      }),
+    [first, count],
+  );
+  const baselineByWbs = useMemo(
+    () => new Map(baseline.tasks.map((t) => [t.wbs, t])),
+    [baseline.tasks],
+  );
+  const forecastByWbs = useMemo(
+    () => new Map(forecast.tasks.map((t) => [t.wbs, t])),
+    [forecast.tasks],
+  );
+  const active = (selected ? forecastByWbs.get(selected) : undefined) ?? forecast.tasks[0];
+  const base = (selected ? baselineByWbs.get(selected) : undefined) ?? baseline.tasks[0];
   const finished = active.startReasons.includes('ACTUAL');
   return (
     <section className="sheet gantt" aria-label="Carta Gantt">
@@ -53,7 +70,7 @@ export function Gantt({ result }: { result: Forecast }) {
           </div>
         </div>
         {forecast.tasks.map(t => {
-          const original = baseline.tasks.find(b => b.wbs === t.wbs)!;
+          const original = baselineByWbs.get(t.wbs)!;
           const done = t.startReasons.includes('ACTUAL');
           const label = done ? 'Terminada' : t.critical ? 'Crítica' : days(t.floatDays) + ' de holgura';
           return (
@@ -86,4 +103,4 @@ export function Gantt({ result }: { result: Forecast }) {
       </div>
     </section>
   );
-}
+});

@@ -9,6 +9,8 @@ import { AiModule } from './ai/ai.module';
 import { WhatsappModule } from './whatsapp/whatsapp.module';
 import { VoiceModule } from './voice/voice.module';
 import { WeeklyPlanningModule } from './planning/weekly-planning.module';
+import { ContactsModule } from './contacts/contacts.module';
+import { AutomationsModule } from './automations/automations.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -19,6 +21,8 @@ import { HealthController } from './health.controller';
     AuthModule,
     UsersModule,
     ProjectsModule,
+    ContactsModule,
+    AutomationsModule,
     AiModule,
     WhatsappModule,
     VoiceModule,

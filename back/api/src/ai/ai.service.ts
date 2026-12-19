@@ -136,7 +136,8 @@ export class AiService {
       throw new BadRequestException('Obra no encontrada en tu constructora.');
     }
 
-    const ufRow = await this.prisma.ufDailyRate.findFirst({ orderBy: { rateDate: 'desc' } });
+    const ufRow =
+      (await this.prisma.ufDailyRate?.findFirst?.({ orderBy: { rateDate: 'desc' } })) ?? null;
     const ufRate = ufRow
       ? { date: ufRow.rateDate, clpPerUf: String(Math.round(ufRow.valueClp)), source: ufRow.source }
       : null;
@@ -151,7 +152,7 @@ export class AiService {
 
     const obrasContext = projects.map((p) => {
       let motorCpm: Record<string, unknown> | null = null;
-      const baseVer = p.planVersions.find((v) => v.tasks.length > 0);
+      const baseVer = (p.planVersions || []).find((v) => v.tasks.length > 0);
       if (baseVer) {
         const validCodes = new Set(baseVer.tasks.map((t) => t.wbsCode));
         const starts = baseVer.tasks

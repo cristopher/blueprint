@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
@@ -302,17 +303,22 @@ export class PlanningApiService {
     });
   }
 
-  async getProjectDetail(ctx: AuthUserContext, projectId: string) {
-    authorizeProjectAccess(ctx, projectId, 'read');
-    const detail = await this.loadAndComputeProject(ctx.tenantId, projectId);
-    const canDecide =
+  private canDecideOnProject(ctx: AuthUserContext, projectId: string): boolean {
+    return (
       ctx.tenantRole === 'TENANT_ADMIN' ||
       ctx.tenantRole === 'OPERATIONS_MANAGER' ||
       ctx.projectRoles.some(
         (r) =>
           r.projectId === projectId &&
           ['SITE_ADMIN', 'SITE_CHIEF'].includes(r.role),
-      );
+      )
+    );
+  }
+
+  async getProjectDetail(ctx: AuthUserContext, projectId: string) {
+    authorizeProjectAccess(ctx, projectId, 'read');
+    const detail = await this.loadAndComputeProject(ctx.tenantId, projectId);
+    const canDecide = this.canDecideOnProject(ctx, projectId);
     return { ...detail, canDecide };
   }
 
@@ -339,6 +345,11 @@ export class PlanningApiService {
 
   async resolveDecision(ctx: AuthUserContext, projectId: string, body: unknown) {
     authorizeProjectAccess(ctx, projectId, 'write');
+    if (!this.canDecideOnProject(ctx, projectId)) {
+      throw new ForbiddenException(
+        'Solo Administración de Obra, Jefatura de Obra o Gerencia puede aprobar o rechazar decisiones.',
+      );
+    }
     const parsed = DecideSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(

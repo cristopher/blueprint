@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCheck,
   MessageSquare,
@@ -36,13 +36,19 @@ interface ChatThread {
   lastPreview: string;
 }
 
+const NON_DIGIT_RE = /[^\d]/g;
+const WA_BOLD_SPLIT_RE = /(\*[^*]+\*)/g;
+const WHITESPACE_SPLIT_RE = /\s+/;
+const OUTBOUND_PREFIX_RE = /^Destraba\s*→\s*/;
+const ASTERISK_RE = /\*/g;
+
 function normalizePhoneKey(raw?: string | null): string {
-  return (raw || '').replace(/[^\d]/g, '').slice(-9);
+  return (raw || '').replace(NON_DIGIT_RE, '').slice(-9);
 }
 
 function renderWaText(text: string) {
   return text.split('\n').map((line, lineIdx) => {
-    const parts = line.split(/(\*[^*]+\*)/g);
+    const parts = line.split(WA_BOLD_SPLIT_RE);
     return (
       <div key={lineIdx} className={line.trim() === '' ? 'h-1.5' : undefined}>
         {parts.map((part, i) =>
@@ -61,7 +67,7 @@ function renderWaText(text: string) {
 
 function initials(name: string): string {
   return name
-    .split(/\s+/)
+    .split(WHITESPACE_SPLIT_RE)
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase() || '')
     .join('');
@@ -123,7 +129,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
     }
 
     // Add messages chronologically
-    const ordered = [...messages].sort(
+    const ordered = messages.toSorted(
       (a, b) => new Date(a.capturedAt).getTime() - new Date(b.capturedAt).getTime(),
     );
 
@@ -142,7 +148,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
       if (!thread) {
         const displayName =
           extracted.chatName ||
-          (isOutbound ? (msg.senderName || '').replace(/^Destraba\s*→\s*/, '') : msg.senderName) ||
+          (isOutbound ? (msg.senderName || '').replace(OUTBOUND_PREFIX_RE, '') : msg.senderName) ||
           phoneRaw;
         thread = {
           key,
@@ -164,18 +170,20 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
         senderName: isOutbound ? 'Destraba' : thread.name,
       });
       thread.lastTimestamp = msg.capturedAt;
-      thread.lastPreview = msg.rawText.replace(/\*/g, '').split('\n')[0] || '';
+      thread.lastPreview = msg.rawText.replace(ASTERISK_RE, '').split('\n')[0] || '';
     }
 
-    return Array.from(map.values()).sort((a, b) => {
+    return Array.from(map.values()).toSorted((a, b) => {
       if (a.lastTimestamp && !b.lastTimestamp) return -1;
       if (!a.lastTimestamp && b.lastTimestamp) return 1;
       return b.lastTimestamp.localeCompare(a.lastTimestamp);
     });
   }, [users, messages]);
 
+  const deferredSearch = useDeferredValue(search);
+
   const filteredThreads = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     if (!q) return threads;
     return threads.filter(
       (t) =>
@@ -183,21 +191,24 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
         t.phone.toLowerCase().includes(q) ||
         t.roleLabel.toLowerCase().includes(q),
     );
-  }, [threads, search]);
+  }, [threads, deferredSearch]);
 
-  useEffect(() => {
-    if (threads.length === 0) return;
-    if (!selectedKey || (!userPickedRef.current && threads[0].lastTimestamp && selectedKey !== threads[0].key)) {
-      setSelectedKey(threads[0].key);
-    }
-  }, [selectedKey, threads]);
+  const threadByKey = useMemo(
+    () => new Map(threads.map((t) => [t.key, t])),
+    [threads],
+  );
 
-  const activeThread = threads.find((t) => t.key === selectedKey) || threads[0] || null;
+  const effectiveSelectedKey =
+    userPickedRef.current && selectedKey
+      ? selectedKey
+      : threads[0]?.key || selectedKey;
+
+  const activeThread = threadByKey.get(effectiveSelectedKey) || threads[0] || null;
   const activeCount = activeThread?.messages.length || 0;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [selectedKey, activeCount]);
+  }, [effectiveSelectedKey, activeCount]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();

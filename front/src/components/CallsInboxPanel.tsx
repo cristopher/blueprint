@@ -21,8 +21,11 @@ interface CallsInboxPanelProps {
 type VoiceStatusData = Awaited<ReturnType<typeof api.voiceStatus>>;
 type VoiceCallItem = VoiceStatusData['recentCalls'][number];
 
+const NON_DIGIT_RE = /[^\d]/g;
+const EMPTY_CALLS: VoiceCallItem[] = [];
+
 function normalizePhoneKey(raw?: string | null): string {
-  return (raw || '').replace(/[^\d]/g, '').slice(-9);
+  return (raw || '').replace(NON_DIGIT_RE, '').slice(-9);
 }
 
 const WAVEFORM_BARS = [18, 32, 24, 42, 28, 48, 36, 22, 40, 30, 46, 26, 38, 20, 34, 44, 28, 36, 22, 30, 42, 26, 18, 28];
@@ -55,9 +58,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
     return () => clearInterval(timer);
   }, [loadStatus]);
 
-  useEffect(() => {
-    if (!projectId && projects[0]?.id) setProjectId(projects[0].id);
-  }, [projectId, projects]);
+  const effectiveProjectId = projectId || projects[0]?.id || '';
 
   const userByPhone = useMemo(() => {
     const map = new Map<string, TenantUserItem>();
@@ -68,20 +69,18 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
     return map;
   }, [users]);
 
-  const calls = status?.recentCalls || [];
+  const calls = status?.recentCalls ?? EMPTY_CALLS;
 
-  useEffect(() => {
-    if (!selectedId && calls.length > 0) {
-      setSelectedId(calls[0].id);
-    }
-  }, [selectedId, calls]);
+  const activeCall: VoiceCallItem | null = useMemo(() => {
+    if (calls.length === 0) return null;
+    if (!selectedId) return calls[0];
+    return calls.find((c) => c.id === selectedId) || calls[0];
+  }, [calls, selectedId]);
 
-  useEffect(() => {
+  const handleSelectCall = useCallback((id: string) => {
+    setSelectedId(id);
     setPlayingVisual(false);
-  }, [selectedId]);
-
-  const activeCall: VoiceCallItem | null =
-    calls.find((c) => c.id === selectedId) || calls[0] || null;
+  }, []);
 
   function resolveContactLabel(call: VoiceCallItem): { title: string; subtitle: string } {
     const targetPhone = call.direction === 'inbound' ? call.from : call.to;
@@ -103,12 +102,12 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
     try {
       const res = await api.voiceCall({
         to: to.trim(),
-        projectId: projectId || undefined,
+        projectId: effectiveProjectId || undefined,
         objective: objective.trim() || undefined,
       });
       setShowDialer(false);
       await loadStatus();
-      setSelectedId(res.id);
+      handleSelectCall(res.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo iniciar la llamada.');
     } finally {
@@ -186,7 +185,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
             <div>
               <label className="block text-[11px] font-medium text-[#4B525E] mb-1">Obra</label>
               <select
-                value={projectId}
+                value={effectiveProjectId}
                 onChange={(e) => setProjectId(e.target.value)}
                 className="w-full h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
               >
@@ -232,7 +231,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setSelectedId(c.id)}
+                  onClick={() => handleSelectCall(c.id)}
                   className={`w-full px-3.5 py-3 flex items-start gap-3 text-left transition-colors ${
                     selected ? 'bg-[#EBF0FA]' : 'hover:bg-[#F6F5F1]'
                   }`}

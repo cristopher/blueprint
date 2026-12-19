@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router';
+import {
+  BookUser,
   Building2,
   ChartGantt,
   TriangleAlert,
@@ -9,6 +18,7 @@ import {
   Search,
   LogOut,
   ShieldAlert,
+  Workflow,
   X,
 } from 'lucide-react';
 import {
@@ -21,53 +31,132 @@ import {
   type ProjectItem,
   type TenantUserItem,
 } from './lib/api';
-import { LoginPage } from './components/LoginPage';
-import { ProjectsPanel } from './components/ProjectsPanel';
-import { UsersPanel } from './components/UsersPanel';
-import { AssistantPanel } from './components/AssistantPanel';
-import { DevTestPage } from './components/DevTestPage';
-import { WhatsappWebPanel } from './components/WhatsappWebPanel';
-import { CallsInboxPanel } from './components/CallsInboxPanel';
-import { RealPlanningView } from './planning/RealPlanningView';
 
-type NavTab = 'projects' | 'planning' | 'decisions' | 'whatsapp' | 'calls' | 'users' | 'assistant';
+// bundle-dynamic-imports + bundle-preload: lazy-load route modules and expose preloaders
+const loadLoginPage = () =>
+  import('./components/LoginPage').then((m) => ({ default: m.LoginPage }));
+const loadProjectsPanel = () =>
+  import('./components/ProjectsPanel').then((m) => ({ default: m.ProjectsPanel }));
+const loadUsersPanel = () =>
+  import('./components/UsersPanel').then((m) => ({ default: m.UsersPanel }));
+const loadAssistantPanel = () =>
+  import('./components/AssistantPanel').then((m) => ({ default: m.AssistantPanel }));
+const loadDevTestPage = () =>
+  import('./components/DevTestPage').then((m) => ({ default: m.DevTestPage }));
+const loadWhatsappWebPanel = () =>
+  import('./components/WhatsappWebPanel').then((m) => ({ default: m.WhatsappWebPanel }));
+const loadCallsInboxPanel = () =>
+  import('./components/CallsInboxPanel').then((m) => ({ default: m.CallsInboxPanel }));
+const loadContactsPanel = () =>
+  import('./components/ContactsPanel').then((m) => ({ default: m.ContactsPanel }));
+const loadAutomationsPanel = () =>
+  import('./components/AutomationsPanel').then((m) => ({ default: m.AutomationsPanel }));
+const loadRealPlanningView = () =>
+  import('./planning/RealPlanningView').then((m) => ({ default: m.RealPlanningView }));
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Building2 }> = [
-  { id: 'projects', label: 'Obras y Edificios', icon: Building2 },
-  { id: 'planning', label: 'Planificación', icon: ChartGantt },
-  { id: 'decisions', label: 'Trabas y Decisiones', icon: TriangleAlert },
-  { id: 'whatsapp', label: 'WhatsApp', icon: MessageSquare },
-  { id: 'calls', label: 'Llamadas', icon: PhoneCall },
-  { id: 'users', label: 'Equipo y permisos', icon: Users },
-  { id: 'assistant', label: 'Consultas rápidas', icon: Search },
+const LoginPage = lazy(loadLoginPage);
+const ProjectsPanel = lazy(loadProjectsPanel);
+const UsersPanel = lazy(loadUsersPanel);
+const AssistantPanel = lazy(loadAssistantPanel);
+const DevTestPage = lazy(loadDevTestPage);
+const WhatsappWebPanel = lazy(loadWhatsappWebPanel);
+const CallsInboxPanel = lazy(loadCallsInboxPanel);
+const ContactsPanel = lazy(loadContactsPanel);
+const AutomationsPanel = lazy(loadAutomationsPanel);
+const RealPlanningView = lazy(loadRealPlanningView);
+
+export type NavTab =
+  | 'projects'
+  | 'planning'
+  | 'decisions'
+  | 'automations'
+  | 'contacts'
+  | 'whatsapp'
+  | 'calls'
+  | 'users'
+  | 'assistant';
+
+interface NavItemConfig {
+  id: NavTab;
+  to: string;
+  label: string;
+  icon: typeof Building2;
+  preload: () => Promise<unknown>;
+}
+
+const NAV_ITEMS: NavItemConfig[] = [
+  { id: 'projects', to: '/', label: 'Obras y Edificios', icon: Building2, preload: loadProjectsPanel },
+  { id: 'planning', to: '/portafolio', label: 'Planificación', icon: ChartGantt, preload: loadRealPlanningView },
+  { id: 'decisions', to: '/trabas', label: 'Trabas y Decisiones', icon: TriangleAlert, preload: loadRealPlanningView },
+  { id: 'automations', to: '/automatizaciones', label: 'Automatizaciones', icon: Workflow, preload: loadAutomationsPanel },
+  { id: 'contacts', to: '/contactos', label: 'Contactos', icon: BookUser, preload: loadContactsPanel },
+  { id: 'whatsapp', to: '/whatsapp', label: 'WhatsApp', icon: MessageSquare, preload: loadWhatsappWebPanel },
+  { id: 'calls', to: '/llamadas', label: 'Llamadas', icon: PhoneCall, preload: loadCallsInboxPanel },
+  { id: 'users', to: '/equipo', label: 'Equipo y permisos', icon: Users, preload: loadUsersPanel },
+  { id: 'assistant', to: '/consultas', label: 'Consultas rápidas', icon: Search, preload: loadAssistantPanel },
 ];
 
-function isDevTestPath(pathname: string): boolean {
-  return pathname === '/dev-test' || pathname.startsWith('/dev-test/');
+// js-index-maps: O(1) lookup for header title and section -> path mapping
+const NAV_LABEL_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id, item.label]));
+const NAV_PATH_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id, item.to]));
+
+// js-hoist-regexp: module-level regexes for route classification
+const DECISIONS_ROUTE_RE = /^\/(trabas|obras\/[^/]+\/decisiones)(\/|$)/;
+const PLANNING_ROUTE_RE = /^\/(portafolio|obras)(\/|$)/;
+const DEV_TEST_ROUTE_RE = /^\/dev-test(\/|$)/;
+
+// rendering-hoist-jsx: static loading fallbacks hoisted out of render
+const AUTH_LOADING_FALLBACK = (
+  <div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center text-[#4B525E]">
+    Cargando Destraba...
+  </div>
+);
+
+const PANEL_LOADING_FALLBACK = (
+  <div role="status" className="py-8 text-[14px] text-[#4B525E]">
+    Cargando vista…
+  </div>
+);
+
+function resolveActiveTab(pathname: string): NavTab {
+  if (DECISIONS_ROUTE_RE.test(pathname)) return 'decisions';
+  if (PLANNING_ROUTE_RE.test(pathname)) return 'planning';
+  if (pathname.startsWith('/automatizaciones')) return 'automations';
+  if (pathname.startsWith('/contactos')) return 'contacts';
+  if (pathname.startsWith('/whatsapp')) return 'whatsapp';
+  if (pathname.startsWith('/llamadas')) return 'calls';
+  if (pathname.startsWith('/equipo')) return 'users';
+  if (pathname.startsWith('/consultas')) return 'assistant';
+  return 'projects';
 }
 
 export function App() {
+  const location = useLocation();
+  const routerNavigate = useNavigate();
+
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [path, setPath] = useState(window.location.pathname);
-  const [tab, setTab] = useState<NavTab>('projects');
-  const activeTab: NavTab =
-    /^\/trabas(\/|$)/.test(path) || /^\/obras\/[^/]+\/decisiones(\/|$)/.test(path)
-      ? 'decisions'
-      : /^\/(portafolio|obras)(\/|$)/.test(path)
-        ? 'planning'
-        : tab;
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
   const [hseAlerts, setHseAlerts] = useState<LiveHseEvent[]>([]);
   const [liveToast, setLiveToast] = useState<{
     text: string;
-    kind: 'constraint' | 'notification';
+    kind: 'constraint' | 'notification' | 'mission';
   } | null>(null);
 
+  const path = location.pathname;
+  const activeTab = resolveActiveTab(path);
+  const userId = user?.id ?? null;
+
+  // Scroll to top on pathname change
   useEffect(() => {
-    if (!user) {
+    window.scrollTo(0, 0);
+  }, [path]);
+
+  // rerender-dependencies: depend on primitive userId rather than user object reference
+  useEffect(() => {
+    if (!userId) {
       setHseAlerts([]);
       return;
     }
@@ -93,35 +182,34 @@ export function App() {
             text: `${evt.folio ? `[${evt.folio}] ` : ''}${evt.title}`,
             kind: 'notification',
           });
+        } else if (evt.type === 'mission_updated') {
+          setLiveToast({
+            text: `${evt.folio ? `[${evt.folio}] ` : ''}${evt.title}`,
+            kind: 'mission',
+          });
         }
       } catch {
         // ignore malformed SSE event
       }
     };
     return () => es.close();
-  }, [user]);
+  }, [userId]);
 
-  async function handleDismissHse(id: string) {
+  const handleDismissHse = useCallback(async (id: string) => {
     setHseAlerts((prev) => prev.filter((a) => a.id !== id));
     await api.dismissHseAlert(id).catch(() => undefined);
-  }
-
-  function navigate(next: string, section: NavTab = 'projects') {
-    if (next !== window.location.pathname) history.pushState({ section }, '', next);
-    else history.replaceState({ section }, '', next);
-    setTab(section);
-    setPath(next);
-    window.scrollTo(0, 0);
-  }
-
-  useEffect(() => {
-    const back = () => {
-      setPath(window.location.pathname);
-      setTab(history.state?.section ?? 'projects');
-    };
-    window.addEventListener('popstate', back);
-    return () => window.removeEventListener('popstate', back);
   }, []);
+
+  const navigateTo = useCallback(
+    (next: string, section?: NavTab) => {
+      const target =
+        next === '/' && section && section !== 'projects'
+          ? NAV_PATH_BY_ID.get(section) || next
+          : next;
+      routerNavigate(target);
+    },
+    [routerNavigate],
+  );
 
   const loadWorkspaceData = useCallback(async () => {
     setWorkspace('loading');
@@ -136,62 +224,94 @@ export function App() {
     }
   }, []);
 
+  // async-parallel: start me, projects, and users in parallel when token is present
   useEffect(() => {
     if (!getAccessToken()) {
       setCheckingAuth(false);
       return;
     }
 
-    api
-      .me()
+    let cancelled = false;
+    const mePromise = api.me();
+    const workspacePromise = Promise.all([api.listProjects(), api.listUsers()]);
+
+    mePromise
       .then(async (me) => {
+        if (cancelled) return;
         setUser(me);
-        await loadWorkspaceData().catch(() => {});
+        try {
+          const [p, u] = await workspacePromise;
+          if (cancelled) return;
+          setProjects(p);
+          setUsers(u);
+          setWorkspace('ready');
+        } catch {
+          if (!cancelled) setWorkspace('error');
+        }
       })
       .catch(() => {
+        workspacePromise.catch(() => undefined);
+        if (cancelled) return;
         clearTokens();
         setUser(null);
       })
-      .finally(() => setCheckingAuth(false));
-  }, [loadWorkspaceData]);
+      .finally(() => {
+        if (!cancelled) setCheckingAuth(false);
+      });
 
-  async function handleLoginSuccess(loggedUser: AuthUser) {
-    setUser(loggedUser);
-    await loadWorkspaceData().catch(() => {});
-  }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  async function handleLogout() {
+  const handleLoginSuccess = useCallback(
+    async (loggedUser: AuthUser) => {
+      setUser(loggedUser);
+      await loadWorkspaceData().catch(() => undefined);
+    },
+    [loadWorkspaceData],
+  );
+
+  const handleLogout = useCallback(async () => {
     await api.logout().catch(() => undefined);
     clearTokens();
     setUser(null);
     setProjects([]);
     setUsers([]);
-    navigate('/');
-  }
+    routerNavigate('/', { replace: true });
+  }, [routerNavigate]);
 
   if (checkingAuth) {
-    return (
-      <div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center text-[#4B525E]">
-        Cargando Destraba...
-      </div>
-    );
+    return AUTH_LOADING_FALLBACK;
   }
 
   if (!user) {
-    return <LoginPage onSuccess={handleLoginSuccess} />;
+    return (
+      <Suspense fallback={AUTH_LOADING_FALLBACK}>
+        <LoginPage onSuccess={handleLoginSuccess} />
+      </Suspense>
+    );
   }
 
-  if (isDevTestPath(path)) {
+  if (DEV_TEST_ROUTE_RE.test(path)) {
     return (
-      <DevTestPage
-        user={user}
-        projects={projects}
-        onBackToApp={() => navigate('/')}
-      />
+      <Suspense fallback={AUTH_LOADING_FALLBACK}>
+        <DevTestPage
+          user={user}
+          projects={projects}
+          onBackToApp={() => routerNavigate('/')}
+        />
+      </Suspense>
     );
   }
 
   const isFullBleed = activeTab === 'whatsapp' || activeTab === 'calls';
+  const planningRouteElement =
+    workspace === 'loading' ? (
+      <p role="status">Cargando planificación…</p>
+    ) : workspace === 'ready' ? (
+      <RealPlanningView projects={projects} path={path} navigate={navigateTo} />
+    ) : null;
 
   return (
     <div
@@ -220,19 +340,12 @@ export function App() {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
-              <button
+              <NavLink
                 key={item.id}
-                type="button"
-                onClick={() =>
-                  navigate(
-                    item.id === 'planning'
-                      ? '/portafolio'
-                      : item.id === 'decisions'
-                        ? '/trabas'
-                        : '/',
-                    item.id,
-                  )
-                }
+                to={item.to}
+                end={item.to === '/'}
+                onMouseEnter={() => void item.preload()}
+                onFocus={() => void item.preload()}
                 aria-current={active ? 'page' : undefined}
                 className={`w-full min-h-10 px-1.5 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[13px] lg:text-[14px] font-medium transition-colors ${
                   active
@@ -242,7 +355,7 @@ export function App() {
               >
                 <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                 <span>{item.label}</span>
-              </button>
+              </NavLink>
             );
           })}
         </nav>
@@ -250,7 +363,7 @@ export function App() {
         <div className="absolute top-2 right-1 lg:static lg:p-4 lg:border-t border-[#24407D]">
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => void handleLogout()}
             className="w-full h-9 px-3 rounded-[6px] text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white text-[13px] flex items-center gap-2 transition-colors"
           >
             <LogOut className="w-4 h-4" strokeWidth={1.75} />
@@ -262,7 +375,7 @@ export function App() {
       <div className={`flex-1 flex flex-col min-w-0 ${isFullBleed ? 'min-h-0 overflow-hidden' : ''}`}>
         <header className="h-[56px] shrink-0 gap-3 py-2 bg-white border-b border-[#E2E0D8] px-4 lg:px-8 flex items-center justify-between">
           <h1 className="text-[17px] font-semibold text-[#17191C]">
-            {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
+            {NAV_LABEL_BY_ID.get(activeTab)}
           </h1>
           <div className="min-w-0 text-right wrap-anywhere">
             <div className="text-[13px] font-medium text-[#17191C]">{user.fullName}</div>
@@ -272,7 +385,7 @@ export function App() {
           </div>
         </header>
 
-        {hseAlerts.length > 0 && (
+        {hseAlerts.length > 0 ? (
           <div
             role="alert"
             className="bg-[#991B1B] text-white px-4 lg:px-6 py-2.5 shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-[#7F1D1D]"
@@ -292,7 +405,7 @@ export function App() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => navigate('/', 'whatsapp')}
+                onClick={() => routerNavigate('/whatsapp')}
                 className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-[12px] font-medium"
               >
                 Ver chat
@@ -307,9 +420,9 @@ export function App() {
               </button>
             </div>
           </div>
-        )}
+        ) : null}
 
-        {liveToast && (
+        {liveToast ? (
           <div className="bg-[#132347] text-white px-4 lg:px-6 py-2 shrink-0 flex items-center justify-between gap-3 text-[12.5px]">
             <span className="min-w-0 truncate">{liveToast.text}</span>
             <div className="flex items-center gap-3 shrink-0">
@@ -319,7 +432,7 @@ export function App() {
                     type="button"
                     onClick={() => {
                       setLiveToast(null);
-                      navigate('/', 'calls');
+                      routerNavigate('/llamadas');
                     }}
                     className="underline text-[#93C5FD]"
                   >
@@ -329,19 +442,30 @@ export function App() {
                     type="button"
                     onClick={() => {
                       setLiveToast(null);
-                      navigate('/', 'whatsapp');
+                      routerNavigate('/whatsapp');
                     }}
                     className="underline text-[#86EFAC]"
                   >
                     Ver WhatsApp
                   </button>
                 </>
+              ) : liveToast.kind === 'mission' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLiveToast(null);
+                    routerNavigate('/automatizaciones');
+                  }}
+                  className="underline text-[#93C5FD]"
+                >
+                  Ver en Automatizaciones
+                </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => {
                     setLiveToast(null);
-                    navigate('/trabas', 'decisions');
+                    routerNavigate('/trabas');
                   }}
                   className="underline text-[#93C5FD]"
                 >
@@ -353,7 +477,7 @@ export function App() {
               </button>
             </div>
           </div>
-        )}
+        ) : null}
 
         <main
           className={
@@ -362,37 +486,75 @@ export function App() {
               : 'flex-1 px-3 py-4 sm:px-6 lg:px-8 lg:py-7 wrap-anywhere max-w-[1280px] w-full'
           }
         >
-          {workspace === 'error' && (
+          {workspace === 'error' ? (
             <div role="alert" className="mb-4">
               No pudimos cargar las obras.{' '}
-              <button className="underline" onClick={() => loadWorkspaceData().catch(() => {})}>Reintentar</button>
+              <button className="underline" onClick={() => loadWorkspaceData().catch(() => {})}>
+                Reintentar
+              </button>
             </div>
-          )}
-          {(activeTab === 'planning' || activeTab === 'decisions') && workspace === 'loading' && (
-            <p role="status">Cargando planificación…</p>
-          )}
-          {(activeTab === 'planning' || activeTab === 'decisions') && workspace === 'ready' && (
-            <RealPlanningView projects={projects} path={path} navigate={navigate} />
-          )}
-          {activeTab === 'projects' && (
-            <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
-          )}
-          {activeTab === 'whatsapp' && <WhatsappWebPanel users={users} />}
-          {activeTab === 'calls' && <CallsInboxPanel projects={projects} users={users} />}
-          {activeTab === 'users' && (
-            <UsersPanel
-              currentUser={user}
-              users={users}
-              projects={projects}
-              onRefresh={loadWorkspaceData}
-            />
-          )}
-          {activeTab === 'assistant' && (
-            <AssistantPanel
-              defaultProjectName={projects[0]?.name}
-              onNavigate={(nextPath, section) => navigate(nextPath, section)}
-            />
-          )}
+          ) : null}
+
+          <Suspense fallback={PANEL_LOADING_FALLBACK}>
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
+                }
+              />
+              <Route path="/portafolio" element={planningRouteElement} />
+              <Route path="/trabas" element={planningRouteElement} />
+              <Route path="/obras/:projectId" element={planningRouteElement} />
+              <Route
+                path="/obras/:projectId/decisiones/:constraintId"
+                element={planningRouteElement}
+              />
+              <Route
+                path="/automatizaciones"
+                element={
+                  <AutomationsPanel
+                    currentUser={user}
+                    projects={projects}
+                    onOpenContacts={() => routerNavigate('/contactos')}
+                  />
+                }
+              />
+              <Route
+                path="/contactos"
+                element={
+                  <ContactsPanel
+                    currentUser={user}
+                    projects={projects}
+                    onOpenAutomations={() => routerNavigate('/automatizaciones')}
+                  />
+                }
+              />
+              <Route path="/whatsapp" element={<WhatsappWebPanel users={users} />} />
+              <Route path="/llamadas" element={<CallsInboxPanel projects={projects} users={users} />} />
+              <Route
+                path="/equipo"
+                element={
+                  <UsersPanel
+                    currentUser={user}
+                    users={users}
+                    projects={projects}
+                    onRefresh={loadWorkspaceData}
+                  />
+                }
+              />
+              <Route
+                path="/consultas"
+                element={
+                  <AssistantPanel
+                    defaultProjectName={projects[0]?.name}
+                    onNavigate={navigateTo}
+                  />
+                }
+              />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </main>
       </div>
     </div>

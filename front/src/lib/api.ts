@@ -505,6 +505,91 @@ export const api = {
     request<{ ok: boolean }>(`/events/hse/${encodeURIComponent(id)}/dismiss`, {
       method: 'POST',
     }),
+  contactTypes: () =>
+    request<Array<{ value: string; label: string; category4m: string }>>('/contacts/types'),
+  listContacts: (params?: { projectId?: string; contactType?: string; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.contactType) qs.set('contactType', params.contactType);
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<ExternalContactItem[]>(`/contacts${suffix}`);
+  },
+  createContact: (payload: UpsertContactPayload) =>
+    request<ExternalContactItem>('/contacts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateContact: (id: string, payload: Partial<UpsertContactPayload>) =>
+    request<ExternalContactItem>(`/contacts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteContact: (id: string) =>
+    request<{ ok: boolean }>(`/contacts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  automationsCatalog: () => request<AutomationCatalogResponse>('/automations/catalog'),
+  listAutomations: (projectId?: string) =>
+    request<AutomationRuleItem[]>(
+      `/automations${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
+    ),
+  createAutomation: (payload: UpsertAutomationPayload) =>
+    request<AutomationRuleItem>('/automations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAutomation: (id: string, payload: Partial<UpsertAutomationPayload>) =>
+    request<AutomationRuleItem>(`/automations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteAutomation: (id: string) =>
+    request<{ ok: boolean }>(`/automations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  runAutomation: (
+    id: string,
+    payload: {
+      dryRun: boolean;
+      projectId?: string;
+      ignoreWorkingHours?: boolean;
+      autoSimulateReply?: boolean;
+    },
+  ) =>
+    request<AutomationRunResult>(`/automations/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listAutomationRuns: (params?: { ruleId?: string; projectId?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.ruleId) qs.set('ruleId', params.ruleId);
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<AutomationRunHistoryItem[]>(`/automations/runs${suffix}`);
+  },
+  listMissions: (params?: { projectId?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<AgentMissionItem[]>(`/automations/missions${suffix}`);
+  },
+  advanceMission: (
+    id: string,
+    payload: {
+      action:
+        | 'NO_ANSWER_NEXT_CHANNEL'
+        | 'SIMULATE_CONTACT_REPLY'
+        | 'RETRY_CURRENT_CHANNEL'
+        | 'CANCEL';
+      replyText?: string;
+    },
+  ) =>
+    request<AgentMissionItem>(`/automations/missions/${encodeURIComponent(id)}/advance`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export interface LiveHseEvent {
@@ -512,11 +597,245 @@ export interface LiveHseEvent {
   tenantId: string;
   projectId?: string | null;
   projectName?: string;
-  type: 'hse_alert' | 'constraint_created' | 'decision_resolved' | 'notifications_dispatched';
+  type:
+    | 'hse_alert'
+    | 'constraint_created'
+    | 'decision_resolved'
+    | 'notifications_dispatched'
+    | 'mission_updated';
   folio?: string;
   title: string;
   detail: string;
   createdAt: string;
+}
+
+export type MissionChannelType = 'CALL' | 'WHATSAPP' | 'EMAIL' | 'ESCALATE_INTERNAL';
+
+export interface LinkedOpenPoSummary {
+  id: string;
+  poNumber: string;
+  supplierName: string;
+  resourceName: string;
+  remainingQty: number;
+  unit: string;
+  dispatchRequested: boolean;
+  projectName: string;
+}
+
+export interface ExternalContactItem {
+  id: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectCode: string | null;
+  name: string;
+  company: string | null;
+  contactType: string;
+  contactTypeLabel: string;
+  category4m: string;
+  specialty: string | null;
+  roleLabel: string | null;
+  phone: string | null;
+  email: string | null;
+  preferredChannel: 'CALL' | 'WHATSAPP' | 'EMAIL';
+  slaMinutes: number;
+  erpSupplierMatch: string | null;
+  agentNotes: string | null;
+  isActive: boolean;
+  linkedOpenPos: LinkedOpenPoSummary[];
+  activeMissionsCount: number;
+  createdAt: string;
+}
+
+export interface UpsertContactPayload {
+  projectId?: string | null;
+  name: string;
+  company?: string | null;
+  contactType: string;
+  specialty?: string | null;
+  roleLabel?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  preferredChannel: 'CALL' | 'WHATSAPP' | 'EMAIL';
+  slaMinutes: number;
+  erpSupplierMatch?: string | null;
+  agentNotes?: string | null;
+}
+
+export type SentenceTokenSpec =
+  | { kind: 'text'; text: string }
+  | {
+      kind: 'param';
+      key: string;
+      label: string;
+      inputType: 'select' | 'number' | 'text' | 'toggle' | 'textarea' | 'ladder';
+      placeholder?: string;
+      min?: number;
+      max?: number;
+      step?: number;
+      suffix?: string;
+      options?: Array<{ value: string; label: string }>;
+    };
+
+export interface CatalogBlockItem {
+  type: string;
+  title: string;
+  summary: string;
+  defaultParams: Record<string, unknown>;
+  tokens: SentenceTokenSpec[];
+  governanceNote?: string;
+}
+
+export interface AutomationStepItem {
+  id: string;
+  type: string;
+  params: Record<string, unknown>;
+}
+
+export interface StarterTemplateItem {
+  key: string;
+  name: string;
+  description: string;
+  categoryLabel: string;
+  respectWorkingHours: boolean;
+  trigger: AutomationStepItem;
+  conditions: AutomationStepItem[];
+  actions: AutomationStepItem[];
+}
+
+export interface AutomationCatalogResponse {
+  triggers: CatalogBlockItem[];
+  conditions: CatalogBlockItem[];
+  actions: CatalogBlockItem[];
+  templates: StarterTemplateItem[];
+  variables: Array<{ token: string; label: string; example: string }>;
+  channels: Array<{ value: MissionChannelType; label: string }>;
+}
+
+export interface AutomationRuleItem {
+  id: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectCode: string | null;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  isStarter: boolean;
+  starterKey: string | null;
+  respectWorkingHours: boolean;
+  trigger: AutomationStepItem;
+  conditions: AutomationStepItem[];
+  actions: AutomationStepItem[];
+  lastRunAt: string | null;
+  runCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertAutomationPayload {
+  projectId?: string | null;
+  name: string;
+  description?: string | null;
+  enabled?: boolean;
+  respectWorkingHours?: boolean;
+  trigger: AutomationStepItem;
+  conditions: AutomationStepItem[];
+  actions: AutomationStepItem[];
+}
+
+export interface StepExecutionTraceItem {
+  stepId: string;
+  stepKind: 'TRIGGER' | 'CONDITION' | 'ACTION';
+  stepType: string;
+  label: string;
+  countBefore: number;
+  countAfter: number;
+  passed: boolean;
+  detail: string;
+  sampleItems: Array<{
+    id: string;
+    title: string;
+    subtitle: string;
+    badge?: string;
+  }>;
+  simulatedPreviews?: string[];
+}
+
+export interface AutomationRunResult {
+  runId: string;
+  mode: 'DRY_RUN' | 'LIVE';
+  status: string;
+  summary: string;
+  itemsEvaluated: number;
+  itemsMatched: number;
+  missionsCreated: number;
+  deferredByWorkingHours: boolean;
+  workingHoursReason?: string;
+  bypassedWorkingHoursForHse: boolean;
+  traces: StepExecutionTraceItem[];
+  createdAt: string;
+}
+
+export interface AutomationRunHistoryItem {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  projectId: string | null;
+  projectName: string | null;
+  mode: 'DRY_RUN' | 'LIVE';
+  triggerSource: string;
+  status: string;
+  itemsEvaluated: number;
+  itemsMatched: number;
+  missionsCreated: number;
+  summary: string;
+  traces: StepExecutionTraceItem[];
+  createdAt: string;
+}
+
+export interface MissionAttemptItem {
+  id: string;
+  stepIndex: number;
+  channel: MissionChannelType;
+  channelLabel: string;
+  recipient: string;
+  outboundPayload: string;
+  status: string;
+  responseSummary: string | null;
+  transcript: Array<{
+    role: 'assistant' | 'user';
+    text: string;
+    timestamp: string;
+  }> | null;
+  createdAt: string;
+}
+
+export interface AgentMissionItem {
+  id: string;
+  projectId: string | null;
+  projectName: string | null;
+  ruleId: string | null;
+  ruleName: string;
+  contactId: string | null;
+  targetName: string;
+  targetRoleOrType: string;
+  targetPhone: string | null;
+  targetEmail: string | null;
+  entityType: string;
+  entityId: string;
+  entityTitle: string;
+  objectivePrompt: string;
+  expectedFields: string[];
+  channelLadder: MissionChannelType[];
+  currentStepIndex: number;
+  currentChannel: MissionChannelType;
+  slaMinutes: number;
+  status: string;
+  outcomeSummary: string | null;
+  extractedData: Record<string, string> | null;
+  nextRetryAt: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  attempts: MissionAttemptItem[];
 }
 
 export interface RealScheduledTask {

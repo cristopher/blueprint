@@ -7,6 +7,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import twilio from 'twilio';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
@@ -28,6 +29,7 @@ export interface VoiceLogEntry {
 
 export interface VoiceCallContext {
   id: string;
+  tenantId?: string;
   tenantName: string;
   projectName?: string;
   objective?: string;
@@ -170,8 +172,9 @@ export class VoiceService {
     return this.callContexts.get(contextId);
   }
 
-  getRecentCalls(limit = 20): VoiceCallContext[] {
-    return this.recentCalls.slice(0, limit);
+  getRecentCalls(limit = 20, tenantId?: string): VoiceCallContext[] {
+    if (!tenantId) return this.recentCalls.slice(0, limit);
+    return this.recentCalls.filter((c) => c.tenantId === tenantId).slice(0, limit);
   }
 
   createInboundContext(streamSid?: string, callSid?: string): VoiceCallContext {
@@ -272,9 +275,9 @@ export class VoiceService {
     }
   }
 
-  async hangupByContextId(contextId: string) {
+  async hangupByContextId(user: AuthUserContext, contextId: string) {
     const ctx = this.callContexts.get(contextId);
-    if (!ctx) {
+    if (!ctx || (ctx.tenantId && ctx.tenantId !== user.tenantId)) {
       throw new NotFoundException('Llamada no encontrada');
     }
     if (!ctx.callSid) {
@@ -285,21 +288,22 @@ export class VoiceService {
     return ctx;
   }
 
-  getStatus() {
+  getStatus(user: AuthUserContext) {
     const base = this.publicBaseUrl || 'https://<tu-dominio-ngrok>';
     const wsBase = base.replace(/^https?:\/\//, 'wss://');
+    const isAdmin = user.tenantRole === 'TENANT_ADMIN';
     return {
       configured: this.transportMode === 'sim' ? true : this.isConfigured,
       transportMode: this.transportMode,
       openaiConfigured: this.openaiConfigured,
-      accountSid: this.accountSid || null,
-      twimlAppSid: this.twimlAppSid || null,
+      accountSid: isAdmin ? this.accountSid || null : null,
+      twimlAppSid: isAdmin ? this.twimlAppSid || null : null,
       phoneNumber: this.phoneNumber || null,
       publicBaseUrl: this.publicBaseUrl || null,
       incomingWebhookUrl: `${base}/api/v1/voice/incoming`,
       mediaStreamUrl: `${wsBase}/api/v1/voice/media-stream`,
       realtimeModel: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime',
-      recentCalls: this.getRecentCalls(20),
+      recentCalls: this.getRecentCalls(20, user.tenantId),
     };
   }
 
@@ -347,6 +351,7 @@ export class VoiceService {
     const contextId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const ctx: VoiceCallContext = {
       id: contextId,
+      tenantId: user.tenantId,
       tenantName: user.tenantName,
       projectName,
       objective: parsed.data.objective?.trim() || undefined,
@@ -436,10 +441,31 @@ export class VoiceService {
     }
   }
 
+  verifyTwilioWebhook(req: Request): boolean {
+    const authToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
+    if (!authToken) {
+      // Only enforce signature verification when TWILIO_AUTH_TOKEN is configured
+      return true;
+    }
+    const signature = req.headers['x-twilio-signature'];
+    if (typeof signature !== 'string' || !signature) {
+      return false;
+    }
+    const base = this.publicBaseUrl || `https://${req.headers.host || 'localhost'}`;
+    const fullUrl = `${base}${req.originalUrl}`;
+    const params =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, string>) : {};
+    return twilio.validateRequest(authToken, signature, fullUrl, params);
+  }
+
   buildIncomingTwiml(requestHost: string | undefined, contextId?: string): string {
+    const safeHost =
+      requestHost && /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(requestHost.trim())
+        ? requestHost.trim()
+        : 'localhost:4000';
     const publicHost = this.publicBaseUrl
       ? this.publicBaseUrl.replace(/^https?:\/\//, '')
-      : requestHost || 'localhost:4000';
+      : safeHost;
 
     const streamUrl = `wss://${publicHost}/api/v1/voice/media-stream`;
     const paramTag = contextId

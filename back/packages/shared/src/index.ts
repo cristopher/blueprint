@@ -207,3 +207,7 @@ export { ScenarioInputSchema } from './finance/contracts';
 export type { PlanningConstraint, ScenarioInput } from './finance/contracts';
 export { simulate } from './finance/scenario';
 export type { Scenario } from './finance/scenario';
+
+export * from './automations/types';
+export * from './automations/catalog';
+export * from './automations/evaluator';

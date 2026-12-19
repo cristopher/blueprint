@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -37,11 +37,21 @@ function formatUf(val: string | null | undefined): string {
   return val ? `${val.replace('.', ',')} UF` : 'UF pendiente';
 }
 
+// js-cache-function-results + js-hoist-regexp: module-level formatters & route regexes
+const SHORT_DATE_FMT = new Intl.DateTimeFormat('es-CL', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
+const COST_CLP_RE = /^(0|[1-9]\d{0,14})$/;
+const DECISION_PATH_RE = /^\/obras\/([^/]+)\/decisiones\/([^/]+)\/?$/;
+const PROJECT_PATH_RE = /^\/obras\/([^/]+)\/?$/;
+
 function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return 'Sin fecha';
   const d = new Date(`${iso}T12:00:00Z`);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('es-CL', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return SHORT_DATE_FMT.format(d);
 }
 
 function daysText(n: number): string {
@@ -52,21 +62,36 @@ function dayIndex(iso: string): number {
   return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
 }
 
-function RealGantt({
+const RealGantt = memo(function RealGantt({
   scenario,
   taskNames,
 }: {
   scenario: RealScenario;
   taskNames: Record<string, string>;
 }) {
-  const baseMap = new Map(scenario.baseline.tasks.map((t) => [t.wbs, t]));
-  const allDates = [
-    ...scenario.baseline.tasks.flatMap((t) => [t.earlyStart, t.earlyEndExclusive]),
-    ...scenario.forecast.tasks.flatMap((t) => [t.earlyStart, t.earlyEndExclusive]),
-  ];
-  const minDay = Math.min(...allDates.map(dayIndex));
-  const maxDay = Math.max(...allDates.map(dayIndex), minDay + 1);
-  const span = Math.max(1, maxDay - minDay);
+  const { baseMap, minDay, span } = useMemo(() => {
+    const map = new Map<string, RealScenario['baseline']['tasks'][number]>();
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+
+    for (const t of scenario.baseline.tasks) {
+      map.set(t.wbs, t);
+      const s = dayIndex(t.earlyStart);
+      const e = dayIndex(t.earlyEndExclusive);
+      if (s < min) min = s;
+      if (e > max) max = e;
+    }
+    for (const t of scenario.forecast.tasks) {
+      const s = dayIndex(t.earlyStart);
+      const e = dayIndex(t.earlyEndExclusive);
+      if (s < min) min = s;
+      if (e > max) max = e;
+    }
+
+    if (!Number.isFinite(min)) min = 0;
+    const safeMax = Math.max(Number.isFinite(max) ? max : min + 1, min + 1);
+    return { baseMap: map, minDay: min, span: Math.max(1, safeMax - min) };
+  }, [scenario]);
 
   return (
     <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-3">
@@ -145,7 +170,7 @@ function RealGantt({
       </div>
     </div>
   );
-}
+});
 
 function DecisionEvaluator({
   project,
@@ -170,7 +195,7 @@ function DecisionEvaluator({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const validCost = /^(0|[1-9]\d{0,14})$/.test(costClp);
+  const validCost = COST_CLP_RE.test(costClp);
 
   useEffect(() => {
     if (!validCost) return;
@@ -419,10 +444,23 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
 
   useEffect(() => {
     void loadPortfolio();
-  }, [loadPortfolio, path]);
+    const onSse = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string }>).detail;
+      if (detail?.type === 'constraint_created') {
+        void loadPortfolio();
+      }
+    };
+    window.addEventListener('destraba:sse-event', onSse);
+    return () => window.removeEventListener('destraba:sse-event', onSse);
+  }, [loadPortfolio]);
 
-  const decisionMatch = path.match(/^\/obras\/([^/]+)\/decisiones\/([^/]+)\/?$/);
-  const projectMatch = !decisionMatch ? path.match(/^\/obras\/([^/]+)\/?$/) : null;
+  const projectById = useMemo(
+    () => new Map(portfolio.map((p) => [p.id, p])),
+    [portfolio],
+  );
+
+  const decisionMatch = path.match(DECISION_PATH_RE);
+  const projectMatch = !decisionMatch ? path.match(PROJECT_PATH_RE) : null;
   const isTrabas = path === '/trabas' || path === '/trabas/';
 
   if (loading) {
@@ -440,7 +478,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
   // 1. Decision Simulator Page (/obras/:projectId/decisiones/:constraintId)
   if (decisionMatch) {
     const [, projId, constraintId] = decisionMatch;
-    const proj = portfolio.find((p) => p.id === projId);
+    const proj = projectById.get(projId);
     const constraint = proj?.constraints.find((c) => c.id === constraintId);
     if (!proj || !constraint) {
       return (
@@ -567,7 +605,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
   // 3. Project Detail (/obras/:id)
   if (projectMatch) {
     const [, projId] = projectMatch;
-    const proj = portfolio.find((p) => p.id === projId);
+    const proj = projectById.get(projId);
     if (!proj) {
       return (
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">

@@ -2,11 +2,12 @@ import { Body, Controller, Get, Header, Param, Post, Res, StreamableFile, UseGua
 import type { Response } from 'express';
 import { WhatsappService } from './whatsapp.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { CurrentUser } from '../common/decorators';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { CurrentUser, RequireTenantRoles } from '../common/decorators';
 import type { AuthUserContext } from '../common/tenant-context';
 
 @Controller('whatsapp')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class WhatsappController {
   constructor(private readonly whatsappService: WhatsappService) {}
 
@@ -17,6 +18,7 @@ export class WhatsappController {
   }
 
   @Post('mode')
+  @RequireTenantRoles('TENANT_ADMIN')
   setMode(@Body('mode') mode: 'real' | 'sim') {
     return this.whatsappService.setTransportMode(mode === 'sim' ? 'sim' : 'real');
   }

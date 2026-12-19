@@ -24,6 +24,13 @@ const TENANT_SCOPED_MODELS = new Set([
   'QrPoint',
   'PlanVersion',
   'GanttTask',
+  'PlanningConstraint',
+  'PlanningDecision',
+  'ActionItem',
+  'AutomationRule',
+  'AutomationRun',
+  'AgentMission',
+  'MissionAttempt',
 ]);
 
 const PROJECT_SCOPED_MODELS = new Set([
