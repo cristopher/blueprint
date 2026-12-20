@@ -17,11 +17,12 @@ export const projectionInclude = {
     where: { status: { not: 'RESOLVED' } },
     select: { constraintId: true, lookaheadConstraintId: true, status: true, folio: true },
   },
-  lookaheadState: { select: { payload: true, version: true } },
+  lookaheadStates: { select: { payload: true, version: true } },
 } satisfies Prisma.ProjectInclude;
 
 export function siteProjection(project: Prisma.ProjectGetPayload<{ include: typeof projectionInclude }>) {
-  const open = withHseGates(project.planningConstraints, project.hseAlerts, project.lookaheadState?.payload)
+  const lookaheadPayloads = project.lookaheadStates?.map((s) => s.payload) ?? [];
+  const open = withHseGates(project.planningConstraints, project.hseAlerts, lookaheadPayloads)
     .filter(c => c.status === 'OPEN' || c.status === 'CONFIRMED');
   const published = project.planVersions.map(snapshot);
   const base = published[0];

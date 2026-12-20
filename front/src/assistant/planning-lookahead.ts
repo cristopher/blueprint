@@ -41,7 +41,9 @@ async function importPlan(ctx: Context, name: string | undefined, demo: boolean)
     animation: 'blueprint',
     execute: async () => {
       await unchanged(p.id, current);
-      const saved = file ? await api.uploadLookaheadPlan(p.id, file) : await api.createBathroomDemoPlan(p.id);
+      const buildingId = p.buildings?.[0]?.id;
+      if (!buildingId) throw new Error('La obra no tiene un edificio. Crea uno antes de cargar la planificación.');
+      const saved = file ? await api.uploadLookaheadPlan(p.id, buildingId, file) : await api.createBathroomDemoPlan(p.id, buildingId);
       return { text: p.name + ' · ' + saved.title + ' · ' + saved.tasks.length + ' partidas.', path: link(p.id) };
     },
   };

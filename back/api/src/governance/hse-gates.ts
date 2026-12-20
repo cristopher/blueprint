@@ -13,9 +13,12 @@ type Target = { constraintId?: string | null; lookaheadConstraintId?: string | n
 // Resolve the WBS using the same Gantt reference as the weekly import. An
 // unlinked notification is informational and has no inferred work front.
 export function hseBlocks(constraints: Constraint[], alerts: Alert[], lookaheadPayload: unknown) {
+  const payloads = Array.isArray(lookaheadPayload) ? lookaheadPayload : [lookaheadPayload];
   const gantt = new Map(constraints.map(c => [c.id, c.wbsCode]));
-  const tasks = (lookaheadPayload as LookaheadPlanRecord | null)?.tasks ?? [];
-  const lookahead = new Map(tasks.flatMap(t => t.constraints.map(c => [c.id, t.ganttRef || t.wbsCode] as const)));
+  const lookahead = new Map(payloads.flatMap((p) => {
+    const tasks = (p as LookaheadPlanRecord | null)?.tasks ?? [];
+    return tasks.flatMap((t) => t.constraints.map((c) => [c.id, t.ganttRef || t.wbsCode] as const));
+  }));
   return alerts.filter(a => a.status !== 'RESOLVED' && (a.constraintId || a.lookaheadConstraintId)).map(a => ({
     ...a, wbsCode: a.constraintId ? gantt.get(a.constraintId) : lookahead.get(a.lookaheadConstraintId!),
   }));

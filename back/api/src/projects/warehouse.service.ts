@@ -21,9 +21,9 @@ const issueInput = movement.extend({ version: z.number().int().positive() });
 // Every receipt and issue acquires the same row lock before checking replay keys and balances.
 export async function lockProject(tx: Prisma.TransactionClient, ctx: AuthUserContext, projectId: string) {
   const [project] = await tx.$queryRaw<Array<{
-    id: string; code: string; status: string; updatedAt: Date; workingHoursJson: Prisma.JsonObject;
+    id: string; code: string; name: string; status: string; updatedAt: Date; workingHoursJson: Prisma.JsonObject;
   }>>`
-    SELECT "id", "code", "status", "updatedAt", "workingHoursJson" FROM "Project"
+    SELECT "id", "code", "name", "status", "updatedAt", "workingHoursJson" FROM "Project"
     WHERE "id" = ${projectId} AND "tenantId" = ${ctx.tenantId} AND status = 'ACTIVE'
     FOR NO KEY UPDATE`;
   if (!project) throw new NotFoundException('Obra no encontrada en tu constructora.');
