@@ -3,6 +3,7 @@ import * as path from 'path';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
@@ -131,6 +132,9 @@ export interface LookaheadPlanRecord {
   id: string;
   tenantId: string;
   projectId: string;
+  buildingId: string;
+  buildingName: string;
+  buildingCode: string;
   projectName: string;
   projectCode: string;
   title: string;
@@ -499,9 +503,23 @@ export class LookaheadService {
     const old = JSON.parse(fs.readFileSync(this.storagePath, 'utf-8')) as PersistedLookaheadStore;
     for (const plan of old.plans) {
       const { tenantId, projectId } = plan;
-      if (!await this.prisma.project.findFirst({ where: { tenantId, id: projectId } })) continue;
-      await this.prisma.lookaheadState.createMany({ skipDuplicates: true,
-        data: [{ tenantId, projectId, planId: plan.id, payload: this.json(plan) }] });
+      const project = await this.prisma.project.findFirst({
+        where: { tenantId, id: projectId },
+        include: { buildings: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 1 } },
+      });
+      const building = project?.buildings[0];
+      if (!project || !building) continue;
+      const buildingId = (plan as any).buildingId || building.id;
+      const payload = this.json({
+        ...plan,
+        buildingId,
+        buildingName: (plan as any).buildingName || building.name,
+        buildingCode: (plan as any).buildingCode || building.code,
+      });
+      await this.prisma.lookaheadState.createMany({
+        skipDuplicates: true,
+        data: [{ tenantId, projectId, buildingId, planId: plan.id, payload }],
+      });
     }
     for (const [tenantId, templates] of Object.entries(old.templatesByTenant ?? {})) {
       if (!await this.prisma.tenant.findUnique({ where: { id: tenantId } })) continue;
@@ -523,16 +541,18 @@ export class LookaheadService {
     return (await this.library(ctx.tenantId)).templates;
   }
 
-  async listPlans(ctx: AuthUserContext, projectId?: string) {
+  async listPlans(ctx: AuthUserContext, projectId?: string, buildingId?: string) {
     if (projectId) authorizeProjectAccess(ctx, projectId, 'read');
     return this.prisma.$transaction(async tx => {
       const rows = await tx.lookaheadState.findMany({ where: {
         tenantId: ctx.tenantId, project: { status: 'ACTIVE' },
         projectId: projectId || (ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined),
+        ...(buildingId ? { buildingId } : {}),
       } });
-      return this.addHseBlocks(tx, ctx.tenantId, rows.map(row => ({
-        ...(row.payload as unknown as LookaheadPlanRecord), version: row.version,
-      })));
+      return this.addHseBlocks(tx, ctx.tenantId, rows.map(row => {
+        const payload = row.payload as unknown as LookaheadPlanRecord;
+        return { ...payload, buildingId: payload.buildingId || row.buildingId, version: row.version };
+      }));
     }, { isolationLevel: 'RepeatableRead' });
   }
 
@@ -561,7 +581,7 @@ export class LookaheadService {
   private async save(ctx: AuthUserContext, plan: LookaheadPlanRecord, action: string,
     library?: { templates: ChecklistTemplate[]; version: number },
     release?: { lookaheadConstraintId: string; wbsCode: string; safety: boolean }) {
-    const { projectId, tenantId } = plan;
+    const { projectId, tenantId, buildingId } = plan;
     authorizeProjectAccess(ctx, projectId, 'write');
     const version = plan.version ?? 0;
     plan.version = version + 1;
@@ -576,9 +596,9 @@ export class LookaheadService {
         // Always acquire locks in the same order as linked HSE publication.
         await lockHse(tx, projectId);
       }
-      const data = { tenantId, projectId, planId: plan.id, version: plan.version, payload: this.json(plan) };
+      const data = { tenantId, projectId, buildingId, planId: plan.id, version: plan.version, payload: this.json(plan) };
       if (!version) await tx.lookaheadState.create({ data });
-      else if (!(await tx.lookaheadState.updateMany({ where: { tenantId, projectId, version }, data })).count) throw stale();
+      else if (!(await tx.lookaheadState.updateMany({ where: { tenantId, projectId, buildingId, version }, data })).count) throw stale();
       if (library) {
         const payload = this.json(library.templates);
         if (!library.version) await tx.lookaheadLibrary.create({ data: { tenantId, payload } });
@@ -586,7 +606,7 @@ export class LookaheadService {
           data: { payload, version: { increment: 1 } } })).count) throw stale();
       }
       await this.governance.appendAuditEntry(tx, { tenantId, projectId, action, actorUserId: ctx.userId,
-        actorEmail: ctx.email, payload: { planId: plan.id, version: plan.version, tasks: plan.tasks.length, ...release } });
+        actorEmail: ctx.email, payload: { planId: plan.id, buildingId, version: plan.version, tasks: plan.tasks.length, ...release } });
       Object.assign(plan, (await this.addHseBlocks(tx, tenantId, [plan]))[0]);
     }).catch(error => {
       if (error.code === 'P2002') throw stale();
@@ -595,13 +615,19 @@ export class LookaheadService {
     return plan;
   }
 
-  private async getErpContext(ctx: AuthUserContext, projectId: string) {
+  private async getErpContext(ctx: AuthUserContext, projectId: string, buildingId: string) {
     authorizeProjectAccess(ctx, projectId, 'write');
     const tenantId = ctx.tenantId;
-    const [project, prismaResources, budgetAccounts, contacts, users] = await Promise.all([
+    const [project, building, lookaheadState, prismaResources, budgetAccounts, contacts, users] = await Promise.all([
       this.prisma.project.findFirst({
         where: { id: projectId, tenantId, status: 'ACTIVE' },
-        include: { lookaheadState: { select: { version: true } } },
+      }),
+      this.prisma.projectBuilding.findFirst({
+        where: { id: buildingId, tenantId, projectId, status: 'ACTIVE' },
+      }),
+      this.prisma.lookaheadState.findUnique({
+        where: { tenantId_projectId_buildingId: { tenantId, projectId, buildingId } },
+        select: { version: true },
       }),
       this.prisma.resourceItem.findMany({
         where: { tenantId, projectId },
@@ -630,6 +656,9 @@ export class LookaheadService {
 
     if (!project) {
       throw new NotFoundException('Obra no encontrada en tu constructora.');
+    }
+    if (!building) {
+      throw new NotFoundException('Edificio no encontrado para esta obra.');
     }
 
     // Merge live Defontana ERP mock data when enabled for this project
@@ -721,7 +750,7 @@ export class LookaheadService {
       openPoCount,
     };
 
-    return { project, resources, budgetAccounts, contacts, users, erpSummary, templates: await this.listTemplates(ctx) };
+    return { project, building, lookaheadState, resources, budgetAccounts, contacts, users, erpSummary, templates: await this.listTemplates(ctx) };
   }
 
   private matchErpForConstraint(
@@ -980,8 +1009,9 @@ export class LookaheadService {
   async createBathroomDemoPlan(
     ctx: AuthUserContext,
     projectId: string,
+    buildingId: string,
   ): Promise<LookaheadPlanRecord> {
-    const erpCtx = await this.getErpContext(ctx, projectId);
+    const erpCtx = await this.getErpContext(ctx, projectId, buildingId);
     const demoRows = [
       {
         wbsCode: 'B-S1',
@@ -1027,12 +1057,15 @@ export class LookaheadService {
 
     const record: LookaheadPlanRecord = {
       id: makeId('lkp'),
-      version: erpCtx.project.lookaheadState?.version ?? 0,
+      version: erpCtx.lookaheadState?.version ?? 0,
       tenantId: ctx.tenantId,
       projectId: erpCtx.project.id,
+      buildingId: erpCtx.building.id,
+      buildingName: erpCtx.building.name,
+      buildingCode: erpCtx.building.code,
       projectName: erpCtx.project.name,
       projectCode: erpCtx.project.code,
-      title: 'Planificación 3 Semanas · Terminación Baño',
+      title: `Planificación 3 Semanas · Terminación Baño · ${erpCtx.building.name}`,
       sourceFilename: 'planificacion-bano-3-semanas.csv',
       horizonWeeks: 3,
       uploadedBy: ctx.email,
@@ -1048,10 +1081,14 @@ export class LookaheadService {
   async uploadLookaheadPlan(
     ctx: AuthUserContext,
     projectId: string,
+    buildingId: string,
     file: Express.Multer.File,
   ): Promise<LookaheadPlanRecord> {
     if (!file || !file.buffer?.length) {
       throw new BadRequestException('Adjunta un archivo Excel (.xlsx) o CSV.');
+    }
+    if (!buildingId) {
+      throw new BadRequestException('Selecciona un edificio antes de subir la planificación.');
     }
 
     authorizeProjectAccess(ctx, projectId, 'write');
@@ -1104,19 +1141,22 @@ export class LookaheadService {
       );
     }
 
-    const erpCtx = await this.getErpContext(ctx, projectId);
+    const erpCtx = await this.getErpContext(ctx, projectId, buildingId);
     const tasks = await Promise.all(
       parsedTasks.map((row) => this.buildTaskWithChecklist(ctx.tenantId, row, erpCtx)),
     );
 
     const record: LookaheadPlanRecord = {
       id: makeId('lkp'),
-      version: erpCtx.project.lookaheadState?.version ?? 0,
+      version: erpCtx.lookaheadState?.version ?? 0,
       tenantId: ctx.tenantId,
       projectId: erpCtx.project.id,
+      buildingId: erpCtx.building.id,
+      buildingName: erpCtx.building.name,
+      buildingCode: erpCtx.building.code,
       projectName: erpCtx.project.name,
       projectCode: erpCtx.project.code,
-      title: `Planificación 3 Semanas · ${file.originalname.replace(/\.[^.]+$/, '')}`,
+      title: `Planificación 3 Semanas · ${erpCtx.building.name} · ${file.originalname.replace(/\.[^.]+$/, '')}`,
       sourceFilename: file.originalname,
       horizonWeeks: 3,
       uploadedBy: ctx.email,
@@ -1154,7 +1194,8 @@ export class LookaheadService {
     });
     if (!row) throw new NotFoundException('Planificación no encontrada.');
     authorizeProjectAccess(ctx, row.projectId, 'write');
-    const plan: LookaheadPlanRecord = { ...(row.payload as unknown as LookaheadPlanRecord), version: row.version };
+    const payload = row.payload as unknown as LookaheadPlanRecord;
+    const plan: LookaheadPlanRecord = { ...payload, buildingId: payload.buildingId || row.buildingId, version: row.version };
     const task = plan.tasks.find((t) => t.id === taskId);
     if (!task) throw new NotFoundException('Tarea no encontrada en la planificación.');
     return { plan, task };
@@ -1256,7 +1297,7 @@ export class LookaheadService {
     }
 
     if (decision === 'APPROVE' && item.category === 'MATERIALES') {
-      this.allocate(plan, await this.getErpContext(ctx, plan.projectId));
+      this.allocate(plan, await this.getErpContext(ctx, plan.projectId, plan.buildingId));
     }
     await this.save(ctx, plan, 'LOOKAHEAD_REVIEW', saveToTemplate && decision === 'APPROVE' ? library : undefined);
     return plan;
@@ -1287,7 +1328,7 @@ export class LookaheadService {
 
     let erp: ErpCheckSnapshot | undefined;
     let releaseStatus: ConstraintReleaseStatus = 'PENDIENTE';
-    const erpCtx = input.category === 'MATERIALES' ? await this.getErpContext(ctx, plan.projectId) : undefined;
+    const erpCtx = input.category === 'MATERIALES' ? await this.getErpContext(ctx, plan.projectId, plan.buildingId) : undefined;
     if (erpCtx) {
       erp = this.matchErpForConstraint(
         input.materialQuery || input.title,
@@ -1424,7 +1465,7 @@ export class LookaheadService {
     if (action === 'VERIFY_ERP' && item.category !== 'MATERIALES') {
       throw new BadRequestException('La verificación ERP solo libera restricciones de materiales.');
     }
-    const erpCtx = await this.getErpContext(ctx, plan.projectId);
+    const erpCtx = await this.getErpContext(ctx, plan.projectId, plan.buildingId);
 
     if (action === 'VERIFY_ERP') {
       const erp = this.matchErpForConstraint(
@@ -1598,5 +1639,198 @@ export class LookaheadService {
       .catch(() => undefined);
 
     return plan;
+  }
+
+  private assertTemplateAdmin(ctx: AuthUserContext) {
+    if (ctx.tenantRole !== 'TENANT_ADMIN' && ctx.tenantRole !== 'OPERATIONS_MANAGER') {
+      throw new ForbiddenException('Solo administración u operaciones puede gestionar plantillas.');
+    }
+  }
+
+  private async saveLibrary(ctx: AuthUserContext, templates: ChecklistTemplate[], libraryVersion: number) {
+    const tenantId = ctx.tenantId;
+    await this.prisma.$transaction(async (tx) => {
+      const payload = this.json(templates);
+      if (!libraryVersion) await tx.lookaheadLibrary.create({ data: { tenantId, payload } });
+      else if (
+        !(
+          await tx.lookaheadLibrary.updateMany({
+            where: { tenantId, version: libraryVersion },
+            data: { payload, version: { increment: 1 } },
+          })
+        ).count
+      ) {
+        throw new ConflictException('Las plantillas cambiaron. Actualiza antes de continuar.');
+      }
+    }).catch((error) => {
+      if ((error as { code?: string }).code === 'P2002') {
+        throw new ConflictException('Las plantillas cambiaron. Actualiza antes de continuar.');
+      }
+      throw error;
+    });
+    return templates;
+  }
+
+  private normalizeTemplateKey(name: string) {
+    const key = normalizeText(name).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48);
+    if (!key) throw new BadRequestException('Ingresa un nombre válido para la plantilla.');
+    return key;
+  }
+
+  async createTemplate(
+    ctx: AuthUserContext,
+    input: { name: string; keywords?: string[]; defaultExecutionMode?: ExecutionMode },
+  ) {
+    this.assertTemplateAdmin(ctx);
+    const name = String(input?.name || '').trim();
+    if (!name) throw new BadRequestException('Ingresa un nombre para la plantilla.');
+    const lib = await this.library(ctx.tenantId);
+    const keyBase = this.normalizeTemplateKey(name);
+    let key = keyBase;
+    let i = 2;
+    while (lib.templates.some((t) => t.key === key)) key = `${keyBase}_${i++}`;
+    const keywords = Array.isArray(input?.keywords)
+      ? input.keywords.map((k) => normalizeText(String(k))).filter(Boolean).slice(0, 20)
+      : [];
+    const defaultExecutionMode: ExecutionMode =
+      input?.defaultExecutionMode === 'POR_LA_CASA' ? 'POR_LA_CASA' : 'SUBCONTRATISTA';
+    const template: ChecklistTemplate = { key, name, keywords, defaultExecutionMode, items: [], learnedCount: 0 };
+    lib.templates.push(template);
+    await this.saveLibrary(ctx, lib.templates, lib.version);
+    return template;
+  }
+
+  async updateTemplate(
+    ctx: AuthUserContext,
+    key: string,
+    input: { name?: string; keywords?: string[]; defaultExecutionMode?: ExecutionMode },
+  ) {
+    this.assertTemplateAdmin(ctx);
+    const lib = await this.library(ctx.tenantId);
+    const tpl = lib.templates.find((t) => t.key === key);
+    if (!tpl) throw new NotFoundException('Plantilla no encontrada.');
+    if (typeof input?.name === 'string' && input.name.trim()) tpl.name = input.name.trim();
+    if (Array.isArray(input?.keywords)) {
+      tpl.keywords = input.keywords.map((k) => normalizeText(String(k))).filter(Boolean).slice(0, 20);
+    }
+    if (input?.defaultExecutionMode === 'POR_LA_CASA' || input?.defaultExecutionMode === 'SUBCONTRATISTA') {
+      tpl.defaultExecutionMode = input.defaultExecutionMode;
+    }
+    await this.saveLibrary(ctx, lib.templates, lib.version);
+    return tpl;
+  }
+
+  async deleteTemplate(ctx: AuthUserContext, key: string) {
+    this.assertTemplateAdmin(ctx);
+    const lib = await this.library(ctx.tenantId);
+    const next = lib.templates.filter((t) => t.key !== key);
+    if (next.length === lib.templates.length) throw new NotFoundException('Plantilla no encontrada.');
+    await this.saveLibrary(ctx, next, lib.version);
+    return { ok: true };
+  }
+
+  async addTemplateItem(
+    ctx: AuthUserContext,
+    key: string,
+    input: {
+      category: ConstraintCategory;
+      title: string;
+      detail?: string;
+      materialQuery?: string;
+      defaultQty?: number;
+      unit?: string;
+      recommendedAction?: UnblockActionType;
+    },
+  ) {
+    this.assertTemplateAdmin(ctx);
+    const lib = await this.library(ctx.tenantId);
+    const tpl = lib.templates.find((t) => t.key === key);
+    if (!tpl) throw new NotFoundException('Plantilla no encontrada.');
+    const title = String(input?.title || '').trim();
+    if (!title) throw new BadRequestException('Ingresa un título para la restricción.');
+    const category = input?.category;
+    if (!['MATERIALES', 'MANO_DE_OBRA', 'SEGURIDAD', 'TERRENO', 'ARQUITECTURA'].includes(category)) {
+      throw new BadRequestException('Categoría inválida.');
+    }
+    const allowedActions: UnblockActionType[] = [
+      'VERIFY_ERP',
+      'CALL_SUPPLIER',
+      'WHATSAPP_SUBCONTRACTOR',
+      'CALL_SUBCONTRACTOR',
+      'CALL_FIELD_CHIEF',
+      'WHATSAPP_FIELD_CHIEF',
+      'MARK_RELEASED',
+    ];
+    const recommendedAction = allowedActions.includes(input?.recommendedAction as UnblockActionType)
+      ? (input.recommendedAction as UnblockActionType)
+      : 'MARK_RELEASED';
+    const item: ChecklistTemplateItem = {
+      id: makeId('tpl'),
+      category,
+      title,
+      detail: String(input?.detail || '').trim(),
+      materialQuery: input?.materialQuery?.trim() || undefined,
+      defaultQty:
+        input?.defaultQty != null && Number.isFinite(Number(input.defaultQty)) && Number(input.defaultQty) > 0
+          ? Number(input.defaultQty)
+          : undefined,
+      unit: input?.unit?.trim() || undefined,
+      recommendedAction,
+      learned: false,
+      createdAt: new Date().toISOString(),
+    };
+    tpl.items.push(item);
+    await this.saveLibrary(ctx, lib.templates, lib.version);
+    return item;
+  }
+
+  async updateTemplateItem(
+    ctx: AuthUserContext,
+    key: string,
+    itemId: string,
+    input: Partial<{
+      category: ConstraintCategory;
+      title: string;
+      detail: string;
+      materialQuery: string;
+      defaultQty: number;
+      unit: string;
+      recommendedAction: UnblockActionType;
+    }>,
+  ) {
+    this.assertTemplateAdmin(ctx);
+    const lib = await this.library(ctx.tenantId);
+    const tpl = lib.templates.find((t) => t.key === key);
+    if (!tpl) throw new NotFoundException('Plantilla no encontrada.');
+    const item = tpl.items.find((it) => it.id === itemId);
+    if (!item) throw new NotFoundException('Ítem de plantilla no encontrado.');
+    if (typeof input?.title === 'string') {
+      const t = input.title.trim();
+      if (!t) throw new BadRequestException('El título no puede quedar vacío.');
+      item.title = t;
+    }
+    if (typeof input?.detail === 'string') item.detail = input.detail.trim();
+    if (input?.category && ['MATERIALES', 'MANO_DE_OBRA', 'SEGURIDAD', 'TERRENO', 'ARQUITECTURA'].includes(input.category)) item.category = input.category;
+    if (typeof input?.materialQuery === 'string') item.materialQuery = input.materialQuery.trim() || undefined;
+    if (typeof input?.unit === 'string') item.unit = input.unit.trim() || undefined;
+    if (input?.defaultQty != null) {
+      const n = Number(input.defaultQty);
+      item.defaultQty = Number.isFinite(n) && n > 0 ? n : undefined;
+    }
+    if (input?.recommendedAction) item.recommendedAction = input.recommendedAction;
+    await this.saveLibrary(ctx, lib.templates, lib.version);
+    return item;
+  }
+
+  async deleteTemplateItem(ctx: AuthUserContext, key: string, itemId: string) {
+    this.assertTemplateAdmin(ctx);
+    const lib = await this.library(ctx.tenantId);
+    const tpl = lib.templates.find((t) => t.key === key);
+    if (!tpl) throw new NotFoundException('Plantilla no encontrada.');
+    const next = tpl.items.filter((it) => it.id !== itemId);
+    if (next.length === tpl.items.length) throw new NotFoundException('Ítem de plantilla no encontrado.');
+    tpl.items = next;
+    await this.saveLibrary(ctx, lib.templates, lib.version);
+    return { ok: true };
   }
 }

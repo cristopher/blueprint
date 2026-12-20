@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -32,23 +33,96 @@ export class LookaheadController {
     return this.lookaheadService.listTemplates(user);
   }
 
+  @Post('templates')
+  createTemplate(
+    @CurrentUser() user: AuthUserContext,
+    @Body() body: { name: string; keywords?: string[]; defaultExecutionMode?: ExecutionMode },
+  ) {
+    return this.lookaheadService.createTemplate(user, body);
+  }
+
+  @Patch('templates/:key')
+  updateTemplate(
+    @CurrentUser() user: AuthUserContext,
+    @Param('key') key: string,
+    @Body() body: { name?: string; keywords?: string[]; defaultExecutionMode?: ExecutionMode },
+  ) {
+    return this.lookaheadService.updateTemplate(user, key, body);
+  }
+
+  @Delete('templates/:key')
+  deleteTemplate(@CurrentUser() user: AuthUserContext, @Param('key') key: string) {
+    return this.lookaheadService.deleteTemplate(user, key);
+  }
+
+  @Post('templates/:key/items')
+  addTemplateItem(
+    @CurrentUser() user: AuthUserContext,
+    @Param('key') key: string,
+    @Body()
+    body: {
+      category: ConstraintCategory;
+      title: string;
+      detail?: string;
+      materialQuery?: string;
+      defaultQty?: number;
+      unit?: string;
+      recommendedAction?: UnblockActionType;
+    },
+  ) {
+    return this.lookaheadService.addTemplateItem(user, key, body);
+  }
+
+  @Patch('templates/:key/items/:itemId')
+  updateTemplateItem(
+    @CurrentUser() user: AuthUserContext,
+    @Param('key') key: string,
+    @Param('itemId') itemId: string,
+    @Body()
+    body: Partial<{
+      category: ConstraintCategory;
+      title: string;
+      detail: string;
+      materialQuery: string;
+      defaultQty: number;
+      unit: string;
+      recommendedAction: UnblockActionType;
+    }>,
+  ) {
+    return this.lookaheadService.updateTemplateItem(user, key, itemId, body);
+  }
+
+  @Delete('templates/:key/items/:itemId')
+  deleteTemplateItem(
+    @CurrentUser() user: AuthUserContext,
+    @Param('key') key: string,
+    @Param('itemId') itemId: string,
+  ) {
+    return this.lookaheadService.deleteTemplateItem(user, key, itemId);
+  }
+
   @Get('plans')
   listPlans(
     @CurrentUser() user: AuthUserContext,
     @Query('projectId') projectId?: string,
+    @Query('buildingId') buildingId?: string,
   ) {
-    return this.lookaheadService.listPlans(user, projectId);
+    return this.lookaheadService.listPlans(user, projectId, buildingId);
   }
 
   @Post('demo-bathroom')
   createBathroomDemo(
     @CurrentUser() user: AuthUserContext,
     @Body('projectId') projectId: string,
+    @Body('buildingId') buildingId: string,
   ) {
     if (!projectId) {
       throw new BadRequestException('Selecciona una obra antes de cargar el plan.');
     }
-    return this.lookaheadService.createBathroomDemoPlan(user, projectId);
+    if (!buildingId) {
+      throw new BadRequestException('Selecciona un edificio antes de cargar el plan.');
+    }
+    return this.lookaheadService.createBathroomDemoPlan(user, projectId, buildingId);
   }
 
   @Post('upload')
@@ -61,11 +135,15 @@ export class LookaheadController {
     @CurrentUser() user: AuthUserContext,
     @UploadedFile() file: Express.Multer.File,
     @Body('projectId') projectId: string,
+    @Body('buildingId') buildingId: string,
   ) {
     if (!projectId) {
       throw new BadRequestException('Selecciona una obra antes de subir la planificación.');
     }
-    return this.lookaheadService.uploadLookaheadPlan(user, projectId, file);
+    if (!buildingId) {
+      throw new BadRequestException('Selecciona un edificio antes de subir la planificación.');
+    }
+    return this.lookaheadService.uploadLookaheadPlan(user, projectId, buildingId, file);
   }
 
   @Patch('plans/:planId/tasks/:taskId/mode')

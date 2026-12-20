@@ -647,18 +647,34 @@ export const api = {
     ),
   listLookaheadTemplates: () =>
     request<LookaheadChecklistTemplate[]>('/planning/lookahead/templates'),
-  listLookaheadPlans: (projectId?: string) =>
-    request<LookaheadPlanRecord[]>(
-      `/planning/lookahead/plans${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
-    ),
-  createBathroomDemoPlan: (projectId: string) =>
+  createLookaheadTemplate: (body: { name: string; keywords?: string[]; defaultExecutionMode?: LookaheadExecutionMode }) =>
+    request<LookaheadChecklistTemplate>('/planning/lookahead/templates', { method: 'POST', body: JSON.stringify(body) }),
+  updateLookaheadTemplate: (key: string, body: { name?: string; keywords?: string[]; defaultExecutionMode?: LookaheadExecutionMode }) =>
+    request<LookaheadChecklistTemplate>(`/planning/lookahead/templates/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteLookaheadTemplate: (key: string) =>
+    request<{ ok: boolean }>(`/planning/lookahead/templates/${encodeURIComponent(key)}`, { method: 'DELETE' }),
+  addLookaheadTemplateItem: (key: string, body: Partial<LookaheadTemplateItem> & { category: LookaheadConstraintCategory; title: string }) =>
+    request<LookaheadTemplateItem>(`/planning/lookahead/templates/${encodeURIComponent(key)}/items`, { method: 'POST', body: JSON.stringify(body) }),
+  updateLookaheadTemplateItem: (key: string, itemId: string, body: Partial<LookaheadTemplateItem>) =>
+    request<LookaheadTemplateItem>(`/planning/lookahead/templates/${encodeURIComponent(key)}/items/${encodeURIComponent(itemId)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteLookaheadTemplateItem: (key: string, itemId: string) =>
+    request<{ ok: boolean }>(`/planning/lookahead/templates/${encodeURIComponent(key)}/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' }),
+  listLookaheadPlans: (projectId?: string, buildingId?: string) => {
+    const qs = new URLSearchParams();
+    if (projectId) qs.set('projectId', projectId);
+    if (buildingId) qs.set('buildingId', buildingId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<LookaheadPlanRecord[]>(`/planning/lookahead/plans${suffix}`);
+  },
+  createBathroomDemoPlan: (projectId: string, buildingId: string) =>
     request<LookaheadPlanRecord>('/planning/lookahead/demo-bathroom', {
       method: 'POST',
-      body: JSON.stringify({ projectId }),
+      body: JSON.stringify({ projectId, buildingId }),
     }),
-  uploadLookaheadPlan: async (projectId: string, file: File) => {
+  uploadLookaheadPlan: async (projectId: string, buildingId: string, file: File) => {
     const form = new FormData();
     form.append('projectId', projectId);
+    form.append('buildingId', buildingId);
     form.append('file', file);
     const { res, signal } = await fetchAuthorized('/planning/lookahead/upload', {
       method: 'POST',
@@ -1504,6 +1520,9 @@ export interface LookaheadPlanRecord {
   id: string;
   tenantId: string;
   projectId: string;
+  buildingId: string;
+  buildingName: string;
+  buildingCode: string;
   projectName: string;
   projectCode: string;
   title: string;
@@ -1515,18 +1534,25 @@ export interface LookaheadPlanRecord {
   tasks: LookaheadTask[];
 }
 
+export interface LookaheadTemplateItem {
+  id: string;
+  category: LookaheadConstraintCategory;
+  title: string;
+  detail: string;
+  materialQuery?: string;
+  defaultQty?: number;
+  unit?: string;
+  recommendedAction?: LookaheadUnblockAction;
+  learned?: boolean;
+  createdAt?: string;
+}
+
 export interface LookaheadChecklistTemplate {
   key: string;
   name: string;
   keywords: string[];
   defaultExecutionMode: LookaheadExecutionMode;
-  items: Array<{
-    id: string;
-    category: LookaheadConstraintCategory;
-    title: string;
-    detail: string;
-    learned?: boolean;
-  }>;
+  items: LookaheadTemplateItem[];
   learnedCount: number;
 }
 

@@ -139,7 +139,7 @@ model RefreshToken {
 }
 
 model Project {
-  lookaheadState LookaheadState?
+  lookaheadStates   LookaheadState[]
   id                String   @id @default(cuid())
   tenantId          String
   demoKey           String?
@@ -193,9 +193,11 @@ model ProjectBuilding {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project         Project          @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  lookaheadStates LookaheadState[]
 
+  @@unique([tenantId, projectId, id])
   @@unique([projectId, code])
   @@index([tenantId, projectId])
 }
@@ -772,14 +774,18 @@ model HseAlert {
 }
 
 model LookaheadState {
-  tenantId String
-  projectId String
-  planId String
-  version Int @default(1)
-  payload Json
-  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
-  @@id([tenantId, projectId])
+  tenantId   String
+  projectId  String
+  buildingId String
+  planId     String
+  version    Int    @default(1)
+  payload    Json
+  project    Project         @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  building   ProjectBuilding @relation(fields: [tenantId, projectId, buildingId], references: [tenantId, projectId, id], onDelete: Cascade)
+
+  @@id([tenantId, projectId, buildingId])
   @@unique([tenantId, planId])
+  @@index([tenantId, projectId])
 }
 
 model LookaheadLibrary {

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation } from 'react-router';
 import { reveal } from '../industrial/motion';
 import { Jump, jumpTo } from './PlanNavigation';
+import { LookaheadTemplatesPanel } from './LookaheadTemplatesPanel';
 import {
   AlertTriangle,
   Bot,
@@ -172,6 +173,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   const busy = loading || busyKey !== null;
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  const [showTemplates, setShowTemplates] = useState(false);
 
   const [drafts, setDrafts] = useState<Record<string, ConstraintDraft>>({});
 
@@ -225,8 +227,9 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     }
   }, [projectId, projects, buildingId]);
 
-  const loadData = useCallback(async (targetProjectId: string) => {
-    if (!targetProjectId) {
+  const loadData = useCallback(async (targetProjectId: string, targetBuildingId: string) => {
+    if (!targetProjectId || !targetBuildingId) {
+      setPlan(null);
       setLoading(false);
       return;
     }
@@ -235,7 +238,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     setError(null);
     try {
       const [plans, tpls] = await Promise.all([
-        api.listLookaheadPlans(targetProjectId),
+        api.listLookaheadPlans(targetProjectId, targetBuildingId),
         api.listLookaheadTemplates(),
       ]);
       if (ticket !== generation.current) return;
@@ -257,8 +260,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   }, []);
 
   useEffect(() => {
-    void loadData(projectId);
-    const refresh = () => { void loadData(projectId); };
+    void loadData(projectId, buildingId);
+    const refresh = () => { void loadData(projectId, buildingId); };
     const onSse = (event: Event) => {
       const detail = (event as CustomEvent).detail;
       if (detail?.type === 'hse_alert' && detail.projectId === projectId) refresh();
@@ -270,7 +273,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
       window.removeEventListener('destraba:sse-event', onSse);
       window.removeEventListener('destraba:stream-open', refresh);
     };
-  }, [projectId, loadData]);
+  }, [projectId, buildingId, loadData]);
 
   const visibleTasks = (plan?.tasks ?? []).filter(t =>
     (!week || t.weekNumber === Number(week)) && (!status || state(t) === status) && (!owner || responsible(t) === owner)
@@ -351,12 +354,12 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   );
 
   async function handleLoadBathroomDemo() {
-    if (!projectId) return;
+    if (!projectId || !buildingId) return;
     setBusyKey('demo');
     setError(null);
     setBanner(null);
     try {
-      const created = await api.createBathroomDemoPlan(projectId);
+      const created = await api.createBathroomDemoPlan(projectId, buildingId);
       clearFilters();
       setDrafts({});
       setPlan(created);
@@ -374,12 +377,12 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   }
 
   async function handleFileUpload(file: File | null) {
-    if (!file || !projectId) return;
+    if (!file || !projectId || !buildingId) return;
     setBusyKey('upload');
     setError(null);
     setBanner(null);
     try {
-      const created = await api.uploadLookaheadPlan(projectId, file);
+      const created = await api.uploadLookaheadPlan(projectId, buildingId, file);
       clearFilters();
       setDrafts({});
       setPlan(created);
@@ -622,7 +625,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
           />
           <button
             type="button"
-            disabled={busy || !projectId || !!plan?.hseBlocks?.length}
+            disabled={busyKey !== null || !projectId || !buildingId || !!plan?.hseBlocks?.length}
             onClick={() => fileInputRef.current?.click()}
             className="min-h-11 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
@@ -636,7 +639,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
           <button
             type="button"
-            disabled={busy || !projectId || !!plan?.hseBlocks?.length}
+            disabled={busyKey !== null || !projectId || !buildingId || !!plan?.hseBlocks?.length}
             onClick={() => void handleLoadBathroomDemo()}
             className="min-h-11 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#132347] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
@@ -655,6 +658,15 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               <strong className="text-[#132347]">{learnedTotal}</strong>{' '}
               {learnedTotal === 1 ? 'aprendizaje guardado' : 'aprendizajes guardados'}
             </span>
+            {(user.tenantRole === 'TENANT_ADMIN' || user.tenantRole === 'OPERATIONS_MANAGER') && (
+              <button
+                type="button"
+                className="ml-2 min-h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#132347] text-[12px] font-medium"
+                onClick={() => setShowTemplates((v) => !v)}
+              >
+                {showTemplates ? 'Ocultar plantillas' : 'Administrar plantillas'}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -686,6 +698,15 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
         </div>
       ) : null}
 
+      {showTemplates ? (
+        <LookaheadTemplatesPanel
+          user={user}
+          onChanged={() => {
+            void api.listLookaheadTemplates().then(setTemplates).catch(() => undefined);
+          }}
+        />
+      ) : null}
+
       {loading && !plan ? (
         <ViewSkeleton view="lookahead" label="Cargando planificación y conexión ERP…" />
       ) : !plan ? (
@@ -695,12 +716,12 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
           </div>
           <div className="max-w-[520px] mx-auto">
             <h3 className="text-[17px] font-semibold text-[#132347]">
-              Aún no hay una planificación a 3 semanas cargada para esta obra
+              Aún no hay una planificación a 3 semanas cargada para este edificio
             </h3>
             <p className="text-[13.5px] text-[#4B525E] mt-1">
               Sube tu Excel/CSV con las tareas de las próximas 3 semanas o carga el caso de ejemplo
               de <strong>Terminación de Baño</strong> (Semana 1 Cerámica · Semana 2 WC y Vanitorio ·
-              Semana 3 Grifería, Sifón y Espejo).
+              Semana 3 Grifería, Sifón y Espejo) para el edificio seleccionado.
             </p>
           </div>
         </div>
@@ -710,8 +731,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             No puedes reemplazar el plan mientras haya urgencias de seguridad vinculadas · {plan.hseBlocks.join(', ')}
           </p>}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-            <span>{plan.projectName} · v{plan.version} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
-            <button type="button" className="dx-plan-jump" disabled={busy} onClick={() => void loadData(projectId)}>
+            <span>{plan.projectName} · {plan.buildingName || plan.buildingCode || 'Edificio'} · v{plan.version} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
+            <button type="button" className="dx-plan-jump" disabled={busyKey !== null || !projectId || !buildingId} onClick={() => void loadData(projectId, buildingId)}>
               {loading ? <LoadingDots /> : <RefreshCw size={16} />}
               {loading ? 'Actualizando Lookahead…' : 'Actualizar Lookahead'}
             </button>
