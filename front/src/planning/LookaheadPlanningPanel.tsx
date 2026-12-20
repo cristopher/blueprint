@@ -780,6 +780,23 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             {!visibleTasks.length && <p>Sin partidas para estos filtros.</p>}
           </div>
 
+          {selectedTask ? (
+            <div className="dx-task-stepper" role="group" aria-label="Recorrer partidas">
+              <button type="button" className="dx-plan-jump" onClick={() => jumpTo(currentRow.current)}>
+                <List size={16} /> Volver a partidas
+              </button>
+              <button type="button" className="dx-icon" aria-label="Partida anterior" disabled={taskIndex === 0}
+                onClick={() => openChecklist(visibleTasks[taskIndex - 1], 'step')}>
+                <ChevronLeft />
+              </button>
+              <span>{taskIndex + 1} / {visibleTasks.length}</span>
+              <button type="button" className="dx-icon" aria-label="Partida siguiente" disabled={taskIndex === visibleTasks.length - 1}
+                onClick={() => openChecklist(visibleTasks[taskIndex + 1], 'step')}>
+                <ChevronRight />
+              </button>
+            </div>
+          ) : null}
+
           {/* Main 2-column workspace */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left column: 3-Week Lookahead Tasks */}
@@ -915,20 +932,6 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             {/* Right column: Selected Task Restrictions Checklist */}
             {selectedTask ? (
               <div id="checklist" ref={checklist} tabIndex={-1} className="lg:col-span-8 min-w-0 space-y-4">
-                <div className="dx-task-stepper" role="group" aria-label="Recorrer partidas">
-                  <button type="button" className="dx-plan-jump" onClick={() => jumpTo(currentRow.current)}>
-                    <List size={16} /> Volver a partidas
-                  </button>
-                  <button type="button" className="dx-icon" aria-label="Partida anterior" disabled={taskIndex === 0}
-                    onClick={() => openChecklist(visibleTasks[taskIndex - 1], 'step')}>
-                    <ChevronLeft />
-                  </button>
-                  <span>{taskIndex + 1} / {visibleTasks.length}</span>
-                  <button type="button" className="dx-icon" aria-label="Partida siguiente" disabled={taskIndex === visibleTasks.length - 1}
-                    onClick={() => openChecklist(visibleTasks[taskIndex + 1], 'step')}>
-                    <ChevronRight />
-                  </button>
-                </div>
                 <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 space-y-4">
                   {/* Task header */}
                   <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#ECEAE2]">
