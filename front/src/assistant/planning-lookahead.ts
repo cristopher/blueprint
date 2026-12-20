@@ -32,7 +32,8 @@ async function importPlan(ctx: Context, name: string | undefined, demo: boolean)
   const current = await currentLookahead(p.id);
   // A linked Gantt alert can also prevent the first lookahead import.
   const blocks = current ? current.hseBlocks : (await api.planningProject(p.id)).hseBlocks;
-  if (blocks?.length) throw new Error('Plan bloqueado por seguridad · ' + blocks.join(', '));
+  if (blocks?.length) throw new Error((current ? 'No puedes reemplazar el plan mientras siga activo el bloqueo '
+    : 'Plan bloqueado por seguridad · ') + blocks.join(', '));
   return {
     text: 'Cargar ' + (file ? '«' + file.name + '»' : 'la demostración de terminación de baño') +
       ' como plan de tres semanas de ' + p.name + '.' +
@@ -202,7 +203,7 @@ export const lookaheadTools: Tool[] = [
     if (a.action === 'MARK_RELEASED') {
       if (e.task.hseBlocks?.length) throw new Error('Partida bloqueada por seguridad · ' + e.task.hseBlocks.join(', '));
       if (c.category === 'SEGURIDAD' && !canSignHse(ctx.user, e.plan.projectId)) {
-        throw new Error('No tienes permiso para liberar esta restricción de seguridad. Requiere la firma de Prevención o Administración de la obra.');
+        throw new Error('Solo Prevención o Administración de la obra pueden liberar una restricción de seguridad.');
       }
     }
     // Match the choices available in the checklist for this restriction and crew.

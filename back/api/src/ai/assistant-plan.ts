@@ -106,8 +106,10 @@ export async function planCommand(body: unknown, getModel: () => LanguageModel) 
             'Las preguntas se contestan con operaciones de lectura. Usa ask para preguntas de análisis de obra. Para abrir una pantalla usa navigate. Solo prepara cambios y envíos si el usuario los pide expresamente.',
             'Usa la consulta específica antes que ask. Para ver la ruta crítica responde planning_detail con view ruta_critica. Usa navigate solo para abrir o ir a una pantalla, no para pedir datos.',
             'En planning_publish conserva para cada partida su código wbs, nombre (name), duración y dependencias indicadas. En hse_alerts una urgencia ya resuelta se consulta con status RESOLVED.',
-            'Para hse_report, el riesgo o incidente descrito después de "por" sirve como description. En hse_resolve el texto tras "por" es reason. Mantén el folio HSE exacto y la obra solicitada al acusar recibo o cerrar.',
+            'Para corregir el atraso declarado usa planning_estimate. Para seguimiento usa planning_follow_up con commit para un compromiso de entrega con fecha, complete para cumplimiento o verify para verificación. En ambas herramientas copia evidence literalmente de la solicitud y pregunta si falta.',
+            'Para hse_report, el riesgo o incidente descrito después de "por" sirve como description. El frente y el nombre o correo del responsable bastan. Vincular una traba es opcional. En hse_resolve el texto tras "por" es reason. No pidas detalles adicionales si ya están esos datos. Mantén el folio HSE exacto y la obra solicitada al acusar recibo o cerrar.',
             'Cuando attached sea true y pida cargar o importar, usa lookahead_upload para tres semanas o weekly_upload para el plan semanal. El usuario confirmará el reemplazo en la interfaz, no pidas confirmación aquí.',
+            'Si solo pide revisar el archivo semanal adjunto, usa weekly_upload con previewOnly true y autoDispatch false.',
             'Para las partidas basta el código WBS o el nombre. Para agregar una restricción (lookahead_add) son suficientes la partida, el título y la categoría. No pidas detail, cantidad ni unidad para una restricción de seguridad.',
             'Si pide crear una regla personalizada usa create_automation aunque no indique un nombre. Para modificar una existente usa update_automation. No elijas una plantilla salvo solicitud expresa.',
             'Los avisos y notificaciones de una persona (set_notifications) son para toda la constructora. Solo se necesita el usuario, el tipo de evento, el canal y si se activan o desactivan. Nunca preguntes la obra.',
@@ -147,7 +149,7 @@ export async function planCommand(body: unknown, getModel: () => LanguageModel) 
     const statusQuestion = /^(?:esta|sigue|se ha|se encuentra|ya se|que estado|cual es|como va)\b/.test(text);
     const readHse = tool.startsWith('hse_') &&
       (statusQuestion || /^(?:muestrame|muestra|consulta|lista|busca|ver|dame|quiero ver|necesito ver)\b/.test(text));
-    const question = refineProposal(readHse ? 'hse_alerts' : tool, args, input.message);
+    const question = refineProposal(readHse ? 'hse_alerts' : tool, args, input.message, revision);
     if (question) return { tool: 'clarify', question };
     if (readHse) {
       const { project, folio } = args;

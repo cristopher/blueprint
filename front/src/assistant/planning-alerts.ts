@@ -1,3 +1,4 @@
+import { describeRecipients, supplyLabel } from '../lib/weekly';
 import { z } from 'zod';
 import { api, type PreventiveAlert } from '../lib/api';
 import { canReportHse, canResolveHse, hseApi, type HseAlert } from '../lib/hse';
@@ -13,8 +14,8 @@ const weekly = {
   dismiss: 'Descartar la alerta',
 };
 function shortage(a: PreventiveAlert) {
-  return [a.wbsCode, a.taskName, a.materialName, 'faltan ' + a.shortageQty + ' ' + a.unit, a.erpCheck.poNumber,
-  a.isHardGate && 'Bloqueada por seguridad', a.resolutionStatus, a.notificationNote].filter(Boolean).join(' · ');
+  return [a.wbsCode, a.taskName, a.materialName, 'faltan ' + (a.liveShortageQty ?? a.shortageQty) + ' ' + a.unit, a.erpCheck.poNumber,
+  a.isHardGate && 'Bloqueada por seguridad', supplyLabel(a.liveSupplyState) || a.resolutionStatus, a.notificationNote].filter(Boolean).join(' · ');
 }
 
 const urgency = z.object({ project, folio: ref.describe('Folio de seguridad, por ejemplo HSE-001') });
@@ -61,45 +62,62 @@ export const alertTools: Tool[] = [
     if (!plan) return { text: 'No encontré esa carga semanal en ' + p.name + '.', path };
     const lines = [
       p.name + ' · v' + plan.planVersionNumber + ' · ' + plan.filename + ' · ' + plan.rowCount + ' filas · ' + plan.alertCount + ' alertas',
+      ...(plan.unverifiedWbs?.length ? ['Sin verificar · ' + plan.unverifiedWbs.join(', ')] : []),
       ...plan.alerts.map(i => [shortage(i), i.erpCheck.summary, i.actions[0]?.detail].filter(Boolean).join(' · ')),
       ...(plan.validationChecks ?? []).map(v => [v.wbsCode, v.status, v.title, v.detail].filter(Boolean).join(' · ')),
     ];
     return { text: lines.join('\n'), animation: 'inspect', path };
   }, (_, n) => /\b(?:alertas (?:preventivas|semanales)|plan semanal)\b/.test(n) &&
-    !/^(?:sube|carga|importa|aprueba|descarta|llama|envia)\b/.test(n) ? {} : undefined),
+    !/^(?:sube|carga|importa|revisa|previsualiza|aprueba|descarta|llama|envia)\b/.test(n) ? {} : undefined),
 
-  tool('weekly_upload', 'Importar archivo CSV o XLSX de plan semanal. autoDispatch solo si el usuario pide avisos o automatizaciones.', z.object({
-    project, autoDispatch: z.boolean().optional(),
-  }), (ctx, a) => {
+  tool('weekly_upload', 'Revisar o importar archivo CSV o XLSX de plan semanal. previewOnly para solo revisar. autoDispatch solo si el usuario pide avisos o automatizaciones.', z.object({
+    project, autoDispatch: z.boolean().optional(), previewOnly: z.boolean().optional(),
+  }), async (ctx, a) => {
     const p = writable(ctx, a.project);
     const file = attachment(ctx, true);
-    const auto = a.autoDispatch === true;
+    const auto = !a.previewOnly && a.autoDispatch === true;
+    if (auto) requirePermission(canPublish(ctx.user, p.id));
+    const review = await api.weeklyReview(p.id, file);
+    const missing = review.filter(row => row.shortage == null || row.shortage > 0);
+    const summary = [
+      p.name + ' · ' + file.name + ' · ' + review.length + ' filas revisadas',
+      ...missing.slice(0, 12).map(row => [row.wbs, row.material, row.shortage == null
+        ? 'Sin verificar' : 'Faltan ' + row.shortage + ' ' + row.unit].filter(Boolean).join(' · ')),
+      missing.length > 12 && 'Otras ' + (missing.length - 12) + ' filas con faltantes o sin verificar.',
+      !missing.length && 'Sin faltantes detectados.',
+    ].filter(Boolean).join('\n');
+    if (a.previewOnly) return { text: summary + '\nRevisión sin publicar ni enviar avisos.', animation: 'inspect' };
+    const recipients = auto ? describeRecipients(await api.weeklyRecipients(p.id)) : '';
     return {
-      text: 'Subir «' + file.name + '» como plan semanal de ' + p.name + '. Se actualizarán las trabas y alertas por faltantes.\n' +
-        (auto ? 'Activar los avisos y automatizaciones configurados. Pueden incluir llamadas y WhatsApp reales.' : 'Sin activar avisos ni automatizaciones.'),
+      text: summary + '\nPublicar el plan semanal. Se actualizarán las trabas y alertas por faltantes.\n' +
+        (auto ? 'Activar los avisos y automatizaciones configurados. Pueden incluir llamadas y WhatsApp reales. ' + recipients : 'Sin activar avisos ni automatizaciones.'),
       animation: 'blueprint', execute: async () => {
+        if (auto && describeRecipients(await api.weeklyRecipients(p.id)) !== recipients) {
+          throw new Error('Los destinatarios cambiaron. Vuelve a revisar la carga.');
+        }
         const saved = await api.uploadWeeklyPlan(p.id, file, auto);
         return {
           text: p.name + ' · plan semanal v' + saved.planVersionNumber + ' · ' + saved.rowCount + ' filas · ' +
-            saved.alertCount + ' alertas preventivas.', path
+            saved.alertCount + ' alertas preventivas.' + (saved.unverifiedWbs?.length ? ' Sin verificar · ' + saved.unverifiedWbs.join(', ') : ''), path
         };
       },
     };
-  }, (_, n) => /^(?:sube|carga|importa).*plan(?:ificacion)? semanal/.test(n) ?
-    { autoDispatch: /\bcon (?:avisos|notificaciones|automatizaciones)\b/.test(n) } : undefined),
+  }, (_, n) => /^(?:sube|carga|importa|revisa|previsualiza).*plan(?:ificacion)? semanal/.test(n) ?
+    { previewOnly: /^(?:revisa|previsualiza)|sin publicar/.test(n),
+      autoDispatch: /\bcon (?:avisos|notificaciones|automatizaciones)\b/.test(n) } : undefined),
 
   tool('weekly_action', 'Aprobar, descartar o contactar por una alerta preventiva del último plan semanal.', z.object({
     project, alert: ref.describe('WBS, OC, material o partida'), action: z.enum(['approve', 'dismiss', 'call_warehouse', 'call_manager', 'whatsapp_manager']),
   }), async (ctx, a) => {
     const p = writable(ctx, a.project);
     const resolve = a.action === 'approve' || a.action === 'dismiss';
-    if (resolve) requirePermission(canPublish(ctx.user, p.id));
+    requirePermission(canPublish(ctx.user, p.id));
     const [latest] = await api.listWeeklyAlerts(p.id);
     const alert = findOne(latest?.alerts ?? [], a.alert, item => [
       item.wbsCode, item.id, item.materialName, item.taskName, item.erpCheck.poNumber,
     ], 'alerta semanal');
+    if (resolve && alert.isHardGate) throw new Error('La partida está bloqueada por seguridad. Resuelve la urgencia antes de decidir.');
     if (alert.resolutionStatus && alert.resolutionStatus !== 'PENDING_APPROVAL') throw new Error('Esta alerta ya fue gestionada.');
-    if (resolve && alert.isHardGate) throw new Error('Partida bloqueada por seguridad · ' + (alert.ganttWbs || alert.wbsCode));
     if (resolve && alert.isHardGate === undefined && alert.constraintId) {
       const plan = await api.planningProject(p.id);
       const target = plan.constraints.find(c => c.id === alert.constraintId);
@@ -115,7 +133,7 @@ export const alertTools: Tool[] = [
           throw new Error('La alerta cambió. Consulta el plan semanal más reciente.');
         }
         await transport?.verify();
-        const log = await api.executeWeeklyAlertAction(alert.id, a.action);
+        const log = await api.executeWeeklyAlertAction(alert.id, a.action, alert.liveShortageQty ?? alert.shortageQty);
         return {
           text: [log.detail, log.replyText].filter(Boolean).join('\n'), path,
           animation: log.status === 'error' ? 'error' : log.status === 'pending' ? 'wait' : 'success'

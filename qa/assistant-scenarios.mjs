@@ -145,6 +145,16 @@ export const scenarios = {
     ],
     ['planning_detail', 'Enséñame la ruta crítica de la Gantt de CORD-01', 'answer'],
     [
+      'planning_estimate',
+      'En CORD-01 vincula la traba SEM-98 a la partida QA-12 con 2 días de atraso. Fundamento del plazo: entrega el jueves',
+      'preview|missing',
+    ],
+    [
+      'planning_follow_up',
+      'En CORD-01 verifica la tarea QA-98 con esta evidencia: acero revisado en bodega',
+      'preview|missing',
+    ],
+    [
       'planning_simulate',
       'Simula recuperar 2 días por 160 mil pesos en la traba OC-412 de CORD-01 sin guardar la decisión',
       'answer|missing|ineligible',

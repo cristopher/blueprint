@@ -15,7 +15,7 @@ const roles = {
   litoral: 'TENANT_ADMIN',
 };
 const reads =
-  /^\/api\/v1\/(?:auth\/(?:login|logout|refresh)|ai\/(?:ask|classify|plan|automation-draft)|projects\/[^/]+\/erp\/preview|planning\/projects\/[^/]+\/simulate|automations\/preview)$/;
+  /^\/api\/v1\/(?:auth\/(?:login|logout|refresh)|ai\/(?:ask|classify|plan|automation-draft)|projects\/[^/]+\/erp\/preview|planning\/projects\/[^/]+\/simulate|planning\/weekly\/review|automations\/preview)$/;
 const summarize = (s) =>
   s
     .replace(/\S+@\S+/g, '[correo]')
@@ -293,6 +293,10 @@ function correctArguments(id, args = {}) {
       return args.quantity === 2;
     case 'planning_detail':
       return args.view === 'ruta_critica';
+    case 'planning_estimate':
+      return args.wbsCode === 'QA-12' && args.slipDays === 2 && /jueves/i.test(args.evidence);
+    case 'planning_follow_up':
+      return args.action === 'verify' && /acero/i.test(args.evidence);
     case 'planning_simulate':
     case 'planning_decide':
       return (

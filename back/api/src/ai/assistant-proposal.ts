@@ -124,9 +124,20 @@ export function explicitHseClosure(message: string) {
 
 const userEmail = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi;
 // A login such as ito@… is a user identifier, not a request for a role.
-export function refineProposal(tool: string, args: Record<string, unknown>, message: string) {
+export function refineProposal(tool: string, args: Record<string, unknown>, message: string, revision = false) {
   const text = normalized(message).replace(userEmail, '');
   omitUnrequestedDefaults(tool, args, text);
+  if (tool === 'planning_estimate' || tool === 'planning_follow_up') {
+    if ((!revision || args.evidence !== undefined) &&
+        (typeof args.evidence !== 'string' || !normalized(message).includes(normalized(args.evidence)))) {
+      return '¿Qué evidencia o fundamento debo registrar? Indica el texto que respalda esta acción.';
+    }
+  }
+  if (tool === 'weekly_upload' && (args.previewOnly === true ||
+      /\b(?:sin publicar|sin subir|sin importar|sin guardar|solo revisa\w*|previsualiza\w*)\b/.test(text))) {
+    args.previewOnly = true;
+    args.autoDispatch = false;
+  }
   if (['hse_alerts', 'hse_acknowledge', 'hse_resolve'].includes(tool)) {
     // Preserve the exact local folio, including leading zeros, even if the
     // generated arguments cite another incident from the conversation.

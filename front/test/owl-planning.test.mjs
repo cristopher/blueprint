@@ -34,6 +34,27 @@ const project = {
   constraints: [{ id: 'block', wbsCode: 'L-03', taskName: 'Losa', cause: 'Sin acero', status: 'OPEN' }],
 };
 
+test('el asistente presenta impacto marginal de la versión vigente y separa HSE, tareas sin datos y recepción', async t => {
+  requests(t, () => ({
+    ...project, scenario: {
+      current: { version: 4 }, forecast: {}, delayDays: 2, totalClp: '3500000',
+      unmodeledConstraintIds: ['unknown'],
+      constraintImpacts: [{ constraintId: 'block', delayDays: 1, amountClp: '1200000', isCriticalPath: true }],
+    },
+    constraints: [
+      { ...project.constraints[0], slipDays: 6, isHardGate: true },
+      { ...project.constraints[0], id: 'unknown', slipKnown: false },
+      { ...project.constraints[0], id: 'done', supplyState: 'RECEIVED' },
+    ],
+  }));
+  const { text } = await prepare('planning_detail', context(), { view: 'trabas' });
+  assert.match(text, /CPM v4/);
+  assert.match(text, /Bloqueo HSE · Ruta crítica · Impacto marginal de 1 día · \$1\.200\.000 CLP/);
+  assert.match(text, /Impacto CPM pendiente de cálculo/);
+  assert.match(text, /Recibido, pendiente de verificación/);
+  assert.doesNotMatch(text, /6 días|undefined/);
+});
+
 test('site approval requires a project role, binds the scenario and delays the write until confirmation', async t => {
   const calls = requests(t, ({ url }) => {
     if (url.endsWith('/simulate')) return {
@@ -95,17 +116,94 @@ test('Gantt changes preserve other tasks, progress, same-day dependencies and ve
   assert.equal(body.tasks[1].durationDays, 5);
 });
 
-test('weekly import validates attachments, defaults to no automatic contact and blocks auditors', async t => {
-  const calls = requests(t, () => ({ planVersionNumber: 1, alertCount: 0, rowCount: 1 }));
+test('el asistente no ofrece publicar una Gantt bloqueada por seguridad', async t => {
+  const calls = requests(t, () => ({ ...project, hseBlocks: ['HSE-007'] }));
+  await assert.rejects(prepare('planning_publish', context(), { tasks: [{ wbs: 'B', durationDays: 4 }] }), /HSE-007/);
+  assert.ok(calls.every(call => call.method === 'GET'));
+});
+
+test('la autorización semanal confirma la cantidad actual, no el saldo histórico de la alerta', async t => {
+  const alert = { id: 'a', wbsCode: 'L-03', materialName: 'Acero', unit: 'kg', erpCheck: {},
+    shortageQty: 20, liveShortageQty: 5, resolutionStatus: 'PENDING_APPROVAL' };
+  const calls = requests(t, ({method}) => method === 'GET'
+    ? [{ id: 'v1', planVersionNumber: 1, alerts: [alert] }] : { status: 'ok', detail: 'Autorizado' });
+  const draft = await prepare('weekly_action', context(), { alert: 'L-03', action: 'approve' });
+  assert.match(draft.text, /5 kg/);
+  await draft.execute();
+  assert.deepEqual(calls.at(-1).body, { action: 'approve', expectedShortageQty: 5 });
+});
+
+test('weekly import validates attachments, previews shortages, defaults to no automatic contact and blocks auditors', async t => {
+  const calls = requests(t, ({url}) => url.endsWith('/review')
+    ? [{ wbs: 'A', material: 'Acero', shortage: 5, unit: 'kg' }]
+    : { planVersionNumber: 1, alertCount: 0, rowCount: 1 });
   await assert.rejects(prepare('weekly_upload', context('AUDITOR_ITO'), {}), /permiso/);
   await assert.rejects(prepare('weekly_upload', context(), {}), /CSV/);
   const file = new File(['WBS,Partida\nA,Base'], 'plan.csv');
   const draft = await prepare('weekly_upload', { ...context(), file }, {});
-  assert.equal(calls.length, 0);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.endsWith('/review'));
   assert.match(draft.text, /plan\.csv/);
+  assert.match(draft.text, /Acero.*5 kg/);
   await draft.execute();
-  assert.equal(calls[0].body.get('autoDispatch'), 'false');
-  assert.equal(calls[0].body.get('file').name, 'plan.csv');
+  assert.equal(calls.at(-1).body.get('autoDispatch'), 'false');
+  assert.equal(calls.at(-1).body.get('file').name, 'plan.csv');
+  const review = await prepare('weekly_upload', { ...context(), file }, { previewOnly: true });
+  assert.equal(review.execute, undefined);
+});
+
+test('la estimación requiere una partida de la versión vigente, evidencia y confirmación', async t => {
+  const detail = {
+    ...project, decisions: [], current: { version: 2, tasks: [{ wbs: 'L-04', name: 'Radier' }] },
+    constraints: [{ ...project.constraints[0], updatedAt: '2026-12-20T12:00:00.000Z' }],
+  };
+  const calls = requests(t, ({method}) => method === 'GET' ? detail : detail.constraints[0]);
+  const args = { constraint: 'L-03', wbsCode: 'L-04', slipDays: 2, evidence: 'Proveedor confirma entrega el jueves' };
+  await assert.rejects(prepare('planning_estimate', context('AUDITOR_ITO'), args), /permiso/);
+  await assert.rejects(prepare('planning_estimate', context(), { ...args, evidence: ' ' }), /evidence/);
+  await assert.rejects(prepare('planning_estimate', context(), { ...args, wbsCode: 'L-07' }), /partida/);
+  const draft = await prepare('planning_estimate', context(), args);
+  assert.match(draft.text, /Radier.*2 días/);
+  assert.ok(calls.every(call => call.method === 'GET'));
+  await draft.execute();
+  assert.ok(calls.at(-1).url.endsWith('/constraints/block/estimate'));
+  assert.deepEqual(calls.at(-1).body, {
+    wbsCode: 'L-04', slipDays: 2, evidence: args.evidence, expectedUpdatedAt: detail.constraints[0].updatedAt,
+  });
+  detail.constraints[0].isHardGate = true;
+  await assert.rejects(prepare('planning_estimate', context(), args), /seguridad/);
+});
+
+test('el seguimiento separa compromiso, cumplimiento del responsable y verificación de jefatura', async t => {
+  const c = { ...project.constraints[0], supplyState: 'AUTHORIZED' };
+  const task = { id: 'a', constraintId: c.id, status: 'PENDING', ownerRole: 'Adquisiciones', title: 'Recibir acero' };
+  const detail = { ...project, constraints: [c], actionItems: [task] };
+  const calls = requests(t, ({method}) => method === 'GET' ? detail : { folio: 'SEG-001' });
+  const action = (role, action, extra = {}) => prepare('planning_follow_up', context(role), {
+    task: 'L-03', action, evidence: 'Guía de despacho 21', ...extra,
+  });
+  const buyer = 'PROCUREMENT';
+  await assert.rejects(action(buyer, 'complete'), /recepción/);
+  await assert.rejects(action(buyer, 'commit'), /fecha/);
+  const commit = await action(buyer, 'commit', { promisedDate: '2026-12-22' });
+  assert.match(commit.text, /2026-12-22/);
+  assert.ok(calls.every(call => call.method === 'GET'));
+  assert.match((await commit.execute()).text, /SEG-001/);
+  assert.ok(calls.at(-1).url.endsWith('/tasks/a'));
+  assert.equal(calls.at(-1).body.promisedDate, '2026-12-22');
+  c.supplyState = 'RECEIVED';
+  const complete = await action(buyer, 'complete');
+  assert.match(complete.text, /pendiente de verificación/);
+  await complete.execute();
+  task.status = 'DONE';
+  await assert.rejects(action(buyer, 'verify'), /permiso/);
+  const verify = await action('SITE_CHIEF', 'verify');
+  c.isHardGate = true;
+  await assert.rejects(verify.execute(), /seguridad|cambió/);
+  assert.equal(calls.filter(call => call.method === 'POST').length, 2);
+  c.isHardGate = false;
+  await (await action('SITE_CHIEF', 'verify')).execute();
+  assert.deepEqual(calls.at(-1).body, { action: 'verify', evidence: 'Guía de despacho 21' });
 });
 
 test('lookahead revalidates the reviewed plan before a mutation', async t => {
@@ -235,6 +333,8 @@ test('each planning tool has an offline example with valid arguments', () => {
   const examples = {
     planning_portfolio: 'Muéstrame el portafolio',
     planning_detail: 'Cuál es la ruta crítica',
+    planning_estimate: 'Vincula la traba SEM-1 a la partida L-04 con 2 días de atraso: entrega confirmada para el jueves',
+    planning_follow_up: 'Verifica la tarea L-04: acero revisado en bodega',
     planning_simulate: 'Simula traba L-03 por $160.000 para recuperar 2 días',
     planning_decide: 'Aprueba traba L-03 por $160.000 para recuperar 2 días',
     planning_publish: 'Publica una revisión de la Gantt en P-01, partida L-03 a 5 días',

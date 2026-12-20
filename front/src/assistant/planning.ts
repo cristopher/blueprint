@@ -6,19 +6,33 @@ import { findOne, requirePermission, tool, type Context, type Tool } from './too
 import { active, canPublish, constraint, project, ref, traba, wbs } from './planning-common';
 import { lookaheadTools } from './planning-lookahead';
 import { alertTools } from './planning-alerts';
+import { describeTask, followUpTools } from './planning-follow-up';
+import { supplyLabel } from '../lib/weekly';
 
 const money = (amount: string | null) => amount == null ? 'sin datos' : '$' + BigInt(amount).toLocaleString('es-CL') + ' CLP';
+const days = (n: number) => n === 1 ? '1 día' : n + ' días';
 const summary = (p: RealPlanningProject) => [
   p.code + ' · ' + p.name,
-  p.scenario?.forecast ? p.scenario.delayDays + ' días de atraso, ' + money(p.scenario.totalClp) +
-    (p.scenario.totalUf ? ' (' + p.scenario.totalUf + ' UF)' : '') : p.planError || 'sin proyección',
-  active(p).length + ' trabas activas',
+  p.scenario?.forecast ? days(p.scenario.delayDays) + ' de atraso, ' + money(p.scenario.totalClp) +
+    (p.scenario.totalUf ? ' (' + p.scenario.totalUf + ' UF)' : '') + ' · CPM v' + p.scenario.current.version
+    : p.planError || 'sin proyección',
+  active(p).length + ' trabas activas', p.scenario?.unmodeledConstraintIds?.length && 'Hay trabas sin modelar',
   p.hseBlocks?.length && 'Publicación bloqueada por seguridad · ' + p.hseBlocks.join(', '),
 ].filter(Boolean).join(' · ');
-const blocks = (p: RealPlanningProject) => active(p).map(c => [
-  c.wbsCode, c.taskName, c.cause, c.erpPoNumber, c.slipDays + ' días',
-  c.isHardGate && 'Bloqueo HSE',
-].filter(Boolean).join(' · '));
+const blocks = (p: RealPlanningProject) => {
+  const impacts = new Map(p.scenario?.constraintImpacts?.map(row => [row.constraintId, row]));
+  return active(p).map(c => {
+    const impact = impacts.get(c.id);
+    return [
+      c.wbsCode, c.taskName, c.cause, c.erpPoNumber, c.supplyState !== 'RECEIVED' && supplyLabel(c.supplyState),
+      c.isHardGate && 'Bloqueo HSE',
+      c.supplyState === 'RECEIVED' ? 'Recibido, pendiente de verificación'
+        : impact?.amountClp == null || impact.delayDays == null ? 'Impacto CPM pendiente de cálculo'
+          : (impact.isCriticalPath ? 'Ruta crítica' : 'Con holgura') +
+            ' · Impacto marginal de ' + days(impact.delayDays) + ' · ' + money(impact.amountClp),
+    ].filter(Boolean).join(' · ');
+  });
+};
 const path = (p: RealPlanningProject) => '/obras/' + encodeURIComponent(p.id);
 const views = z.enum(['resumen', 'gantt', 'ruta_critica', 'trabas', 'decisiones', 'seguimiento', 'presupuesto', 'bitacora']);
 
@@ -45,7 +59,7 @@ function details(p: RealPlanningProject, view: z.infer<typeof views>, item?: str
     case 'decisiones': return p.decisions.map(d =>
       [d.folio, d.wbsCode, d.title, d.status === 'APPROVED' ? 'Aprobada' : 'Rechazada', money(d.costClp),
       d.recoverDays + ' días', d.decidedByEmail].join(' · '));
-    case 'seguimiento': return p.actionItems.map(a => [a.title, a.ownerRole, a.dueDate, a.status].join(' · '));
+    case 'seguimiento': return p.actionItems.map(a => describeTask(p, a));
     case 'presupuesto': return p.accounts.map(a => [a.code, a.name, 'Presupuesto ' + money(a.budgetClp),
     'comprometido ' + money(a.committedClp), 'gastado ' + money(a.spentClp), 'saldo ' + money(a.balance)].join(' · '));
     case 'bitacora': return p.auditLogs.map(a => [a.createdAt, a.folio, a.action, a.actorEmail].filter(Boolean).join(' · '));
@@ -232,7 +246,9 @@ export const planningTools: Tool[] = [
     requirePermission(canPublish(ctx.user, p.id));
     const current = await api.planningProject(p.id);
     requirePermission(current.canPublish);
-    if (current.hseBlocks?.length) throw new Error('Publicación bloqueada por seguridad · ' + current.hseBlocks.join(', '));
+    if (current.hseBlocks?.length) {
+      throw new Error('La publicación está bloqueada por seguridad. Resuelve primero ' + current.hseBlocks.join(', ') + '.');
+    }
     const { text, payload } = publishDraft(current, a);
     return {
       text, animation: 'blueprint', execute: async () => {
@@ -244,5 +260,5 @@ export const planningTools: Tool[] = [
     const m = /^publica (?:una? )?(?:revisi[oó]n|versi[oó]n) (?:de |en )?(?:la )?gantt(?: (?:de|en) (?:la obra )?(.+?))?[, :] *(?:partida|wbs) ([\w.-]+) (?:a|de|con) (\d+) d[ií]as?$/iu.exec(raw);
     if (m) return { project: m[1], tasks: [{ wbs: m[2], durationDays: Number(m[3]) }] };
   }),
-  ...lookaheadTools, ...alertTools,
+  ...lookaheadTools, ...alertTools, ...followUpTools,
 ];
