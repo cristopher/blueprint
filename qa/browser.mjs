@@ -415,9 +415,10 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     assert.equal(await page.getByLabel('Cantidad recibida (kg)').inputValue(), '');
     await page.getByLabel('Cantidad recibida (kg)').fill('10.5');
     await resource.selectOption('');
-    assert.deepEqual(await fields.evaluateAll(inputs => inputs.map(i => i.value)), ['QA-OTHER','Other draft','lt','0.125']);
+    assert.deepEqual(await fields.evaluateAll(inputs => inputs.map(i => i.value)), ['QA-OTHER','Other draft','lt','0.125','']);
     await resource.selectOption({ label: 'QA-CEM · Cemento (kg)' });
     assert.equal(await page.getByLabel('Cantidad recibida (kg)').inputValue(), '10.5');
+    await page.getByLabel(/Guía de despacho/).fill('G-450');
     const stock = siteUrl + '/material-receipts';
     const attempts = [];
     const loseResponse = async route => {
@@ -436,6 +437,7 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await see('25 kg en bodega');
     await page.unroute(stock, loseResponse);
     assert.equal(attempts.length, 2);
+    assert.equal(attempts[0].guide, 'G-450');
     assert.match(attempts[0].idempotencyKey, /^[a-f\d-]{36}$/);
     assert.deepEqual(attempts[0], attempts[1]);
     assert.equal((await site()).stocks[0].availableQty, 25);

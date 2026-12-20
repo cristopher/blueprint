@@ -47,6 +47,8 @@ export interface DispatchRecipient {
 export type DispatchPreview = { recipient: DispatchRecipient; reason?: never } | { recipient?: never; reason: string };
 
 export type MaterialReceipt = {
+  guide?: string;
+  purchaseOrderId?: string;
   quantity: number;
   material: { kind: 'new'; sku: string; name: string; unit: string }
     | { kind: 'existing'; resourceId: string };
@@ -762,11 +764,27 @@ export const api = {
   executeWeeklyAlertAction: (
     alertId: string,
     action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager' | 'approve' | 'dismiss',
+    expectedShortageQty?: number,
   ) =>
     request<AlertActionLog>(`/planning/weekly/alerts/${encodeURIComponent(alertId)}/action`, {
       method: 'POST',
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, expectedShortageQty }),
     }),
+  weeklyReview: (projectId: string, file: File) => {
+    const body = new FormData();
+    body.append('projectId', projectId);
+    body.append('file', file);
+    return request<Array<{wbs:string; material?:string; shortage:number|null; unit?:string}>>(
+      '/planning/weekly/review', { method: 'POST', body });
+  },
+  weeklyRecipients: (projectId: string) =>
+    request<{contacts: Array<{ name: string; channel: string; mode: string }>; rules: string[]}>('/planning/weekly/recipients?projectId=' + encodeURIComponent(projectId)),
+  followUp: (projectId: string, taskId: string, payload: {action: 'commit'|'complete'|'verify'; evidence: string; promisedDate?: string}) =>
+    request<{folio:string}>(`/planning/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+      { method: 'POST', body: JSON.stringify(payload) }),
+  estimateImpact: (projectId: string, id: string, payload: {wbsCode: string; slipDays: number; evidence: string; expectedUpdatedAt: string}) =>
+    request<RealPlanningConstraint>(`/planning/projects/${encodeURIComponent(projectId)}/constraints/${encodeURIComponent(id)}/estimate`,
+      { method: 'POST', body: JSON.stringify(payload) }),
   planningPortfolio: () => request<RealPlanningProject[]>('/planning/portfolio'),
   planningProject: (projectId: string) =>
     request<RealPlanningProject>(`/planning/projects/${encodeURIComponent(projectId)}`),
@@ -1157,6 +1175,12 @@ export interface RealSchedule {
 }
 
 export interface RealScenario {
+  constraintImpacts: Array<{
+    constraintId: string;
+    delayDays: number | null;
+    amountClp: string | null;
+    isCriticalPath: boolean | null;
+  }>;
   unmodeledConstraintIds: string[];
   baseline: RealSchedule;
   current: RealSchedule;
@@ -1179,6 +1203,10 @@ export interface RealScenario {
 }
 
 export interface RealPlanningConstraint {
+  supplyState?: string | null;
+  slipKnown?: boolean;
+  estimateEvidence?: string | null;
+  updatedAt: string;
   isHardGate?: boolean;
   id: string;
   projectId: string;
@@ -1228,6 +1256,7 @@ export interface RealPlanningProject {
   constraints: RealPlanningConstraint[];
   decisions: Array<{
     id: string;
+    constraintId?: string;
     folio: string;
     wbsCode: string;
     title: string;
@@ -1239,6 +1268,16 @@ export interface RealPlanningProject {
     createdAt: string;
   }>;
   actionItems: Array<{
+    constraintId?: string | null;
+    receipts?: Array<{ folio: string | null; guide?: string; poNumber?: string; quantity: number; receivedAt: string }>;
+    commitment?: string | null;
+    promisedDate?: string | null;
+    completionEvidence?: string | null;
+    completedBy?: string | null;
+    completedAt?: string | null;
+    verificationEvidence?: string | null;
+    verifiedBy?: string | null;
+    verifiedAt?: string | null;
     id: string;
     title: string;
     ownerRole: string;
@@ -1274,6 +1313,9 @@ export interface AlertActionLog {
 export interface PreventiveAlert {
   isHardGate?: boolean;
   constraintId?: string;
+  liveSupplyState?: string | null;
+  liveShortageQty?: number | null;
+  liveAvailableQty?: number | null;
   ganttWbs?: string;
   notificationNote?: string;
   id: string;
@@ -1325,6 +1367,8 @@ export interface WeeklyValidationCheck {
 }
 
 export interface WeeklyUploadRecord {
+  unverifiedWbs?: string[];
+  checkedCount?: number;
   id: string;
   projectId: string;
   projectName: string;

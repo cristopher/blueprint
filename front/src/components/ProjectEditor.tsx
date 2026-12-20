@@ -77,6 +77,7 @@ async function save(
       const resourceId = text('resourceId');
       const payload: MaterialReceipt = {
         quantity: Number(text('quantity')),
+        guide: text('guide') || undefined, purchaseOrderId: text('purchaseOrderId') || undefined,
         material: resourceId
           ? { kind: 'existing', resourceId }
           : { kind: 'new', sku: text('sku'), name: text('name'), unit: text('unit') },
@@ -128,11 +129,13 @@ function ReceiptFields({ project }: { project: ProjectItem }) {
   const receiptField = field + ' max-lg:min-h-11 max-lg:text-base';
   const [resourceId, setResourceId] = useState(catalogOnly ? project.resources?.[0]?.id ?? '' : '');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [order, setOrder] = useState('');
+  const orders = project.purchaseOrders.filter(o => o.resource.id === resourceId && o.status === 'OPEN' && o.remainingQty > 0);
   const selected = project.resources?.find(r => r.id === resourceId);
   return (
     <>
       <label className="w-full min-w-0">Material
-        <select className={receiptField} name="resourceId" value={resourceId} onChange={e => setResourceId(e.target.value)}>
+        <select className={receiptField} name="resourceId" value={resourceId} onChange={e => { setOrder(''); setResourceId(e.target.value); }}>
           {!catalogOnly && <option value="">Nuevo material</option>}
           {project.resources?.map(r => <option key={r.id} value={r.id}>{r.sku} · {r.name} ({r.unit})</option>)}
         </select>
@@ -153,6 +156,15 @@ function ReceiptFields({ project }: { project: ProjectItem }) {
           value={quantities[resourceId] ?? ''}
           onChange={e => setQuantities({ ...quantities, [resourceId]: e.target.value })}
           min="0.001" step="0.001" max="1000000000" />
+      </label>
+      {orders.length > 0 && <label className="flex-1 min-w-0 basis-48">Orden de compra
+        <select name="purchaseOrderId" className={receiptField} value={order} onChange={e => setOrder(e.target.value)}>
+          <option value="">Sin vincular a OC</option>
+          {orders.map(o => <option key={o.id} value={o.id}>{o.poNumber} · saldo {o.remainingQty} {selected?.unit}</option>)}
+        </select>
+      </label>}
+      <label className="flex-1 min-w-0 basis-40">Guía de despacho{!order && ' (opcional)'}
+        <input key={resourceId} name="guide" maxLength={100} required={!!order} className={receiptField} />
       </label>
       <p className="w-full text-[#4B525E] font-normal">La cantidad{selected && ' de ' + selected.name} se suma al inventario local de {project.name}.
         {project.erpReadOnly && ' El ERP debe confirmar la recepción por separado.'}</p>

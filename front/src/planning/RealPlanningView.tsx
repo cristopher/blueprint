@@ -2,7 +2,8 @@ import { FilterField, matchesQuery } from '../industrial/FilterField';
 import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { canReportHse, openHseReport } from '../lib/hse';
 import { PublishedPlan } from './PublishedPlan';
-import { Jump } from './PlanNavigation';
+import { Estimate, FollowUp, supplyLabel } from './FollowUp';
+import { Jump, jumpTo } from './PlanNavigation';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useMatch, useParams } from 'react-router';
 import {
@@ -572,6 +573,7 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
   // Weekly alerts expand above the linked blocker after the portfolio loads.
   // Wait for that first layout, including on a direct visit from the assistant.
   useLayoutEffect(() => {
+    if (!loading && hash === '#seguimiento') jumpTo(document.getElementById('seguimiento'));
     if (loading || !isTrabas || (projects.length && !weeklyReady)) return;
     if (/^#(bloqueos|traba-[a-z0-9_-]+)$/i.test(hash)) {
       document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
@@ -604,12 +606,13 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
   if (projectId && constraintId) {
     const proj = projectById.get(projectId);
     const constraint = proj?.constraints.find((c) => c.id === constraintId);
-    if (!proj || !constraint || constraint.isHardGate || !proj.scenario || proj.scenario.unmodeledConstraintIds.includes(constraint.id)) {
+    if (!proj || !constraint || constraint.isHardGate || !['OPEN','CONFIRMED'].includes(constraint.status) ||
+        constraint.supplyState === 'RECEIVED' || !proj.scenario || proj.scenario.unmodeledConstraintIds.includes(constraint.id)) {
       return (
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
           <div className="font-semibold text-[#17191C]">
             {constraint?.isHardGate ? 'Partida bloqueada por seguridad. Resuelve la urgencia antes de simular la recuperación.'
-              : constraint ? 'Falta vincular la traba a una partida del plan.' : 'Traba no encontrada'}
+              : constraint ? 'La traba debe estar vigente, con partida y atraso informados.' : 'Traba no encontrada'}
           </div>
           <button
             type="button"
@@ -640,7 +643,7 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
     const openConstraints = portfolio.flatMap((p) =>
       p.constraints
         .filter((c) => c.status === 'OPEN' || c.status === 'CONFIRMED')
-        .map((c) => ({ project: p, constraint: c })),
+        .map((c) => ({ project: p, constraint: c, impact: p.scenario?.constraintImpacts?.find(i => i.constraintId === c.id) })),
     );
     const matches = openConstraints.filter(({ project, constraint }) =>
       matchesQuery(blockQuery, [project.code, project.name, constraint.wbsCode, constraint.taskName,
@@ -705,7 +708,7 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
             <p className="text-[13px]">No hay bloqueos para esta búsqueda.</p>
           ) : (
             <div className="divide-y divide-[#ECEAE3]">
-              {matches.map(({ project, constraint }) => (
+              {matches.map(({ project, constraint, impact }) => (
                 <div
                   key={constraint.id} id={'traba-' + constraint.id}
                   aria-current={hash === '#traba-' + constraint.id ? 'location' : undefined}
@@ -720,11 +723,12 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#4B525E]">
                       <span className="px-2 py-0.5 rounded bg-[#FEF2F2] text-[#B42318] font-medium">
-                        +{daysText(constraint.slipDays)}
+                        {constraint.slipKnown === false ? 'Atraso sin informar' : '+' + daysText(constraint.slipDays)}
                       </span>
-                      {project.scenario && !project.scenario.unmodeledConstraintIds.includes(constraint.id) && (
+                      {supplyLabel(constraint.supplyState)}
+                      {impact?.amountClp != null && (
                         <span className="font-semibold text-[#17191C]">
-                          {formatClpString(project.scenario.totalClp)} ({formatUf(project.scenario.totalUf)})
+                          Impacto marginal {formatClpString(impact.amountClp)} · {daysText(impact.delayDays ?? 0)} en la entrega
                         </span>
                       )}
                       {constraint.erpPoNumber && (
@@ -751,10 +755,18 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
                       Reportar urgencia HSE
                     </button>
                   )}
+                  {constraint.estimateEvidence && <p className="basis-full text-sm">Fundamento · {constraint.estimateEvidence}</p>}
+                  <Estimate key={constraint.updatedAt} project={project} constraint={constraint} reload={loadPortfolio} />
+                  {project.actionItems.some(t => t.constraintId === constraint.id) &&
+                    <button className="dx-plan-jump" onClick={() => navigate('/obras/' + project.id + '#seguimiento', 'planning')}>
+                      Ver seguimiento
+                    </button>}
                   {constraint.isHardGate ? (
                     <span className="text-[13px] font-semibold text-[#991B1B]">Partida bloqueada por seguridad</span>
+                  ) : constraint.supplyState === 'RECEIVED' ? (
+                    <span className="text-[13px]">Pendiente de verificación</span>
                   ) : !project.scenario || project.scenario.unmodeledConstraintIds.includes(constraint.id) ? (
-                    <span className="text-[13px] text-[#92400E]">Sin partida vinculada · fuera del pronóstico</span>
+                    <span className="text-[13px] text-[#92400E]" >Impacto pendiente · revisa la partida y el atraso</span>
                   ) : <button
                     type="button"
                     onClick={() =>
@@ -936,8 +948,9 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
                         ? 'Pendiente'
                         : item.status === 'DONE'
                           ? 'Completada'
-                          : item.status}
+                          : item.status === 'VERIFIED' ? 'Verificada' : item.status}
                     </div>
+                    <FollowUp key={item.status + item.commitment} user={user} task={item} project={proj} reload={loadPortfolio} />
                   </div>
                 ))}
               </div>
