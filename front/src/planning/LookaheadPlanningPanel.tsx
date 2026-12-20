@@ -526,6 +526,51 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
   return (
     <div id="plan-tres-semanas" tabIndex={-1} className="space-y-6 min-w-0 [overflow-wrap:break-word]">
+      <div className="bg-white border border-[#E2E0D8] rounded-[10px] px-4 py-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 min-w-0 max-w-full">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Obra</span>
+            <div className="flex items-center gap-2 min-w-0 max-w-full">
+              <Building2 className="w-4 h-4 text-[#6B7280] shrink-0" />
+              <select
+                aria-label="Seleccionar obra"
+                value={projectId}
+                disabled={!!busyKey}
+                onChange={(e) => switchProject(e.target.value)}
+                className="min-h-10 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </label>
+
+          <label className="flex flex-col gap-1 min-w-0 max-w-full">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Edificio</span>
+            <select
+              aria-label="Seleccionar edificio"
+              value={buildingId}
+              disabled={!!busyKey || buildings.length === 0}
+              onChange={(e) => setBuildingId(e.target.value)}
+              className="min-h-10 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[220px] max-w-full"
+            >
+              {buildings.length === 0 ? (
+                <option value="">Sin edificios registrados</option>
+              ) : (
+                buildings.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.code} · {b.name}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+        </div>
+      </div>
+
       <div className="dx-jumps md:w-fit" role="group" aria-label="Ir a una sección de planificación">
         {plan && <Jump id="partidas"><List size={17} /> Partidas ({plan.tasks.length})</Jump>}
         <Jump id="portafolio-obras"><ChartGantt size={17} /> Gantt y presupuesto</Jump>
@@ -576,47 +621,6 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
         </div>
 
         <div className="flex flex-wrap items-end gap-2.5 pt-3 border-t border-[#ECEAE2]">
-          <label className="flex flex-col gap-1 min-w-0 max-w-full">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Obra</span>
-            <div className="flex items-center gap-2 min-w-0 max-w-full">
-              <Building2 className="w-4 h-4 text-[#6B7280] shrink-0" />
-              <select
-                aria-label="Seleccionar obra"
-                value={projectId}
-                disabled={!!busyKey}
-                onChange={(e) => switchProject(e.target.value)}
-                className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} · {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </label>
-
-          <label className="flex flex-col gap-1 min-w-0 max-w-full">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Edificio</span>
-            <select
-              aria-label="Seleccionar edificio"
-              value={buildingId}
-              disabled={!!busyKey || buildings.length === 0}
-              onChange={(e) => setBuildingId(e.target.value)}
-              className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[220px] max-w-full"
-            >
-              {buildings.length === 0 ? (
-                <option value="">Sin edificios registrados</option>
-              ) : (
-                buildings.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.code} · {b.name}
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
-
           <button
             type="button"
             disabled={!projectId || !buildingId || !!plan?.hseBlocks?.length}
