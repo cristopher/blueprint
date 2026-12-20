@@ -184,6 +184,9 @@ model ProjectBuilding {
   code      String
   name      String
   floors    Int      @default(1)
+  location  String?
+  latitude  Float?
+  longitude Float?
   status    String   @default("ACTIVE")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

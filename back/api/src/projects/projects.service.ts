@@ -22,11 +22,22 @@ const CreateProjectSchema = z.object({
   workingHours: WorkingHoursSchema.optional(),
 }).strict();
 
-const CreateBuildingSchema = z.object({
+const BuildingFields = z.object({
   code: z.string().trim().toUpperCase().min(2).max(20),
   name: z.string().trim().min(2).max(80),
   floors: z.number().int().min(1).max(120).default(5),
+  location: z.string().trim().min(1).max(200).nullish(),
+  // The Web Mercator basemap ends before the poles.
+  latitude: z.number().min(-85.051128).max(85.051128).nullish(),
+  longitude: z.number().min(-180).max(180).nullish(),
 }).strict();
+
+function pairedCoordinates({ latitude, longitude }: Partial<z.infer<typeof BuildingFields>>) {
+  if (latitude === undefined || latitude === null) return latitude === longitude;
+  return longitude != null;
+}
+const coordinateError = { path: ['location'], message: 'Indica o quita la latitud y la longitud juntas.' };
+const CreateBuildingSchema = BuildingFields.refine(pairedCoordinates, coordinateError);
 
 const MaterialReceiptSchema = z.object({
   idempotencyKey: z.string().uuid('usa un identificador válido').optional(),
@@ -48,7 +59,8 @@ const RevisionSchema = z.object({
 const hasChanges = (changes: object) => Object.keys(changes).some(key => key !== 'expectedUpdatedAt');
 const UpdateProjectSchema = CreateProjectSchema.pick({ name: true, siteFixedDailyClp: true })
   .partial().extend(RevisionSchema.shape).refine(hasChanges, 'Indica qué modificar.');
-const UpdateBuildingSchema = CreateBuildingSchema.partial().extend(RevisionSchema.shape)
+const UpdateBuildingSchema = BuildingFields.partial().extend(RevisionSchema.shape)
+  .refine(pairedCoordinates, coordinateError)
   .refine(hasChanges, 'Indica qué modificar.');
 const UpdateHoursSchema = WorkingHoursPatchSchema.extend(RevisionSchema.shape)
   .refine(hasChanges, 'Indica qué modificar.');

@@ -68,7 +68,14 @@ export interface InternalDispatch {
 
 type WarehouseMovement = { idempotencyKey: string; quantity: number; unit: string };
 
-type BuildingInput = { code: string; name: string; floors: number };
+type BuildingInput = {
+  code: string;
+  name: string;
+  floors: number;
+  location?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+};
 
 export interface ErpPreview {
   source: string;

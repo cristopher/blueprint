@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ViewSkeleton } from '../industrial/ViewSkeleton';
+import { BuildingLocationFields } from './BuildingLocation';
 import { api, ApiError, type DispatchPreview, type DispatchRecipient, type MaterialReceipt, type ProjectItem } from '../lib/api';
 
 export const DAY_LABELS: Record<string, string> = {
@@ -56,7 +57,12 @@ async function save(
       return 'Obra creada correctamente con horario laboral Lunes a Viernes 08:00 a 18:00.';
     }
     case 'building': {
-      const values = { code: text('code'), name: text('name'), floors: Number(text('floors')) };
+      const values = {
+        code: text('code'), name: text('name'), floors: Number(text('floors')),
+        location: text('location') || null,
+        latitude: text('latitude') ? Number(text('latitude')) : null,
+        longitude: text('longitude') ? Number(text('longitude')) : null,
+      };
       if (editor.building) {
         await api.updateBuilding(editor.project.id, editor.building.id, values, editor.building.updatedAt);
         return 'Edificio actualizado.';
@@ -318,6 +324,8 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
               <input className={field} name="floors" type="number" required min={1} max={120}
                 defaultValue={editor.building?.floors ?? 7} />
             </label>
+            <BuildingLocationFields building={editor.building} project={editor.project}
+              field={field} busy={busy} onDirty={onDirty} />
           </>
         )}
         {editor.kind === 'delete' && (
