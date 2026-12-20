@@ -23,6 +23,7 @@ import {
   Warehouse,
   BookUser,
   Building2,
+  ClipboardCheck,
   ChartGantt,
   TriangleAlert,
   MessageSquare,
@@ -76,6 +77,8 @@ const [RealPlanningView, loadRealPlanningView] = lazyPanel(() =>
   import('./planning/RealPlanningView').then(m => ({ default: m.RealPlanningView })));
 const [LookaheadPlanningPanel, loadLookaheadPlanningPanel] = lazyPanel(() =>
   import('./planning/LookaheadPlanningPanel').then(m => ({ default: m.LookaheadPlanningPanel })));
+const [LookaheadTemplatesPage, loadLookaheadTemplatesPage] = lazyPanel(() =>
+  import('./planning/LookaheadTemplatesPanel').then(m => ({ default: m.LookaheadTemplatesPage })));
 
 export type NavTab =
   | 'projects'
@@ -86,6 +89,7 @@ export type NavTab =
   | 'contacts'
   | 'whatsapp'
   | 'calls'
+  | 'templates'
   | 'users'
   | 'assistant';
 
@@ -95,6 +99,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   { id: 'planning', to: '/portafolio', label: 'Planificación', icon: ChartGantt, preload: loadLookaheadPlanningPanel },
   { id: 'decisions', to: '/trabas', label: 'Trabas y Decisiones', icon: TriangleAlert, preload: loadRealPlanningView },
   { id: 'automations', to: '/automatizaciones', label: 'Automatizaciones', icon: Workflow, preload: loadAutomationsPanel },
+  { id: 'templates', to: '/plantillas', label: 'Plantillas IA', icon: ClipboardCheck, preload: loadLookaheadTemplatesPage },
   { id: 'contacts', to: '/contactos', label: 'Contactos', icon: BookUser, preload: loadContactsPanel },
   { id: 'whatsapp', to: '/whatsapp', label: 'WhatsApp', icon: MessageSquare, preload: loadWhatsappWebPanel },
   { id: 'calls', to: '/llamadas', label: 'Llamadas', icon: PhoneCall, preload: loadCallsInboxPanel },
@@ -481,6 +486,7 @@ export function App() {
                   />
                 }
               />
+              <Route path="/plantillas" element={<LookaheadTemplatesPage user={user} />} />
               <Route
                 path="/contactos"
                 element={

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Pencil, Plus, Save, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ClipboardCheck, Pencil, Plus, Save, Trash2, X } from 'lucide-react';
 import {
   api,
   type AuthUser,
@@ -220,6 +220,25 @@ export function LookaheadTemplatesPanel({ user, onChanged }: { user: AuthUser; o
   );
 }
 
+export function LookaheadTemplatesPage({ user }: { user: AuthUser }) {
+  return (
+    <div className="space-y-6">
+      <div>
+        <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
+          <ClipboardCheck className="w-4 h-4" />
+          <span>Gestión · IA de planificación</span>
+        </div>
+        <h2 className="text-[20px] font-semibold text-[#132347] mt-1">Plantillas de restricciones IA</h2>
+        <p className="text-[13.5px] text-[#4B525E] mt-0.5 max-w-[740px]">
+          Estas plantillas son la base que usa dextraba para identificar restricciones al subir una planificación.
+          Puedes revisar las aprendidas y ajustarlas manualmente para mejorar las decisiones de la IA.
+        </p>
+      </div>
+      <LookaheadTemplatesPanel user={user} />
+    </div>
+  );
+}
+
 function TemplateItemForm({
   draft, setDraft, busy, submitLabel, onCancel, onSubmit,
 }: {
@@ -251,6 +270,25 @@ function TemplateItemForm({
         <button type="button" disabled={busy || !draft.title.trim()} className="min-h-9 px-3 rounded-[6px] bg-[#132347] text-white text-[12px] font-medium inline-flex items-center gap-1 disabled:opacity-50" onClick={onSubmit}><Save className="w-3.5 h-3.5" />{submitLabel}</button>
         <button type="button" className="min-h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[12px] inline-flex items-center gap-1" onClick={onCancel}><X className="w-3.5 h-3.5" />Cancelar</button>
       </div>
+    </div>
+  );
+}
+
+export function LookaheadTemplatesPage({ user }: { user: AuthUser }) {
+  return (
+    <div className="space-y-6">
+      <div>
+        <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
+          <ClipboardCheck className="w-4 h-4" />
+          <span>Gestión · IA de planificación</span>
+        </div>
+        <h2 className="text-[20px] font-semibold text-[#132347] mt-1">Plantillas de restricciones IA</h2>
+        <p className="text-[13.5px] text-[#4B525E] mt-0.5 max-w-[740px]">
+          Estas plantillas son la base que usa dextraba para identificar restricciones al subir una planificación.
+          Puedes revisar las aprendidas y ajustarlas manualmente para mejorar las decisiones de la IA.
+        </p>
+      </div>
+      <LookaheadTemplatesPanel user={user} />
     </div>
   );
 }

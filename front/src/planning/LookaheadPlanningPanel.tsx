@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation } from 'react-router';
 import { reveal } from '../industrial/motion';
 import { Jump, jumpTo } from './PlanNavigation';
-import { LookaheadTemplatesPanel } from './LookaheadTemplatesPanel';
+
 import {
   AlertTriangle,
   Bot,
@@ -173,7 +173,6 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   const busy = loading || busyKey !== null;
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  const [showTemplates, setShowTemplates] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
 
   const [drafts, setDrafts] = useState<Record<string, ConstraintDraft>>({});
@@ -635,15 +634,6 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               <strong className="text-[#132347]">{learnedTotal}</strong>{' '}
               {learnedTotal === 1 ? 'aprendizaje guardado' : 'aprendizajes guardados'}
             </span>
-            {(user.tenantRole === 'TENANT_ADMIN' || user.tenantRole === 'OPERATIONS_MANAGER') && (
-              <button
-                type="button"
-                className="ml-2 min-h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#132347] text-[12px] font-medium"
-                onClick={() => setShowTemplates((v) => !v)}
-              >
-                {showTemplates ? 'Ocultar plantillas' : 'Administrar plantillas'}
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -745,15 +735,6 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
         </div>
       ) : null}
 
-      {showTemplates ? (
-        <LookaheadTemplatesPanel
-          user={user}
-          onChanged={() => {
-            void api.listLookaheadTemplates().then(setTemplates).catch(() => undefined);
-          }}
-        />
-      ) : null}
-
       {loading && !plan ? (
         <ViewSkeleton view="lookahead" label="Cargando planificación y conexión ERP…" />
       ) : !plan ? (
@@ -766,9 +747,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               Aún no hay una planificación a 3 semanas cargada para este edificio
             </h3>
             <p className="text-[13.5px] text-[#4B525E] mt-1">
-              Sube tu Excel/CSV con las tareas de las próximas 3 semanas o carga el caso de ejemplo
-              de <strong>Terminación de Baño</strong> (Semana 1 Cerámica · Semana 2 WC y Vanitorio ·
-              Semana 3 Grifería, Sifón y Espejo) para el edificio seleccionado.
+              Usa <strong>“Subir nueva planificación”</strong> para cargar tu Excel/CSV de las próximas 3 semanas
+              (o el caso de ejemplo <strong>Terminación de Baño</strong>) para el edificio seleccionado.
             </p>
           </div>
         </div>
