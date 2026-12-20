@@ -1,7 +1,10 @@
 import { Prisma } from '@destraba/database';
+import { assertHseClear, auditHseDenial, blocksTarget, lockHse, projectHseBlocks } from '../governance/hse-gates';
+import { lockProject } from '../projects/warehouse.service';
+import { demandKey, receiveDemand } from './supply-lifecycle';
 import { projectContext } from '../auth/project.guard';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
-import * as fs from 'fs';
+import { legacyVoicePath, readLegacyHistory } from '../common/legacy-history';
 import * as path from 'path';
 import {
   BadRequestException,
@@ -17,7 +20,6 @@ import { parseWeeklyPlan, weeklyBalances, type WeeklyPlanRow } from './weekly-im
 import { PrismaService } from '../prisma/prisma.service';
 import { ErpService } from '../integrations/erp/erp.service';
 import { GovernanceService } from '../governance/governance.service';
-import { assertHseClear, auditHseDenial, blocksTarget, lockHse, projectHseBlocks } from '../governance/hse-gates';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
 import { AutomationsService } from '../automations/automations.service';
 import { VoiceService } from '../voice/voice.service';
@@ -54,6 +56,9 @@ export interface PreventiveAlert {
   requiredQty: number;
   availableQty: number;
   shortageQty: number;
+  liveSupplyState?: string | null;
+  liveAvailableQty?: number | null;
+  liveShortageQty?: number | null;
   unit: string;
   severity: 'HIGH' | 'MEDIUM';
   reason: string;
@@ -82,6 +87,8 @@ export interface WeeklyUploadRecord {
   planVersionNumber: number;
   rowCount: number;
   alertCount: number;
+  unverifiedWbs?: string[];
+  checkedCount?: number;
   erp?: {
     source: string;
     queriedAt: string;
@@ -95,9 +102,6 @@ export interface WeeklyUploadRecord {
 
 @Injectable()
 export class WeeklyPlanningService {
-  private uploads: WeeklyUploadRecord[] = [];
-  private readonly storagePath: string;
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly governance: GovernanceService,
@@ -108,42 +112,112 @@ export class WeeklyPlanningService {
     @Optional()
     @Inject(forwardRef(() => AutomationsService))
     private readonly automationsService?: AutomationsService,
-  ) {
-    this.storagePath =
-      process.env.WEEKLY_PLAN_LOG_PATH ||
-      path.join(
-        path.dirname(process.env.VOICE_LOG_PATH || path.join(process.cwd(), 'data', 'voice-calls-log.json')),
-        'weekly-plan-alerts.json',
-      );
-    this.loadFromDisk();
-  }
+  ) {}
 
-  private loadFromDisk() {
-    try {
-      if (fs.existsSync(this.storagePath)) {
-        const raw = fs.readFileSync(this.storagePath, 'utf-8');
-        const parsed = JSON.parse(raw) as WeeklyUploadRecord[];
-        if (Array.isArray(parsed)) {
-          this.uploads = parsed.slice(0, 30);
-        }
+  async onModuleInit() {
+    const file = process.env.WEEKLY_PLAN_LOG_PATH ||
+      path.join(path.dirname(legacyVoicePath()), 'weekly-plan-alerts.json');
+    for (const row of await readLegacyHistory(file)) {
+      const record = row as WeeklyUploadRecord;
+      if (!record || typeof record.id !== 'string' || !record.id ||
+          typeof record.tenantId !== 'string' || typeof record.projectId !== 'string' ||
+          !Number.isSafeInteger(record.planVersionNumber) || !Number.isFinite(Date.parse(record.uploadedAt)) ||
+          !Array.isArray(record.rows) || !Array.isArray(record.alerts) ||
+          !record.alerts.every(a => a && typeof a.id === 'string' && a.tenantId === record.tenantId &&
+            a.projectId === record.projectId && a.planVersionNumber === record.planVersionNumber &&
+            Array.isArray(a.actions) && a.actions.every(action => action && typeof action.id === 'string'))) {
+        console.warn('[WeeklyPlanning] Se omitió una carga histórica inválida.');
+        continue;
       }
-    } catch (err) {
-      console.error('[WeeklyPlanning] Could not load persisted weekly alerts:', err);
+      const plan = await this.prisma.planVersion.findFirst({
+        where: { tenantId: record.tenantId, projectId: record.projectId,
+          versionNumber: record.planVersionNumber, kind: 'WEEKLY_UPLOAD' },
+        select: { id: true },
+      });
+      if (plan) await this.prisma.weeklyUpload.createMany({ data: [this.persisted(record)], skipDuplicates: true });
     }
   }
 
-  private persistToDisk() {
-    try {
-      const dir = path.dirname(this.storagePath);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(
-        this.storagePath,
-        JSON.stringify(this.uploads.slice(0, 30), null, 2),
-        'utf-8',
-      );
-    } catch (err) {
-      console.error('[WeeklyPlanning] Could not persist weekly alerts:', err);
+  private persisted(record: WeeklyUploadRecord): Prisma.WeeklyUploadCreateManyInput {
+    const { id, tenantId, projectId, planVersionNumber, uploadedAt } = record;
+    const alerts = record.alerts.map(({ liveSupplyState, liveAvailableQty, liveShortageQty, isHardGate, ...snapshot }) => snapshot);
+    return {
+      id, tenantId, projectId, planVersionNumber, uploadedAt: new Date(uploadedAt),
+      alertIds: alerts.map(a => a.id), payload: JSON.parse(JSON.stringify({ ...record, alerts })),
+    };
+  }
+
+  // A dispatch and a decision can finish on separate replicas. Merge into the latest
+  // record under lock, keeping quantities and contacts as they were on import.
+  private async persistAlert(alert: PreventiveAlert, tx?: Prisma.TransactionClient) {
+    if (tx) return this.mergeAlerts(tx, [alert]);
+    await this.prisma.$transaction(db => this.mergeAlerts(db, [alert]));
+  }
+
+  private async mergeAlerts(tx: Prisma.TransactionClient, alerts: PreventiveAlert[]) {
+    const { tenantId, projectId, planVersionNumber } = alerts[0];
+    const [row] = await tx.$queryRaw<Array<{ id: string; payload: WeeklyUploadRecord }>>`
+      SELECT id, payload FROM "WeeklyUpload"
+      WHERE "tenantId" = ${tenantId} AND "projectId" = ${projectId}
+        AND "planVersionNumber" = ${planVersionNumber} FOR UPDATE`;
+    if (!row) throw new NotFoundException('Carga semanal no encontrada.');
+    const stored = new Map(row.payload.alerts.map(a => [a.id, a]));
+    for (const alert of alerts) {
+      const current = stored.get(alert.id);
+      if (!current) throw new NotFoundException('Alerta preventiva no encontrada.');
+      const ids = new Set(current.actions.map(action => action.id));
+      current.actions.unshift(...alert.actions.filter(action => !ids.has(action.id)));
+      if (alert.notificationNote) current.notificationNote = alert.notificationNote;
+      if (alert.resolvedAt && !current.resolvedAt) {
+        current.resolvedAt = alert.resolvedAt;
+        current.resolutionStatus = alert.resolutionStatus;
+      }
     }
+    await tx.weeklyUpload.update({
+      where: { id: row.id, tenantId, projectId }, data: { payload: JSON.parse(JSON.stringify(row.payload)) },
+    });
+  }
+
+  private async storeAction(alert: PreventiveAlert, entry: AlertActionLog) {
+    alert.actions.unshift(entry);
+    await this.persistAlert(alert);
+    return entry;
+  }
+
+  async recipients(ctx: AuthUserContext, projectId: string) {
+    projectContext(ctx, projectId, 'plan.publish');
+    const project = await this.prisma.project.findFirst({
+      where: { tenantId: ctx.tenantId, id: projectId, status: 'ACTIVE' }, select: { id: true },
+    });
+    if (!project) throw new NotFoundException('Obra no disponible.');
+    const contacts = await this.notificationDispatcher?.preview(ctx, projectId, 'STOCK_SHORTAGE') ?? [];
+    const rules = await this.prisma.automationRule.findMany({
+      where: { tenantId: ctx.tenantId, enabled: true, OR: [{ projectId }, { projectId: null }],
+        triggerJson: { path: ['type'], equals: 'WEEKLY_PLAN_SHORTAGE' } },
+      select: { name: true }, orderBy: { name: 'asc' },
+    });
+    return { contacts, rules: rules.map(r => r.name) };
+  }
+
+  async review(ctx: AuthUserContext, projectId: string, file: Express.Multer.File) {
+    authorizeProjectAccess(ctx, projectId, 'write');
+    if (!file?.buffer) throw new BadRequestException('Adjunta un Excel o CSV.');
+    const rows = parseWeeklyPlan(file.buffer, file.originalname);
+    const scope = { tenantId: ctx.tenantId, projectId };
+    const project = await this.prisma.project.findFirst({
+      where: { tenantId: ctx.tenantId, id: projectId, status: 'ACTIVE' },
+      select: { id: true, code: true, status: true },
+    });
+    if (!project) throw new NotFoundException('Obra no disponible.');
+    const supply = await this.erp.weeklySupply(ctx, project, rows);
+    const balances = supply?.balances ?? weeklyBalances(rows, await this.prisma.resourceItem.findMany({
+      where: scope, include: { stocks: true, purchaseOrders: { where: { status: 'OPEN' } } },
+    }));
+    return rows.map(row => {
+      const balance = balances.find(b => b.row.wbsCode === row.wbsCode);
+      return { wbs: row.wbsCode, material: row.materialName, unit: balance?.unit,
+        shortage: balance?.matchedSku ? balance.shortageQty : null };
+    });
   }
 
   async uploadWeeklyPlan(
@@ -153,6 +227,7 @@ export class WeeklyPlanningService {
     autoDispatch: boolean,
   ) {
     authorizeProjectAccess(ctx, projectId, 'write');
+    if (autoDispatch) projectContext(ctx, projectId, 'plan.publish');
     if (!file?.buffer) {
       throw new BadRequestException('Adjunta un archivo .xlsx o .csv de planificación semanal.');
     }
@@ -176,6 +251,7 @@ export class WeeklyPlanningService {
     if (!site) throw new NotFoundException('Obra no disponible.');
     const supply = await this.erp.weeklySupply(ctx, site, rows);
     const record = await this.prisma.$transaction(async tx => {
+      await lockProject(tx, ctx, projectId);
       const project = await tx.project.findFirst({
         where: { ...where, code: site.code },
       });
@@ -192,17 +268,6 @@ export class WeeklyPlanningService {
       }));
       const shortages = supply ? supply.shortages : balances.filter(b => b.shortageQty > 0);
       const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, projectId, tx);
-      // Lock before touching any constraint, in the same order as decisions
-      // and linked HSE reports. New shortages do not release a work front.
-      await lockHse(tx, projectId);
-      const blocks = await projectHseBlocks(tx, scope);
-      const guardReimport = async (constraint: { id: string; wbsCode: string }) => {
-        if (blocks.some(b => blocksTarget(b, { constraintId: constraint.id, wbsCode: constraint.wbsCode }))) {
-          await assertHseClear(tx, ctx, projectId, 'WEEKLY_REIMPORT', {
-            constraintId: constraint.id, wbsCode: constraint.wbsCode,
-          });
-        }
-      };
       const versionNumber = (latest._max.versionNumber ?? 0) + 1;
       const plan = await tx.planVersion.create({ data: {
         ...scope, versionNumber, authorId: ctx.userId, kind: 'WEEKLY_UPLOAD',
@@ -221,30 +286,38 @@ export class WeeklyPlanningService {
       });
 
       const coveredIds: string[] = [];
-      if (supply?.covered.length) {
-        // Only retire ERP shortages checked again for the same WBS and SKU.
-        // Missing rows, unmatched materials and human decisions are not evidence of availability.
-        const covered = new Map(supply.covered.map(entry => [entry.row.wbsCode, entry]));
-        const candidates = await tx.planningConstraint.findMany({
-          where: { ...scope, status: 'OPEN', erpSku: { not: null }, decisions: { none: {} } },
-          select: { id: true, sourceRef: true, wbsCode: true, erpSku: true },
-        });
-        for (const candidate of candidates) {
-          const match = covered.get(candidate.sourceRef);
-          if (!match || match.matchedSku !== candidate.erpSku ||
-              (match.row.ganttRef || match.row.wbsCode) !== candidate.wbsCode) continue;
-          await guardReimport(candidate);
-          await tx.planningConstraint.update({
-            where: { id: candidate.id, ...scope },
-            data: {
-              status: 'RESOLVED', slipDays: 0, shortageQty: 0, erpPoNumber: null,
-              availableQty: match.availableQty, requiredQty: match.requiredQty, unit: match.unit,
-              cause: 'Demanda cubierta por existencias de bodega.',
-              erpSummary: `${supply.check.source} confirmó existencias suficientes al cargar el plan v${versionNumber}.`,
-            },
+      await lockHse(tx, projectId);
+      const blocks = await projectHseBlocks(tx, scope);
+      const guardReimport = async (constraint: { id: string; wbsCode: string }) => {
+        if (blocks.some(b => blocksTarget(b, { constraintId: constraint.id, wbsCode: constraint.wbsCode }))) {
+          await assertHseClear(tx, ctx, projectId, 'WEEKLY_REIMPORT', {
+            constraintId: constraint.id, wbsCode: constraint.wbsCode,
           });
-          coveredIds.push(candidate.id);
         }
+      };
+      const cases = await tx.planningConstraint.findMany({
+        where: { ...scope, requiredQty: { not: null }, OR: [
+          { status: { in: ['OPEN', 'CONFIRMED'] } },
+          { status: 'DISMISSED', supplyKey: { in: shortages.map(b => demandKey(b.row, !!supply)) } },
+        ] },
+        include: { tasks: { select: { id: true } },
+          decisions: { where: { status: 'APPROVED' }, select: { id: true }, take: 1 } },
+        orderBy: { updatedAt: 'desc' },
+      });
+      const active = cases.filter(c => c.status !== 'DISMISSED');
+      const findDemand = (row: WeeklyPlanRow, materialName: string, sku?: string) =>
+        active.find(c => c.supplyKey === demandKey(row, !!supply) && (!c.supplySku || c.supplySku === sku))
+        ?? active.find(c => !c.supplyKey && c.sourceRef === row.wbsCode && c.materialName === materialName &&
+          c.erpSku === (supply ? sku : null));
+      for (const b of balances) {
+        if (!b.matchedSku || b.shortageQty) continue;
+        const candidate = findDemand(b.row, b.materialName, b.matchedSku);
+        if (!candidate || candidate.supplyState === 'RECEIVED') continue;
+        await guardReimport(candidate);
+        await receiveDemand(tx, scope, candidate, b.availableQty, b.requiredQty,
+          (supply?.check.source ?? 'Bodega local') + ' confirmó existencias suficientes en v' + versionNumber + '.',
+          blocks.some(g => blocksTarget(g, { constraintId: candidate.id, wbsCode: candidate.wbsCode })));
+        coveredIds.push(candidate.id);
       }
 
       const alerts: PreventiveAlert[] = [];
@@ -264,45 +337,50 @@ export class WeeklyPlanningService {
           }
         }
 
-        // Keep unmatched references visible but outside CPM until assigned.
-        const targetWbs = row.ganttRef || row.wbsCode;
-
-        // Persist as real PlanningConstraint in Postgres so Planificación (CPM D02) reflects impact immediately
-        const existingConstraint = await tx.planningConstraint.findFirst({
-          where: {
-            tenantId: ctx.tenantId,
-            projectId,
-            sourceRef: row.wbsCode,
-            erpSku: supply ? matchedSku : null,
-            status: { in: ['OPEN', 'CONFIRMED'] },
-          },
-        });
-
-        // A linked alert follows its constraint ID. Moving that constraint
-        // must not silently remove the gate from its original Gantt task.
-        if (existingConstraint && existingConstraint.wbsCode !== targetWbs) {
+        const existingConstraint = findDemand(row, materialName, matchedSku ?? row.sku);
+        if (existingConstraint && row.ganttRef && row.ganttRef !== existingConstraint.wbsCode) {
           await guardReimport(existingConstraint);
         }
+        const supplyKey = demandKey(row, !!supply);
+        const supplySku = matchedSku ?? row.sku ?? null;
+        const pinned = existingConstraint && (existingConstraint.estimateEvidence || existingConstraint.decisions.length ||
+          blocks.some(b => blocksTarget(b, { constraintId: existingConstraint.id, wbsCode: existingConstraint.wbsCode })));
+        const targetWbs = pinned ? existingConstraint!.wbsCode : row.ganttRef || existingConstraint?.wbsCode || row.wbsCode;
+        const keep = pinned || (existingConstraint && row.slipDays == null && existingConstraint.slipKnown);
+        const managed = existingConstraint?.status === 'CONFIRMED';
+        // A discarded observation stays discarded on identical uploads. A
+        // different balance, order or scheduled activity needs a new review.
+        const dismissed = !existingConstraint && cases.find(c => c.status === 'DISMISSED' && c.supplyKey === supplyKey &&
+          c.supplySku === supplySku && c.wbsCode === targetWbs && c.taskName === row.taskName &&
+          c.requiredQty === requiredQty && c.shortageQty === shortageQty && c.unit === unit &&
+          c.erpPoNumber === (openPo?.poNumber ?? null));
+        const notify = autoDispatch && !dismissed && !existingConstraint?.notifiedAt && !managed;
         const fields = {
           wbsCode: targetWbs,
+          supplyKey, supplySku,
+          supplyState: managed ? (existingConstraint?.supplyState === 'RECEIVED' ||
+            shortageQty < (existingConstraint?.shortageQty ?? 0) ? 'PARTIAL' : existingConstraint?.supplyState) : 'PENDING',
+          ...(notify && { notifiedAt: new Date() }),
           taskName: row.taskName,
           cause: reason,
           sourceText: `${row.wbsCode} · ${row.taskName} (${row.restrictionText || reason})`,
           // Keep the effect of a mitigation already confirmed in Planificación.
-          slipDays: existingConstraint?.status === 'CONFIRMED' ? existingConstraint.slipDays : row.critical ? 2 : 3,
+          slipDays: keep ? existingConstraint!.slipBeforeReceipt ?? existingConstraint!.slipDays : row.slipDays ?? 0,
+          slipKnown: keep ? existingConstraint!.slipKnown : row.slipDays !== undefined,
+          slipBeforeReceipt: null,
           materialName, requiredQty, availableQty, shortageQty, unit,
           erpSku: supply ? matchedSku : null,
           erpPoNumber: openPo?.poNumber ?? null,
           erpSummary,
         };
-        const dbConstraint = existingConstraint
+        const dbConstraint = dismissed || (existingConstraint
           ? await tx.planningConstraint.update({
               where: { id: existingConstraint.id, ...scope },
               data: fields,
             })
           : await tx.planningConstraint.create({
               data: { ...scope, ...fields, sourceRef: row.wbsCode, status: 'OPEN' },
-            });
+            }));
 
         alerts.push({
           id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -331,7 +409,10 @@ export class WeeklyPlanningService {
           },
           warehouseContact,
           managerContact,
-          resolutionStatus: 'PENDING_APPROVAL',
+          resolutionStatus: dismissed ? 'DISMISSED' : managed ? 'APPROVED' : 'PENDING_APPROVAL',
+          liveSupplyState: dbConstraint.supplyState,
+          ...(autoDispatch && !notify && { notificationNote: dismissed ? 'Alerta descartada. Se omitió el reenvío.'
+            : 'Ya se inició la gestión de esta traba. Se omitió el reenvío.' }),
           actions: [],
           createdAt: new Date().toISOString(),
         });
@@ -346,6 +427,10 @@ export class WeeklyPlanningService {
         planVersionNumber: versionNumber,
         rowCount: rows.length,
         alertCount: alerts.length,
+        checkedCount: balances.filter(b => b.matchedSku).length,
+        unverifiedWbs: rows.filter(row => row.programType?.toUpperCase() !== 'HABER' &&
+          !['cumplido','completed','done'].includes(row.status?.toLowerCase() ?? '') &&
+          !balances.some(b => b.row.wbsCode === row.wbsCode && b.matchedSku)).map(r => r.wbsCode),
         ...(supply && { erp: supply.check }),
         uploadedBy: ctx.email,
         uploadedAt: new Date().toISOString(),
@@ -366,13 +451,12 @@ export class WeeklyPlanningService {
           rowCount: rows.length,
           alertCount: alerts.length,
           autoDispatch,
-          ...(supply && { erp: supply.check, coveredIds }),
+          coveredIds, ...(supply && { erp: supply.check }),
         },
       });
 
-      for (const a of alerts) a.isHardGate = blocks.some(b => blocksTarget(b, {
-        constraintId: a.constraintId, wbsCode: a.ganttWbs || a.wbsCode,
-      }));
+      await tx.weeklyUpload.create({ data: this.persisted(record) });
+      for (const a of alerts) a.isHardGate = blocks.some(b => blocksTarget(b, { constraintId: a.constraintId, wbsCode: a.ganttWbs || a.wbsCode }));
       return record;
     }, { isolationLevel: 'RepeatableRead', timeout: 30_000 }).catch(error => {
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
@@ -382,17 +466,16 @@ export class WeeklyPlanningService {
     });
 
     // Do not expose an upload or dispatch external work until the tasks, constraints and audit commit.
-    this.uploads.unshift(record);
-    this.persistToDisk();
     if (autoDispatch && record.alerts.length) {
       await this.dispatchShortages(ctx, record);
-      this.persistToDisk();
+      await this.prisma.$transaction(tx => this.mergeAlerts(tx, record.alerts));
     }
     return record;
   }
 
   private async dispatchShortages(ctx: AuthUserContext, record: WeeklyUploadRecord) {
-    const { projectId, alerts } = record;
+    const { projectId } = record;
+    const alerts = record.alerts.filter(a => !a.notificationNote);
     for (const alert of alerts) {
       const waText = [
         `⚠️ *Alerta Preventiva Destraba · ${alert.projectName}*`,
@@ -460,30 +543,41 @@ export class WeeklyPlanningService {
       select: { id: true },
     });
     if (projectId && !projects.length) throw new NotFoundException('Obra no disponible.');
-    const allowed = new Set(projects.map(p => p.id));
-    const list = this.uploads.filter(u => u.tenantId === ctx.tenantId && allowed.has(u.projectId))
-      .map(u => ({ ...u, alerts: u.alerts.map(a => ({ ...a })) }));
-    const gates = new Map(await Promise.all([...new Set(list.filter(u => u.alerts.length).map(u => u.projectId))]
-      .map(async id => [id, await projectHseBlocks(this.prisma, { tenantId: ctx.tenantId, projectId: id })] as const)));
+    const records = await this.prisma.weeklyUpload.findMany({
+      where: { tenantId: ctx.tenantId, projectId: { in: projects.map(p => p.id) } },
+      orderBy: [{ uploadedAt: 'desc' }, { planVersionNumber: 'desc' }, { id: 'desc' }],
+      select: { payload: true },
+    });
+    const list = records.map(row => row.payload as unknown as WeeklyUploadRecord);
 
     const constraintIds = list.flatMap((u) =>
       u.alerts.map((a) => a.constraintId).filter((id): id is string => Boolean(id)),
     );
-    if (gates.size > 0) {
+    if (list.some(u => u.alerts.length)) {
       const dbConstraints = await this.prisma.planningConstraint.findMany({
-        where: { tenantId: ctx.tenantId, id: { in: constraintIds } },
-        select: { id: true, status: true, erpSku: true, shortageQty: true, wbsCode: true },
+        where: { tenantId: ctx.tenantId, projectId: { in: projects.map(p => p.id) }, id: { in: constraintIds } },
+        select: { id: true, projectId: true, wbsCode: true, status: true, supplyState: true, erpSku: true, availableQty: true, shortageQty: true },
       });
       const statusMap = new Map(dbConstraints.map((c) => [c.id, c]));
+      const gates = new Map(await Promise.all([...new Set(list.filter(u => u.alerts.length).map(u => u.projectId))].map(async id =>
+        [id, await projectHseBlocks(this.prisma, { tenantId: ctx.tenantId, projectId: id })] as const)));
       for (const u of list) {
         for (const a of u.alerts) {
           const constraint = a.constraintId ? statusMap.get(a.constraintId) : undefined;
-          a.isHardGate = gates.get(u.projectId)?.some(b => blocksTarget(b, {
-            constraintId: a.constraintId, wbsCode: constraint?.wbsCode || a.ganttWbs || a.wbsCode,
-          })) ?? false;
-          if (constraint?.status === 'RESOLVED') {
+          if (constraint && constraint.projectId !== u.projectId) continue;
+          if (constraint) a.ganttWbs = constraint.wbsCode;
+          a.isHardGate = gates.get(u.projectId)?.some(b => blocksTarget(b, { constraintId: a.constraintId, wbsCode: a.ganttWbs || a.wbsCode })) ?? false;
+          if (!constraint) continue;
+          a.liveSupplyState = constraint.supplyState;
+          a.liveAvailableQty = constraint.availableQty;
+          a.liveShortageQty = constraint.shortageQty;
+          if (constraint.supplyState === 'RECEIVED' || constraint.supplyState === 'VERIFIED') {
+            a.resolutionStatus = 'COVERED';
+          } else if (['AUTHORIZED', 'COMMITTED', 'PARTIAL'].includes(constraint.supplyState || '')) {
+            a.resolutionStatus = 'APPROVED';
+          } else if (constraint.status === 'RESOLVED') {
             a.resolutionStatus = constraint.erpSku && constraint.shortageQty === 0 ? 'COVERED' : 'APPROVED';
-          } else if (constraint?.status === 'DISMISSED') a.resolutionStatus = 'DISMISSED';
+          } else if (constraint.status === 'DISMISSED') a.resolutionStatus = 'DISMISSED';
         }
       }
     }
@@ -510,40 +604,58 @@ export class WeeklyPlanningService {
     };
   }
 
-  private findAlert(ctx: AuthUserContext, alertId: string): PreventiveAlert {
-    for (const u of this.uploads) {
-      if (u.tenantId !== ctx.tenantId) continue;
-      const found = u.alerts.find((a) => a.id === alertId);
-      if (found) return found;
-    }
-    throw new NotFoundException('Alerta preventiva no encontrada.');
+  private async findAlert(ctx: AuthUserContext, alertId: string): Promise<PreventiveAlert> {
+    const row = await this.prisma.weeklyUpload.findFirst({
+      where: { tenantId: ctx.tenantId, alertIds: { has: alertId } }, select: { payload: true },
+    });
+    const upload = row?.payload as unknown as WeeklyUploadRecord | undefined;
+    const alert = upload?.alerts.find(a => a.id === alertId);
+    if (!alert) throw new NotFoundException('Alerta preventiva no encontrada.');
+    return alert;
   }
 
   async executeAlertAction(
     ctx: AuthUserContext,
     alertId: string,
     action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager' | 'approve' | 'dismiss',
+    expectedShortageQty?: number,
   ): Promise<AlertActionLog> {
-    const alert = this.findAlert(ctx, alertId);
+    const alert = await this.findAlert(ctx, alertId);
+    if (expectedShortageQty !== undefined && expectedShortageQty !== alert.shortageQty) {
+      // Only the current balance is mutable. The original upload remains intact in the history.
+      alert.shortageQty = expectedShortageQty;
+      alert.availableQty = new Prisma.Decimal(alert.requiredQty).minus(expectedShortageQty).toNumber();
+    }
     authorizeProjectAccess(ctx, alert.projectId, 'write');
 
+    projectContext(ctx, alert.projectId, 'plan.publish');
     if (action === 'approve' || action === 'dismiss') {
-      projectContext(ctx, alert.projectId, 'plan.publish');
+      alert.resolutionStatus = action === 'approve' ? 'APPROVED' : 'DISMISSED';
+      alert.resolvedAt = new Date().toISOString();
+      const entry: AlertActionLog = {
+        id: 'act_' + crypto.randomUUID(), action: 'whatsapp_manager',
+        targetName: ctx.email, targetPhone: 'Plataforma', status: 'ok',
+        detail: action === 'approve' ? 'Gestión urgente aprobada por jefatura' : 'Alerta descartada por jefatura',
+        timestamp: alert.resolvedAt,
+      };
+      alert.actions.unshift(entry);
 
       const wbsCode = alert.ganttWbs || alert.wbsCode;
       if (alert.constraintId || wbsCode) {
         await this.prisma.$transaction(async (tx) => {
+          await lockProject(tx, ctx, alert.projectId);
           await assertHseClear(tx, ctx, alert.projectId, 'WEEKLY_ACTION', {
             constraintId: alert.constraintId, wbsCode,
           });
-          // Legacy history may identify only a task, without a persisted constraint.
-          if (!alert.constraintId) return;
+          if (!alert.constraintId) return this.persistAlert(alert, tx);
           const updated = await tx.planningConstraint.updateMany({
             where: {
               id: alert.constraintId, tenantId: ctx.tenantId, projectId: alert.projectId,
               // Reimporting the same WBS updates one constraint. An older tab must
               // never authorize a different shortage using that shared identifier.
-              sourceRef: alert.wbsCode, wbsCode,
+              sourceRef: alert.wbsCode,
+              // A manual estimate pins the live WBS across imports. Its HSE check above uses that mapping.
+              OR: [{ wbsCode }, { estimateEvidence: { not: null } }],
               taskName: alert.taskName, materialName: alert.materialName, unit: alert.unit,
               requiredQty: alert.requiredQty, shortageQty: alert.shortageQty,
               erpPoNumber: alert.erpCheck.poNumber ?? null,
@@ -551,11 +663,11 @@ export class WeeklyPlanningService {
                 status: 'ACTIVE',
                 userRoles: { some: { userId: ctx.userId, role: 'SITE_ADMIN', user: { isActive: true } } },
               },
-              status: { in: ['OPEN', 'CONFIRMED'] },
+              status: 'OPEN', supplyState: 'PENDING',
             },
             data: {
-              status: action === 'approve' ? 'RESOLVED' : 'DISMISSED',
-              ...(action === 'approve' ? { slipDays: 0 } : {}),
+              status: action === 'approve' ? 'CONFIRMED' : 'DISMISSED',
+              ...(action === 'approve' ? { supplyState: 'AUTHORIZED' } : {}),
             },
           });
 
@@ -565,6 +677,7 @@ export class WeeklyPlanningService {
               data: {
                 tenantId: ctx.tenantId,
                 projectId: alert.projectId,
+                constraintId: alert.constraintId,
                 title: `Gestionar despacho urgente ${alert.erpCheck.poNumber || alert.materialName} (${alert.taskName})`,
                 ownerRole: 'Adquisiciones',
                 dueDate: alert.plannedStart || new Date().toISOString().slice(0, 10),
@@ -586,32 +699,26 @@ export class WeeklyPlanningService {
             payload: {
               alertId: alert.id,
               constraintId: alert.constraintId,
-              material: alert.materialName,
+              shortageQty: alert.shortageQty, material: alert.materialName,
               poNumber: alert.erpCheck.poNumber || null,
             },
           });
+          await this.persistAlert(alert, tx);
         }).catch(error => auditHseDenial(error, this.prisma, this.governance));
+      } else {
+        await this.persistAlert(alert);
       }
-
-      alert.resolutionStatus = action === 'approve' ? 'APPROVED' : 'DISMISSED';
-      alert.resolvedAt = new Date().toISOString();
-      const entry: AlertActionLog = {
-        id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        action: 'whatsapp_manager',
-        targetName: ctx.email,
-        targetPhone: 'Plataforma',
-        status: 'ok',
-        detail:
-          action === 'approve'
-            ? 'Gestión urgente aprobada por jefatura'
-            : 'Alerta descartada por jefatura',
-        timestamp: alert.resolvedAt,
-      };
-      alert.actions.unshift(entry);
-      this.persistToDisk();
       return entry;
     }
 
+    if (alert.constraintId) {
+      const current = await this.prisma.planningConstraint.findFirst({
+        where: { id: alert.constraintId, tenantId: ctx.tenantId, projectId: alert.projectId, status: 'OPEN',
+          shortageQty: alert.shortageQty, requiredQty: alert.requiredQty, materialName: alert.materialName,
+          project: { status: 'ACTIVE' } },
+      });
+      if (!current) throw new ConflictException('Esta alerta cambió. Vuelve a consultar los faltantes.');
+    }
     const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, alert.projectId);
     alert.warehouseContact = warehouseContact;
     alert.managerContact = managerContact;
@@ -647,9 +754,7 @@ export class WeeklyPlanningService {
           transcript: call.transcript?.length ? call.transcript : undefined,
           timestamp: new Date().toISOString(),
         };
-        alert.actions.unshift(entry);
-        this.persistToDisk();
-        return entry;
+        return this.storeAction(alert, entry);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Error al llamar a bodega';
         const entry: AlertActionLog = {
@@ -661,9 +766,7 @@ export class WeeklyPlanningService {
           detail: msg,
           timestamp: new Date().toISOString(),
         };
-        alert.actions.unshift(entry);
-        this.persistToDisk();
-        return entry;
+        return this.storeAction(alert, entry);
       }
     }
 
@@ -703,9 +806,7 @@ export class WeeklyPlanningService {
           replyText: reply?.text,
           timestamp: new Date().toISOString(),
         };
-        alert.actions.unshift(entry);
-        this.persistToDisk();
-        return entry;
+        return this.storeAction(alert, entry);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Error al enviar WhatsApp';
         const entry: AlertActionLog = {
@@ -717,9 +818,7 @@ export class WeeklyPlanningService {
           detail: msg,
           timestamp: new Date().toISOString(),
         };
-        alert.actions.unshift(entry);
-        this.persistToDisk();
-        return entry;
+        return this.storeAction(alert, entry);
       }
     }
 
@@ -752,9 +851,7 @@ export class WeeklyPlanningService {
         transcript: call.transcript?.length ? call.transcript : undefined,
         timestamp: new Date().toISOString(),
       };
-      alert.actions.unshift(entry);
-      this.persistToDisk();
-      return entry;
+      return this.storeAction(alert, entry);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error al llamar al responsable';
       const entry: AlertActionLog = {
@@ -766,9 +863,7 @@ export class WeeklyPlanningService {
         detail: msg,
         timestamp: new Date().toISOString(),
       };
-      alert.actions.unshift(entry);
-      this.persistToDisk();
-      return entry;
+      return this.storeAction(alert, entry);
     }
   }
 }

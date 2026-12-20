@@ -15,7 +15,7 @@ test('HSE links by explicit Gantt reference or constraint, including other restr
     { id: 'stock', wbsCode: 'A-01' }, { id: 'trade', wbsCode: 'A-01' }, { id: 'other', wbsCode: 'B-01' },
   ];
   const checklist = { tasks: [{ wbsCode: 'B-01', ganttRef: 'A-01', constraints: [{ id: 'barrier' }] }] };
-  const flags = alerts => withHseGates(constraints, alerts, checklist).constraints.map(c => c.isHardGate);
+  const flags = alerts => withHseGates(constraints, alerts, checklist).map(c => c.isHardGate);
   assert.deepEqual(flags([{ lookaheadConstraintId: 'barrier', status: 'ACKNOWLEDGED' }]), [true, true, false]);
   assert.deepEqual(flags([{ constraintId: 'trade', status: 'OPEN' }]), [true, true, false]);
   assert.deepEqual(flags([{ constraintId: 'trade', status: 'RESOLVED' }, { status: 'OPEN' }]), [false, false, false]);
@@ -67,6 +67,8 @@ function setup() {
 test('linked sign-off rechecks current membership under the project lock and audits a stale role', async () => {
   const { restart, seen, audits, tx } = setup();
   tx.planningConstraint.findFirst = async () => ({ id: 'barrier' });
+  tx.planningConstraint.findMany = async () => [{ id: 'barrier', wbsCode: 'A-01' }];
+  tx.planningConstraint.updateManyAndReturn = async () => [];
   const hse = restart();
   const { id, folio } = await hse.publish(reporter, { ...body, constraintId: 'barrier' });
   const steps = [];

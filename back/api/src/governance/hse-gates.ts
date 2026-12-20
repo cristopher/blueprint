@@ -29,10 +29,9 @@ export function blocksTarget(block: ReturnType<typeof hseBlocks>[number], target
 
 export function withHseGates<T extends Constraint>(constraints: T[], alerts: Alert[], lookaheadPayload: unknown) {
   const blocks = hseBlocks(constraints, alerts, lookaheadPayload);
-  const gated = constraints.map(c => ({
+  return constraints.map(c => ({
     ...c, isHardGate: blocks.some(b => blocksTarget(b, { constraintId: c.id, wbsCode: c.wbsCode })),
   }));
-  return { blocks, constraints: gated };
 }
 
 // Acquire the project audit stream row before checking for hazards. Both a
@@ -95,7 +94,7 @@ export async function assertHseClear(tx: Transaction, user: AuthUserContext, pro
   const replace = ['PLAN_PUBLISH', 'LOOKAHEAD_PLAN_CREATED', 'LOOKAHEAD_PLAN_UPLOADED'].includes(operation);
   const active = await projectHseBlocks(tx, scope);
   if (!active.length) return;
-  // A previous upload can still point to a WBS that changed on reimport.
+  // A previous upload can point to the WBS that preceded a manual estimate.
   if (operation === 'WEEKLY_ACTION' && target.constraintId) {
     const current = await tx.planningConstraint.findFirst({
       where: { ...scope, id: target.constraintId }, select: { wbsCode: true },

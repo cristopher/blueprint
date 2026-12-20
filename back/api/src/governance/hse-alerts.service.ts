@@ -7,7 +7,8 @@ import { z } from 'zod';
 import type { AuthUserContext } from '../common/tenant-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { GovernanceService } from './governance.service';
-import { auditHseDenial, lockHse, requireHseSigner } from './hse-gates';
+import { auditHseDenial, lockHse, projectHseBlocks, requireHseSigner } from './hse-gates';
+import { closeCoveredDemands } from '../planning/supply-lifecycle';
 import { RealtimeEventsService } from './realtime-events.service';
 
 const field = (length: number) => z.string().trim().min(1).max(length);
@@ -189,6 +190,7 @@ export class HseAlertsService {
         throw new ForbiddenException('Tu rol no permite realizar esta acción.');
       }
       if (reason && current.status === 'OPEN') throw new ConflictException('Acusa recibo antes de resolver.');
+      const blocks = linked && reason ? await projectHseBlocks(tx, { tenantId, projectId }) : [];
       const now = new Date();
       const result = await tx.hseAlert.updateMany({
         where: { ...where, status: reason ? 'ACKNOWLEDGED' : 'OPEN' },
@@ -206,10 +208,12 @@ export class HseAlertsService {
         if (reason && updated.resolution !== reason) throw new ConflictException('Ya se resolvió con otro motivo.');
         return { alert: updated, changed: false };
       }
+      const covered = linked && reason ? await closeCoveredDemands(tx, { tenantId, projectId }, blocks, current.folio) : [];
       await this.governance.appendAuditEntry(tx, {
         tenantId, projectId, actorUserId: user.userId, actorEmail: user.email,
         folioPrefix: 'HSE', action: reason ? 'HSE_RESOLVED' : 'HSE_ACKNOWLEDGED',
-        payload: { id, folio: updated.folio, status: updated.status, reason: reason ?? null, at: now.toISOString() },
+        payload: { id, folio: updated.folio, status: updated.status, reason: reason ?? null, at: now.toISOString(),
+          ...(covered.length && { covered }) },
       });
       return { alert: updated, changed: true };
     }).catch(error => auditHseDenial(error, this.prisma, this.governance));

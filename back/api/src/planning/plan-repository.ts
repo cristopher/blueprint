@@ -6,7 +6,7 @@ import { LocalDateSchema } from '@destraba/shared/dist/planning/calendar';
 import { TaskSchema } from '@destraba/shared/dist/planning/contracts';
 import { schedule } from '@destraba/shared/dist/planning/cpm';
 import { GovernanceService } from '../governance/governance.service';
-import { activeHse, assertHseClear, auditHseDenial, withHseGates } from '../governance/hse-gates';
+import { activeHse, assertHseClear, auditHseDenial, hseBlocks, withHseGates } from '../governance/hse-gates';
 import { ProjectGuard } from '../auth/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
 import { validationMessages } from '../common/validation';
@@ -54,9 +54,8 @@ export class PlanRepository {
       const alerts = await activeHse(tx, ctx.tenantId, projectId);
       const lookahead = alerts.some(a => a.lookaheadConstraintId)
         ? await tx.lookaheadState.findFirst({ select: { payload: true } }) : null;
-      const { blocks, constraints: planningConstraints } = withHseGates(
-        await tx.planningConstraint.findMany(byDate), alerts, lookahead?.payload,
-      );
+      const planningConstraints = withHseGates(await tx.planningConstraint.findMany(byDate), alerts, lookahead?.payload);
+      const blocks = hseBlocks(planningConstraints, alerts, lookahead?.payload);
       const versions = [...new Set(planningConstraints
         .filter(c => c.status === 'OPEN' || c.status === 'CONFIRMED')
         .map(c => c.planVersion)
@@ -64,7 +63,26 @@ export class PlanRepository {
       const references = versions.length ? await tx.planVersion.findMany({
         where: { ...published, versionNumber: { in: versions } }, include,
       }) : [];
-      const actionItems = await tx.actionItem.findMany(byDate);
+      const tasks = await tx.actionItem.findMany(byDate);
+      // The signed material movement is the source of the guide and folio, even
+      // after it scrolls out of the 15 newest audit entries.
+      const movements = tasks.some(t => t.constraintId) ? await tx.auditLog.findMany({
+        where: { action: 'MATERIAL_RECEIVED', NOT: { payloadJson: { path: ['allocations'], equals: [] } } },
+        select: { folio: true, payloadJson: true, createdAt: true }, orderBy: { createdAt: 'asc' },
+      }) : [];
+      type Receipt = { folio: string | null; guide?: string; poNumber?: string; quantity: number; receivedAt: Date };
+      const receipts = new Map<string, Receipt[]>();
+      for (const movement of movements) {
+        const data = movement.payloadJson as { guide?: string; poNumber?: string;
+          allocations?: {constraintId: string; quantity: number}[] } | null;
+        for (const a of data?.allocations ?? []) {
+          const history = receipts.get(a.constraintId) ?? [];
+          history.push({ folio: movement.folio, guide: data?.guide, poNumber: data?.poNumber,
+            quantity: a.quantity, receivedAt: movement.createdAt });
+          receipts.set(a.constraintId, history);
+        }
+      }
+      const actionItems = tasks.map(t => ({ ...t, receipts: receipts.get(t.constraintId ?? '') ?? [] }));
       const decisions = await tx.planningDecision.findMany(byDate);
       return {
         ...project, canPublish: ctx.permissions.includes('plan.publish'),

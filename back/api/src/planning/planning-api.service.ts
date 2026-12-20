@@ -275,7 +275,7 @@ export class PlanningApiService {
       const claimed = await tx.planningConstraint.updateMany({
         where: { ...scope, id: constraintId, status: constraint.status, updatedAt: constraint.updatedAt, slipDays: constraint.slipDays },
         data: status === 'APPROVED'
-          ? { slipDays: remainingSlip, status: remainingSlip === 0 ? 'RESOLVED' : 'CONFIRMED' }
+          ? { slipDays: remainingSlip, status: 'CONFIRMED', ...(constraint.supplyState === 'PENDING' && { supplyState: 'AUTHORIZED' }) }
           : { updatedAt: new Date() },
       });
       if (claimed.count !== 1) throw stale();
@@ -294,7 +294,7 @@ export class PlanningApiService {
       });
       if (status === 'APPROVED') {
         await tx.actionItem.create({
-          data: { ...scope, decisionId: id, title, ownerRole: 'Adquisiciones',
+          data: { ...scope, constraintId, decisionId: id, title, ownerRole: 'Adquisiciones',
             dueDate: addDays(new Date().toISOString().slice(0, 10), 1), status: 'PENDING' },
         });
         await tx.decisionNotification.create({

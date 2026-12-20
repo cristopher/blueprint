@@ -136,3 +136,11 @@ test('published Chile dates survive same-day dependencies and propagate later de
   const invalid = { ...plan, tasks: plan.tasks.map(t => ({ ...t, sameDayPredecessors:['Z'] })) };
   assert.throws(() => projectScenario('p', invalid, invalid, [], []), /Predecesora del mismo día/);
 });
+
+test('weekly import never guesses delays from criticality and validates explicit time estimates', () => {
+  const read = delay => parseWeeklyPlan(Buffer.from('WBS,Partida,critical,atraso_dias\nB,Losa,true,'+delay),'plan.csv')[0];
+  assert.equal(read('').slipDays,undefined);
+  assert.equal(read('0').slipDays,0);
+  assert.equal(read('3').slipDays,3);
+  for(const delay of ['-1','3.4','400','dos']) assert.throws(()=>read(delay),{status:400});
+});
