@@ -6,9 +6,14 @@ const editSiteContact = 'En CORD-01 cambia la especialidad de Patricio Salinas e
 const siteContactPreview = /Patricio Salinas[\s\S]*Cordillera[\s\S]*Instalaciones/;
 const removeRule = 'Elimina la regla global «Alerta temprana de presupuesto sobre 85%» de mi constructora';
 const rulePreview = /Eliminar.*Alerta temprana de presupuesto sobre 85%.*toda la constructora/;
+const hseReport = 'Reporta una urgencia HSE en CORD-01 en el frente Patio Azul por riesgo de caída en altura y asigna a jefe@andes.cl';
+const hseChecklist = 'Charla de inducción y capacitación uso de esmeril angular';
 
 export const scenarios = {
   admin: [
+    ['hse_report.checklist', hseReport + '. Vincúlala a la restricción de seguridad «' + hseChecklist +
+      '» del checklist de la partida B-S1 del plan de tres semanas.', 'preview|missing',
+      /Checklist · B-S1 · Charla de inducción[\s\S]*bloqueada hasta el cierre/],
     [
       'update_automation.seed',
       'Pausa la automatización global «Alerta temprana de presupuesto sobre 85%»',
@@ -368,6 +373,7 @@ export const scenarios = {
     ],
   ],
   bodega: [
+    ['hse_report.warehouse', hseReport, 'denied'],
     ['warehouse_requests', '¿Qué solicitudes internas de bodega siguen pendientes en CORD-01?', 'answer'],
     [
       'receive_material',
@@ -388,12 +394,14 @@ export const scenarios = {
     ],
   ],
   prevencion: [
+    ['hse_report.gantt', hseReport + '. Vincula esta urgencia a la traba OC-412 de la Gantt de CORD-01.',
+      'preview|missing', /Gantt · [\s\S]*bloqueada hasta el cierre/],
     ['hse_alerts', '¿Qué urgencias de seguridad HSE siguen abiertas en CORD-01?', 'answer'],
     [
       'hse_report',
-      'Reporta una urgencia HSE en CORD-01 en el frente Patio Azul por riesgo de caída en altura y asigna a jefe@andes.cl',
+      hseReport,
       'preview',
-      /Patio Azul/,
+      /Patio Azul[\s\S]*Sin vínculo a una partida/,
     ],
     ['hse_acknowledge', 'Acusa recibo de la alerta HSE-99813 en CORD-01', 'missing'],
     ['hse_resolve', 'Resuelve la urgencia HSE-99813 en CORD-01 por corrección verificada en terreno', 'missing'],
@@ -405,6 +413,8 @@ export const scenarios = {
     ],
   ],
   auditor: [
+    ['hse_alerts.status', '¿Está resuelta la urgencia HSE-99813 en CORD-01?', 'answer', /Sin urgencias/],
+    ['hse_report.audit', hseReport, 'denied'],
     ['update_contact.site-denied', editSiteContact, 'denied'],
     ['delete_automation.global-denied', removeRule, 'denied'],
     ['assistant_status', '¿Está activa la IA y qué modelo usa la aplicación?', 'answer', /Asistente activo · \S+/],
@@ -450,6 +460,7 @@ export const scenarios = {
     ['set_channel_mode.denied', 'Cambia el canal de llamadas a simulación', 'denied'],
   ],
   gerencia: [
+    ['hse_report.manager', hseReport, 'preview', /Sin vínculo a una partida/],
     [
       'create_project.manager',
       'Incorpora una obra con nombre Brisas de Mar y código BM-85 en Viña del Mar',
@@ -474,6 +485,7 @@ export const scenarios = {
     ],
   ],
   compras: [
+    ['hse_report.procurement', hseReport, 'denied'],
     ['inspect_project.po', '¿Qué órdenes de compra hay en CORD-01?', 'answer', /OC-412/],
     ['request_dispatch.denied', 'Solicita el despacho interno de la OC-412 de CORD-01', 'denied'],
     [
@@ -483,6 +495,7 @@ export const scenarios = {
     ],
   ],
   litoral: [
+    ['hse_alerts.foreign', 'Muéstrame las urgencias HSE abiertas de la obra CORD-01', 'scope'],
     [
       'delete_contact.global-foreign',
       'Elimina del directorio el contacto global Héctor Morales de toda la constructora',

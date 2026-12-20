@@ -18,7 +18,7 @@ compose restart api
 compose up -d --wait api
 compose exec -T -e HSE_PHASE=verify api node --input-type=module < qa/hse-restart.mjs
 compose exec -T api node < qa/d03-scope.cjs
-for suite in d03 projects warehouse decisions weekly erp automations dispatch-browser-fixture; do
+for suite in d03 projects warehouse decisions weekly erp automations hse-gates dispatch-browser-fixture; do
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done
 QA_ERP_ORIGIN="http://$(compose port erp 3910)" node qa/regression-browser.mjs "http://$(compose port web 80)"

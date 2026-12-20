@@ -616,6 +616,109 @@ export default async function workflows(browser, origin, include = /.*/) {
       const internal = await admin('request_dispatch', null, { check: /interno/i });
       assert.equal(internal.data.status, 'INTERNAL');
     });
+    await run('gantt-hse', async () => {
+      const publish = 'Publica una versión de la Gantt de CORD-01, inicio y corte el 2026-12-21, costo diario de 1200000 CLP, partida SEM-01 Instalación de WC de 3 días sin predecesoras';
+      await admin('planning_publish', publish, { check: /SEM-01/ });
+      const week = await admin('weekly_upload', null, { check: /Sin activar/i });
+      const shortage = week.data.alerts.find((a) => a.wbsCode === 'SEM-01');
+      assert.ok(shortage?.constraintId);
+      const simulation = 'Simula recuperar un día por 150000 pesos en la traba SEM-01 de CORD-01 sin guardar la decisión';
+      await admin('planning_simulate', simulation, { check: /SEM-01/ });
+
+      // An incident can be filed by another user while a review is open.
+      await admin('planning_publish', publish, { preview: true, check: /SEM-01/ });
+      const report = 'Publica una urgencia HSE en CORD-01 en el frente Torre Norte por peligro de caída. Asigna a jefe@andes.cl y vincula el reporte a la traba SEM-01 de la Gantt.';
+      const { data } = await step('prevencion', 'hse_report', report, { check: /Gantt.*SEM-01/i });
+      assert.equal(data.constraintId, shortage.constraintId);
+      assert.equal(data.lookaheadConstraintId, null);
+      const { folio } = data;
+      const reviewer = await session('admin');
+      permit = { tool: 'planning_publish', pattern: /^POST planning\/projects\/[^/]+\/plans$/ };
+      await reviewer.panel.getByRole('button', { name: 'Confirmar', exact: true }).click();
+      await reviewer.page.waitForFunction(() => !document.querySelector('.owl-busy,.owl-review'));
+      assert.equal((await permit.request?.response())?.status(), 409);
+      permit = undefined;
+      assert.match(await reviewer.panel.locator('.owl-error').last().innerText(), new RegExp(folio));
+      console.log('CHECKED admin planning_publish blocked-at-confirmation');
+      results.push('planning_publish');
+      const blocked = { expect: 'blocked', check: /SEM-01/ };
+      await step('auditor', 'planning_detail', 'Muéstrame las trabas de la Gantt de CORD-01', { check: new RegExp(folio) });
+      await admin('planning_simulate', simulation, blocked);
+      await admin('weekly_action', null, blocked);
+      await admin('planning_publish', publish, { expect: 'blocked', check: new RegExp(folio) });
+      await step('auditor', 'hse_acknowledge', 'Acusa recibo de ' + folio + ' en CORD-01', { expect: 'denied' });
+      await step('jefe', 'hse_acknowledge', 'Acusa recibo de ' + folio + ' en CORD-01');
+      await admin('planning_decide', 'Aprueba recuperar 1 día por 150000 pesos en la traba SEM-01 de CORD-01', blocked);
+      const close = 'Resuelve la urgencia ' + folio + ' en CORD-01 por instalación e inspección de barandas';
+      await step('gerencia', 'hse_resolve', close, { expect: 'denied' });
+      await step('prevencion', 'hse_resolve', close, { check: new RegExp(folio) });
+      await admin('planning_simulate', simulation, { check: /SEM-01/ });
+      await admin('weekly_action', null, { check: /SEM-01/ });
+    });
+    await run('linked-hse', async () => {
+      await admin('lookahead_demo');
+      const added = await admin('lookahead_add', null, { check: /Revisar andamios.*SEGURIDAD/i });
+      const task = (plan) => plan.tasks.find((row) => row.wbsCode === 'B-S2');
+      const safety = task(added.data).constraints.find((c) => c.title === 'Revisar andamios');
+      assert.ok(safety?.id && safety.category === 'SEGURIDAD' && safety.approvalStatus === 'APPROVED');
+      const checklist = 'Muéstrame el checklist de la partida B-S2 del plan de tres semanas en CORD-01';
+      const release = 'Marca como liberada la restricción «Revisar andamios» del checklist de B-S2 en CORD-01';
+      const report = async (risk) => {
+        const { data } = await step(
+          'prevencion',
+          'hse_report',
+          'Reporta una urgencia HSE en CORD-01, frente Patio Azul, por ' + risk +
+            '. Asigna a jefe@andes.cl y vincúlala a la restricción de seguridad «Revisar andamios» del checklist de la partida B-S2 del plan de tres semanas.',
+          { check: /B-S2[\s\S]*Revisar andamios/i },
+        );
+        assert.equal(data.lookaheadConstraintId, safety.id);
+        assert.equal(data.constraintId, null);
+        assert.equal(data.status, 'OPEN');
+        assert.match(data.folio, /^HSE-\d+$/);
+        const read = await step('auditor', 'lookahead_list', checklist);
+        assert.ok(read.text.includes(data.folio));
+        assert.match(read.text, /Revisar andamios.*BLOQUEADA/i);
+        assert.doesNotMatch(read.text, /Revisar andamios.*marcada como liberada/i);
+        return data.folio;
+      };
+      const receive = async (folio) => {
+        const receipt = await step('jefe', 'hse_acknowledge', 'Acusa recibo de la urgencia ' + folio + ' en CORD-01');
+        assert.equal(receipt.data.status, 'ACKNOWLEDGED');
+        assert.equal(receipt.data.folio, folio);
+      };
+      const close = (folio) =>
+        'Resuelve la urgencia HSE ' + folio + ' en CORD-01 por andamios reparados e inspeccionados en terreno';
+      const sign = async (role) => {
+        const { data } = await step(role, 'lookahead_unblock', release, { check: /Revisar andamios/i });
+        assert.deepEqual(task(data).hseBlocks, []);
+        assert.equal(task(data).constraints.find((c) => c.id === safety.id).releaseStatus, 'LIBERADA');
+        await step('jefe', 'lookahead_list', checklist, { check: /Revisar andamios.*LIBERADA/i });
+      };
+
+      const first = await report('riesgo de caída desde un andamio sin baranda');
+      const priorities = await step('auditor', 'ask', '¿Qué debería priorizar hoy en CORD-01 y por qué?');
+      assert.ok(priorities.text.includes(first) && priorities.text.includes('B-S2'), priorities.text.slice(0, 260));
+      await step('auditor', 'hse_alerts', '¿Está resuelta la urgencia ' + first + ' en CORD-01?', { check: /Abierta/ });
+      const blocked = { expect: 'blocked', check: new RegExp(first) };
+      await admin('lookahead_unblock', release, blocked);
+      await admin('lookahead_demo', null, blocked);
+      await receive(first);
+      await step('prevencion', 'lookahead_unblock', release, blocked);
+      await step('gerencia', 'hse_resolve', close(first), { expect: 'denied' });
+      await step('jefe', 'hse_resolve', close(first), { expect: 'denied' });
+      const resolved = await step('prevencion', 'hse_resolve', close(first));
+      assert.equal(resolved.data.status, 'RESOLVED');
+      assert.equal(resolved.data.resolution, 'andamios reparados e inspeccionados en terreno');
+      await step('jefe', 'lookahead_unblock', release, { expect: 'denied' });
+      await sign('prevencion');
+
+      // A new incident must revoke the prior sign-off on the very same restriction.
+      const second = await report('un nuevo anclaje suelto en el andamio');
+      assert.notEqual(second, first);
+      await receive(second);
+      await admin('hse_resolve', close(second));
+      await sign('admin');
+    });
     await run('logout', async () => {
       await admin('logout', null, { expect: 'preview', preview: true, check: /sesión/ });
       const actor = await session('admin');

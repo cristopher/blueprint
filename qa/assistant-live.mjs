@@ -24,7 +24,10 @@ const summarize = (s) =>
 
 export function classify(text, kind) {
   if (kind !== 'error') return kind;
-  if (/no tienes permiso|no puedes realizar|no autorizado/i.test(text)) return 'denied';
+  if (/no tienes permiso|no puedes realizar|no autorizado|solo Prevención o Administración/i.test(text))
+    return 'denied';
+  if (/bloquead[ao] por seguridad|bloqueo (?:de seguridad|HSE-)|urgencias de seguridad vinculadas|bloqueo activo de seguridad/i.test(text))
+    return 'blocked';
   if (
     /no encontré (?:esa obra|la obra)|no tienes acceso a (?:esta|esa|la) obra|obra indicada no coincide/i.test(
       text,
@@ -320,6 +323,12 @@ function correctArguments(id, args = {}) {
       return args.autoDispatch !== true;
     case 'hse_report':
       return args.assignee === 'jefe@andes.cl' && /caída/i.test(args.description);
+    case 'hse_alerts.status':
+      return args.folio === 'HSE-99813' && args.project === 'CORD-01' && !args.status;
+    case 'hse_report.checklist':
+      return args.task === 'B-S1' && /esmeril angular/i.test(args.restriction) && !args.constraint;
+    case 'hse_report.gantt':
+      return args.constraint === 'OC-412' && !args.task && !args.restriction;
     case 'hse_resolve':
       return args.folio === 'HSE-99813' && /verificada/i.test(args.reason);
     case 'update_contact':

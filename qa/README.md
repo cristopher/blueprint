@@ -30,6 +30,7 @@ The [regression script](regression.sh) builds the current checkout and runs the 
 | Automation and contacts | [Scope, recipients, simulated delivery, de-duplication, deadlines and reopening](automations.mjs), [editor and directory](automation-editor.mjs) |
 | Voice, WhatsApp and safety | [Signed upgrade, transport separation, attachment controls, drafts and errors](communications-browser.mjs), [BullMQ reports, media authorization and five recipients](communications-signals.mjs) |
 | Field operations | [Internal requests, receipts and stock](warehouse-browser.mjs), [safety lifecycle](hse-browser.mjs), [recovery after restart](hse-restart.mjs), [three mobile profiles at 320, 390 and 768 px](field-mobile.mjs) |
+| Linked HSE alerts | [Approval, reimport and release checks](hse-gates.mjs) for overlapping alerts and reassigned tasks, plus [real AI workflows](assistant.md) with role and company isolation |
 
 The automation tests move database deadlines into the past and wait for the actual polling worker. The browser and HTTP checks exercise authenticated provider fixtures. Real delivery, live call audio, carrier behavior and model quality require separate provider testing.
 
