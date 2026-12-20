@@ -133,6 +133,21 @@ test('la autorización semanal confirma la cantidad actual, no el saldo históri
   assert.deepEqual(calls.at(-1).body, { action: 'approve', expectedShortageQty: 5 });
 });
 
+test('un bloqueo o cambio de saldo posterior a la vista previa invalida la autorización semanal', async t => {
+  const alert = { id: 'a', wbsCode: 'L-03', materialName: 'Acero', unit: 'kg', erpCheck: {},
+    shortageQty: 20, liveShortageQty: 5, resolutionStatus: 'PENDING_APPROVAL', isHardGate: false };
+  const calls = requests(t, ({method}) => method === 'GET'
+    ? [{ id: 'v1', planVersionNumber: 1, alerts: [alert] }] : { status: 'ok', detail: 'Autorizado' });
+  const prepareApproval = () => prepare('weekly_action', context(), { alert: 'L-03', action: 'approve' });
+  const first = await prepareApproval();
+  alert.liveShortageQty = 2;
+  await assert.rejects(first.execute(), /cambió/);
+  const second = await prepareApproval();
+  alert.isHardGate = true;
+  await assert.rejects(second.execute(), /seguridad/);
+  assert.ok(calls.every(call => call.method === 'GET'));
+});
+
 test('weekly import validates attachments, previews shortages, defaults to no automatic contact and blocks auditors', async t => {
   const calls = requests(t, ({url}) => url.endsWith('/review')
     ? [{ wbs: 'A', material: 'Acero', shortage: 5, unit: 'kg' }]
@@ -170,6 +185,9 @@ test('la estimación requiere una partida de la versión vigente, evidencia y co
   assert.deepEqual(calls.at(-1).body, {
     wbsCode: 'L-04', slipDays: 2, evidence: args.evidence, expectedUpdatedAt: detail.constraints[0].updatedAt,
   });
+  detail.hseBlockedWbs = ['L-04'];
+  await assert.rejects(prepare('planning_estimate', context(), args), /seguridad/);
+  detail.hseBlockedWbs = [];
   detail.constraints[0].isHardGate = true;
   await assert.rejects(prepare('planning_estimate', context(), args), /seguridad/);
 });

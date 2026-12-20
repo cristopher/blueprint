@@ -54,9 +54,11 @@ test('el asistente no inventa evidencias ni convierte una revisión semanal en p
   })).tool, 'clarify');
   assert.deepEqual(await plan('Completa la tarea SEM-04: Entrega firmada en bodega', 'planning_follow_up', args),
     { tool: 'planning_follow_up', args });
-  const review = await plan('Revisa el plan semanal sin publicar', 'weekly_upload', { autoDispatch: true });
-  assert.equal(review.args.previewOnly, true);
-  assert.equal(review.args.autoDispatch, false);
+  for (const message of ['Revisa el plan semanal sin publicar', 'Revisa el plan semanal adjunto']) {
+    const review = await plan(message, 'weekly_upload', { autoDispatch: true });
+    assert.equal(review.args.previewOnly, true);
+    assert.equal(review.args.autoDispatch, false);
+  }
 });
 
 test('a structured WhatsApp filter is accepted even if the provider did not double-encode it', async () => {

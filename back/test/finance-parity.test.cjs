@@ -150,7 +150,8 @@ test('el asistente distingue costo total, marginal, bloqueo HSE y falta de cálc
   assert.match(response.answer, /\$4\.350\.000 CLP/);
   assert.match(response.answer, /\$3\.600\.000 CLP/);
   assert.match(response.answer, /CPM v2/);
-  const detail = id => response.citations.find(c => c.path.endsWith('/' + id)).detail;
+  const detail = id => response.citations.find(c => c.path === '/trabas#traba-' + id)?.detail;
+  assert.ok(!response.citations.some(c => c.path.endsWith('/decisiones/steel')));
   assert.match(detail('steel'), /HSE/);
   assert.match(detail('steel'), /\$3\.600\.000 CLP/);
   assert.match(detail('paint'), /pendiente de cálculo/);

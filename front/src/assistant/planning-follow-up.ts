@@ -36,13 +36,15 @@ export const followUpTools: Tool[] = [
     const p = await api.planningProject(id);
     requirePermission(p.canPublish);
     const c = traba(p, a.constraint);
-    if (c.isHardGate || p.constraints.some(row => row.isHardGate && normalize(row.wbsCode) === normalize(a.wbsCode))) {
+    const destination = normalize(a.wbsCode);
+    if (c.isHardGate || p.hseBlockedWbs?.some(wbs => normalize(wbs) === destination) ||
+        p.constraints.some(row => row.isHardGate && normalize(row.wbsCode) === destination)) {
       throw new Error('La partida está bloqueada por seguridad.');
     }
     if (c.supplyState === 'RECEIVED' || p.decisions.some(d => d.constraintId === c.id && d.status === 'APPROVED')) {
       throw new Error('Ya se recibió el material o la traba ya tiene una decisión aprobada.');
     }
-    const target = p.current?.tasks.find(t => normalize(t.wbs) === normalize(a.wbsCode));
+    const target = p.current?.tasks.find(t => normalize(t.wbs) === destination);
     if (!p.current || !target) throw new Error('No encontré esa partida en la Gantt vigente.');
     const body = { wbsCode: target.wbs, slipDays: a.slipDays, evidence: a.evidence, expectedUpdatedAt: c.updatedAt };
     return {

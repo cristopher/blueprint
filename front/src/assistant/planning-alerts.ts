@@ -13,9 +13,21 @@ const weekly = {
   approve: 'Aprobar la gestión urgente y generar la tarea de Adquisiciones',
   dismiss: 'Descartar la alerta',
 };
+const shortageQty = (a: PreventiveAlert) => a.liveShortageQty ?? a.shortageQty;
+
+async function requireWeeklyClear(projectId: string, alert: PreventiveAlert) {
+  if (alert.isHardGate) throw new Error('Partida bloqueada por seguridad · ' + (alert.ganttWbs || alert.wbsCode));
+  if (alert.isHardGate === undefined && alert.constraintId) {
+    const plan = await api.planningProject(projectId);
+    const target = plan.constraints.find(c => c.id === alert.constraintId);
+    if (target?.isHardGate) throw new Error('Partida bloqueada por seguridad · ' + target.wbsCode);
+  }
+}
+
 function shortage(a: PreventiveAlert) {
-  return [a.wbsCode, a.taskName, a.materialName, 'faltan ' + (a.liveShortageQty ?? a.shortageQty) + ' ' + a.unit, a.erpCheck.poNumber,
-  a.isHardGate && 'Bloqueada por seguridad', supplyLabel(a.liveSupplyState) || a.resolutionStatus, a.notificationNote].filter(Boolean).join(' · ');
+  return [a.wbsCode, a.taskName, a.materialName, 'faltan ' + shortageQty(a) + ' ' + a.unit, a.erpCheck.poNumber,
+    a.isHardGate && 'Bloqueada por seguridad',
+    a.resolutionStatus === 'DISMISSED' ? 'Descartada' : supplyLabel(a.liveSupplyState) || a.resolutionStatus, a.notificationNote].filter(Boolean).join(' · ');
 }
 
 const urgency = z.object({ project, folio: ref.describe('Folio de seguridad, por ejemplo HSE-001') });
@@ -116,24 +128,22 @@ export const alertTools: Tool[] = [
     const alert = findOne(latest?.alerts ?? [], a.alert, item => [
       item.wbsCode, item.id, item.materialName, item.taskName, item.erpCheck.poNumber,
     ], 'alerta semanal');
-    if (resolve && alert.isHardGate) throw new Error('La partida está bloqueada por seguridad. Resuelve la urgencia antes de decidir.');
+    if (resolve) await requireWeeklyClear(p.id, alert);
     if (alert.resolutionStatus && alert.resolutionStatus !== 'PENDING_APPROVAL') throw new Error('Esta alerta ya fue gestionada.');
-    if (resolve && alert.isHardGate === undefined && alert.constraintId) {
-      const plan = await api.planningProject(p.id);
-      const target = plan.constraints.find(c => c.id === alert.constraintId);
-      if (target?.isHardGate) throw new Error('Partida bloqueada por seguridad · ' + target.wbsCode);
-    }
     const transport = !resolve ? await channel(a.action.startsWith('call')) : undefined;
     const text = [p.name + ' · plan semanal v' + latest.planVersionNumber, shortage(alert), weekly[a.action],
     transport && transport.label + ' al contacto vigente de la obra.'].filter(Boolean).join('\n');
     return {
       text, animation: 'inspect', execute: async () => {
         const [current] = await api.listWeeklyAlerts(p.id);
-        if (latest.id !== current?.id || !current.alerts.some(i => i.id === alert.id && i.resolutionStatus === alert.resolutionStatus)) {
+        const fresh = current?.alerts.find(i => i.id === alert.id);
+        if (latest.id !== current?.id || !fresh || fresh.resolutionStatus !== alert.resolutionStatus ||
+            shortageQty(fresh) !== shortageQty(alert)) {
           throw new Error('La alerta cambió. Consulta el plan semanal más reciente.');
         }
+        if (resolve) await requireWeeklyClear(p.id, fresh);
         await transport?.verify();
-        const log = await api.executeWeeklyAlertAction(alert.id, a.action, alert.liveShortageQty ?? alert.shortageQty);
+        const log = await api.executeWeeklyAlertAction(alert.id, a.action, shortageQty(alert));
         return {
           text: [log.detail, log.replyText].filter(Boolean).join('\n'), path,
           animation: log.status === 'error' ? 'error' : log.status === 'pending' ? 'wait' : 'success'

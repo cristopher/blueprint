@@ -208,10 +208,10 @@ export class AiService {
         });
       }
       // Keep measured impacts visible even while HSE blocks recovery.
-      for (const c of open.filter(c => !c.isHardGate || impacts.has(c.id)).slice(0, 2)) {
+      for (const c of open.filter(c => c.supplyState !== 'RECEIVED').slice(0, 2)) {
         citations.push({
           label: `Traba · ${c.wbsCode} (${p.code})`,
-          path: `/obras/${p.id}/decisiones/${c.id}`,
+          path: c.isHardGate || impacts.get(c.id)?.amountClp == null ? '/trabas#traba-' + c.id : `/obras/${p.id}/decisiones/${c.id}`,
           section: 'decisions',
           detail: impactDetail(projection, c) + ' · ' + (c.erpPoNumber || c.materialName || c.cause.slice(0, 50)),
         });

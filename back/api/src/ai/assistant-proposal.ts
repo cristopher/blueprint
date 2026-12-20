@@ -134,6 +134,7 @@ export function refineProposal(tool: string, args: Record<string, unknown>, mess
     }
   }
   if (tool === 'weekly_upload' && (args.previewOnly === true ||
+      /^(?:por favor[,\s]+)?revisa\b/.test(text) ||
       /\b(?:sin publicar|sin subir|sin importar|sin guardar|solo revisa\w*|previsualiza\w*)\b/.test(text))) {
     args.previewOnly = true;
     args.autoDispatch = false;
