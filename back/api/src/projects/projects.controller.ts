@@ -125,4 +125,14 @@ export class ProjectsController {
   ) {
     return this.projectsService.deleteBuilding(user, id, buildingId, query);
   }
+
+  @Delete(':id')
+  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
+  deleteProject(
+    @CurrentUser() user: AuthUserContext,
+    @Param('id') id: string,
+    @Query() query: unknown,
+  ) {
+    return this.projectsService.deleteProject(user, id, query);
+  }
 }

@@ -230,6 +230,21 @@ export class ProjectsService {
     });
   }
 
+  async deleteProject(ctx: AuthUserContext, projectId: string, query: unknown = {}) {
+    const parsed = RevisionSchema.safeParse(query);
+    if (!parsed.success) throw validationError(parsed.error);
+    return this.prisma.$transaction(async tx => {
+      const project = await lockProject(tx, ctx, projectId);
+      checkRevision(project.updatedAt, parsed.data.expectedUpdatedAt);
+      const updated = await tx.project.update({
+        where: { tenantId_id: { tenantId: ctx.tenantId, id: projectId } },
+        data: { status: 'DELETED', updatedAt: nextRevision(project.updatedAt) },
+      });
+      await this.audit(tx, ctx, projectId, 'PROJECT_DELETED', { code: project.code, name: project.name });
+      return { ok: true, id: projectId, status: updated.status };
+    });
+  }
+
   async receiveMaterial(ctx: AuthUserContext, projectId: string, input: unknown) {
     const permissions = requireWarehouse(ctx, projectId, 'receive');
     const parsed = MaterialReceiptSchema.safeParse(input);

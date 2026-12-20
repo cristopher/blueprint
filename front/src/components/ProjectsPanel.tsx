@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { DAY_LABELS, formatQuantity, ProjectEditor, workingShift, type Editor } from './ProjectEditor';
 import { InternalDispatches } from './InternalDispatches';
-import { formatClp, type AuthUser, type ProjectItem } from '../lib/api';
+import { api, formatClp, type AuthUser, type ProjectItem } from '../lib/api';
 
 interface ProjectsPanelProps {
   projectSlot: HTMLElement | null;
@@ -227,6 +227,18 @@ export function ProjectsPanel({ projectSlot, user, projects, onRefresh }: Projec
     }
   }
 
+  async function handleDeleteProject(project: ProjectItem) {
+    if (!window.confirm(`¿Eliminar la obra "${project.name}" (${project.code})?\n\nSe ocultará del portafolio. Esta acción no se puede deshacer desde la pantalla.`)) return;
+    try {
+      await api.deleteProject(project.id, project.updatedAt);
+      if (editor?.project?.id === project.id) { dirty.current = false; setEditor(null); }
+      await onRefresh();
+      setFeedback({ message: `Obra "${project.name}" eliminada.`, projectId: project.id, kind: 'project' });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'No se pudo eliminar la obra.');
+    }
+  }
+
   const creating = editor?.kind === 'project' && !editor.project;
   const current = editor && currentEditor(editor, projects);
   const form = editor &&
@@ -310,16 +322,28 @@ export function ProjectsPanel({ projectSlot, user, projects, onRefresh }: Projec
                       {project.location || 'Ubicación por definir'}
                     </span>
                     {canManage && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className="dx-icon"
-                        title="Editar obra"
-                        aria-label="Editar obra"
-                        onClick={() => open({ kind: 'project', project })}
-                      >
-                        <Pencil size={16} />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="dx-icon"
+                          title="Editar obra"
+                          aria-label="Editar obra"
+                          onClick={() => open({ kind: 'project', project })}
+                        >
+                          <Pencil size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="dx-icon"
+                          title="Eliminar obra"
+                          aria-label={`Eliminar obra ${project.name}`}
+                          onClick={() => void handleDeleteProject(project)}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </>
                     )}
                   </div>
                   <ProjectShortcuts project={project} />

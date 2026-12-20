@@ -459,6 +459,10 @@ export const api = {
     const query = expectedUpdatedAt ? '?expectedUpdatedAt=' + encodeURIComponent(expectedUpdatedAt) : '';
     return request(`/projects/${projectId}/buildings/${buildingId}${query}`, { method: 'DELETE' });
   },
+  deleteProject: (projectId: string, expectedUpdatedAt?: string) => {
+    const query = expectedUpdatedAt ? '?expectedUpdatedAt=' + encodeURIComponent(expectedUpdatedAt) : '';
+    return request(`/projects/${projectId}${query}`, { method: 'DELETE' });
+  },
   addBuilding: (projectId: string, payload: BuildingInput) =>
     request('/projects/' + projectId + '/buildings', { method: 'POST', body: JSON.stringify(payload) }),
   receiveMaterial: (projectId: string, payload: MaterialReceipt, idempotencyKey?: string) =>
