@@ -658,7 +658,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   async sendMessage(
     ctx: AuthUserContext,
     input: unknown,
-    opts?: { skipOperationalSignals?: boolean; forceSim?: boolean; dispatchJobId?: string; dispatchSessionId?: string },
+    opts?: { skipOperationalSignals?: boolean; forceSim?: boolean; simulationId?: string; dispatchJobId?: string; dispatchSessionId?: string },
   ) {
     if (!this.canSend(ctx)) throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
     const transportMode = this.modes.forRequest(ctx.tenantId, input, opts?.forceSim);
@@ -679,7 +679,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
 
     // Channel-agnostic LLM Role Simulator transport (saves identical SiteEvent inbound reply)
     if (transportMode === 'sim') {
-      const simJobId = `sim_out_${randomUUID()}`;
+      const simJobId = `sim_out_${opts?.simulationId ?? randomUUID()}`;
       const simReply = this.roleSimulator
         ? await this.roleSimulator.simulateWhatsappReply({
             tenantId: ctx.tenantId,
@@ -698,6 +698,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       const inIsHse = detectHseCritical(simReply.replyText);
 
       await this.prisma.siteEvent.createMany({
+        skipDuplicates: !!opts?.simulationId,
         data: [{
           tenantId: ctx.tenantId,
           projectId: projectId ?? null,
@@ -713,7 +714,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           tenantId: ctx.tenantId,
           projectId: projectId ?? null,
           channel: EventChannel.WHATSAPP_DM,
-          externalId: `sim_in_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          externalId: opts?.simulationId ? `sim_in_${opts.simulationId}` : `sim_in_${Date.now()}_${randomUUID().slice(0, 6)}`,
           senderRef: to,
           senderName: simReply.senderName,
           rawText: simReply.replyText,

@@ -1,3 +1,4 @@
+import { DecisionOutbox } from './decision-outbox';
 import { Module } from '@nestjs/common';
 import { AiModule } from '../ai/ai.module';
 import { ProjectGuard } from '../auth/project.guard';
@@ -16,6 +17,7 @@ import { WeeklyPlanningService } from './weekly-planning.service';
   imports: [AiModule, ErpModule, VoiceModule, WhatsappModule],
   controllers: [WeeklyPlanningController, PlanningApiController, LookaheadController],
   providers: [
+    DecisionOutbox,
     PlanRepository,
     ProjectGuard,
     WeeklyPlanningService,

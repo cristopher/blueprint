@@ -8,7 +8,6 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import {
   budgetBalanceClp,
@@ -17,7 +16,7 @@ import {
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { GovernanceService } from '../governance/governance.service';
-import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
+import { DecisionOutbox } from './decision-outbox';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -60,7 +59,7 @@ export class PlanningApiService {
     private readonly prisma: PrismaService,
     private readonly plans: PlanRepository,
     private readonly governance: GovernanceService,
-    @Optional() private readonly notificationDispatcher?: NotificationDispatcherService,
+    private readonly outbox: DecisionOutbox,
   ) {}
 
   private async loadAndComputeProject(
@@ -265,9 +264,7 @@ export class PlanningApiService {
       if ((expectedRevision && current !== expectedRevision) ||
           current !== revision(project.current?.version, project.planningConstraints, project.planningDecisions)) throw stale();
 
-      if (status === 'APPROVED') {
-        await assertHseClear(tx, ctx, projectId, 'DECISION', { constraintId, wbsCode: constraint.wbsCode });
-      }
+      if (status === 'APPROVED') await assertHseClear(tx, ctx, projectId, 'DECISION', { constraintId, wbsCode: constraint.wbsCode });
       const simulated = this.computeProject(project, { constraintId, costClp, recoverDays });
       if (!simulated.scenario) throw new BadRequestException('La obra no tiene una planificación base publicada.');
       const projectedBenefitClp = simulated.scenario.projectedBenefitClp ?? '0';
@@ -300,24 +297,14 @@ export class PlanningApiService {
           data: { ...scope, decisionId: id, title, ownerRole: 'Adquisiciones',
             dueDate: addDays(new Date().toISOString().slice(0, 10), 1), status: 'PENDING' },
         });
+        await tx.decisionNotification.create({
+          data: { ...scope, decisionId: id, ...this.outbox.modes(tenantId) },
+        });
       }
-      return { receipt, created: true, title };
+      return { receipt, created: true };
     }).catch(error => auditHseDenial(error, this.prisma, this.governance));
 
-    if (result.created && status === 'APPROVED') {
-      const { title, receipt: { folio: savedFolio } } = result;
-      void this.notificationDispatcher
-        ?.dispatch({
-          ctx,
-          tenantId: ctx.tenantId,
-          projectId,
-          projectName: project.name,
-          eventType: 'DECISION_APPROVED',
-          whatsappMessage: `✅ *Decisión Aprobada · ${savedFolio}*\nObra: ${project.name}\nMedida: ${title}\nCosto autorizado: $${Number(parsed.data.costClp).toLocaleString('es-CL')} CLP · Recupera ${parsed.data.recoverDays} día(s).`,
-          voiceObjective: `Informar que jefatura aprobó la decisión ${savedFolio} en ${project.name}: ${title}, recuperando ${parsed.data.recoverDays} días.`,
-        })
-        .catch(() => undefined);
-    }
+    if (result.created && status === 'APPROVED') this.outbox.wake();
 
     return { ...await this.getProjectDetail(ctx, projectId), receipt: result.receipt };
   }
