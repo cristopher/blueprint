@@ -12,6 +12,7 @@ sh qa/d03-upgrade.sh
 FROM_MAIN=1 sh qa/d03-upgrade.sh
 sh qa/dispatch-upgrade.sh
 FROM_0008=1 sh qa/dispatch-upgrade.sh
+FROM_0015=1 sh qa/dispatch-upgrade.sh
 sh qa/regression.sh
 sh qa/preproduction.sh
 ```
@@ -25,12 +26,14 @@ The [regression script](regression.sh) builds the current checkout and runs the 
 | Project editor and inventory | [Concurrent edits, receipt retries, reservations and archived projects](projects.mjs), [delayed responses](workspace-browser.mjs), [repeated demo seed](projects-seed.mjs) |
 | Dispatch | [Supplier matching, stale confirmations, retries and concurrent requests](dispatch.mjs), [internal, simulated and provider flows](dispatch-browser.mjs), [upgrade from 0007](dispatch-upgrade.sh) |
 | Decisions and audit | [Two concurrent reviewers, stale proposals, retry keys, AI costs and signed entries](decisions.mjs), [server-backed approval and rejection](d04.mjs) |
+| Delivery lifecycle | [Receipts, OC balance, split allocations, evidence and role checks](lifecycle.mjs), [CPM parity across tools](finance-parity.mjs) |
+| Persistent history | [Concurrent replicas, 32 uploads, 52 calls, legacy JSON and a pending decision notice after restart](history-restart.mjs) |
 | Weekly imports | [Inventory, dates, permissions and notification policy](weekly.mjs), [CSV, XLSX and project switching](weekly-browser.mjs) |
 | Construction ERP | [Read-only order and stock preview, building-scoped WC creation](erp.mjs), [two browser apps and reload](erp-browser.mjs) |
 | Automation and contacts | [Scope, recipients, simulated delivery, de-duplication, deadlines and reopening](automations.mjs), [editor and directory](automation-editor.mjs) |
 | Voice, WhatsApp and safety | [Signed upgrade, transport separation, attachment controls, drafts and errors](communications-browser.mjs), [BullMQ reports, media authorization and five recipients](communications-signals.mjs) |
 | Field operations | [Internal requests, receipts and stock](warehouse-browser.mjs), [safety lifecycle](hse-browser.mjs), [recovery after restart](hse-restart.mjs), [three mobile profiles at 320, 390 and 768 px](field-mobile.mjs) |
-| Linked HSE alerts | [Approval, reimport and release checks](hse-gates.mjs) for overlapping alerts and reassigned tasks, plus [real AI workflows](assistant.md) with role and company isolation |
+| Safety gates | [Blocking and signed release](hse-gates.mjs) across Lookahead, Gantt, weekly decisions, [receipts and verification](hse-follow-up.mjs), including simultaneous hazards on a single activity and a reassigned WBS, plus [real AI workflows](assistant.md) with role and company isolation |
 
 The automation tests move database deadlines into the past and wait for the actual polling worker. The browser and HTTP checks exercise authenticated provider fixtures. Real delivery, live call audio, carrier behavior and model quality require separate provider testing.
 
@@ -139,7 +142,7 @@ La [prueba de ERP](erp-browser.mjs) mide la navegación automatizada desde Obras
 
 ## Actualización desde la revisión 0008
 
-- `FROM_0008=1 sh qa/dispatch-upgrade.sh` crea el esquema 0008 con una obra y dos órdenes ficticias. Restaura un archivo de `pg_dump` en otra base, ejecuta dos veces las migraciones hasta 0012 y verifica las columnas y saldos. Requiere Docker. La prueba usa PostgreSQL 16 y datos sintéticos.
+- `FROM_0008=1 sh qa/dispatch-upgrade.sh` crea el esquema 0008 con una obra y dos órdenes ficticias. Restaura un archivo de `pg_dump` en otra base, ejecuta dos veces todas las migraciones del repositorio y verifica las columnas y saldos. Requiere Docker. La prueba usa PostgreSQL 16 y datos sintéticos.
 - Para ensayar con datos anonimizados, usar `sh qa/anonymous-upgrade.sh /ruta/privada/postgres.dump` con un respaldo confiable de 0008 en formato `pg_dump -Fc`, guardado fuera del repositorio. La [prueba](anonymous-upgrade.sh) restaura en PostgreSQL 18 sin red externa, verifica las ocho migraciones y [proyecta diez tablas](anonymize-0008.sql) a una segunda base en memoria. Descarta la primera antes de ejecutar la imagen de API. Compara recuentos y filas de inventario, órdenes, planes y tareas después de cada una de dos ejecuciones. El respaldo original permanece en su ubicación privada.
 - `sh qa/railway-contexts.sh HEAD` imprime el directorio temporal con los contextos Docker de `api`, `worker-wa` y `web`. Extrae una revisión de Git, sin incluir la configuración local. El contexto web incluye el paquete compartido que Docker Compose suministra por separado. Solo se debe construir o enviar el subdirectorio de cada servicio. El script no publica cambios.
 - Antes de migrar, comprobar las sumas de los archivos SQL y restaurar un respaldo reciente de producción en una base aislada de la misma versión. Conservar también los planes y la biblioteca de Lookahead, la bitácora de voz y los adjuntos fuera del sistema de archivos efímero. La API lee el fichero anterior de Lookahead al iniciar si se monta en la ruta configurada. Evita sobrescribir un plan ya migrado.
