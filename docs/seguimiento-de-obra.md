@@ -7,7 +7,7 @@ La pregunta de jefatura es qué sigue en riesgo y quién debe actuar. En **Traba
 | Hecho | Efecto en la obra | Quién lo registra |
 | --- | --- | --- |
 | Revisión del Excel o CSV | Consulta las existencias sin publicar ni iniciar gestiones. Si falta la demanda, la unidad o la coincidencia de catálogo, identifica la partida sin verificar. | Usuario con escritura en la obra |
-| Publicación semanal | Guarda la versión y conserva la Gantt publicada. Una carga repetida actualiza el caso activo de la misma obra, fuente, WBS semanal, material, inicio, frente y turno. | Usuario con escritura en la obra |
+| Publicación semanal | Guarda la versión y conserva la Gantt publicada. Una carga repetida actualiza el caso activo de la misma obra, fuente, WBS semanal, material, inicio, frente y turno. Si el catálogo identifica el mismo SKU, alternar entre el nombre y el código conserva el caso. | Usuario con escritura en la obra |
 | Autorización de despacho | Confirma el faltante y crea una tarea de Adquisiciones. Mantiene las cantidades y el riesgo. | Administración de obra |
 | Decisión económica aprobada | Registra el costo y la recuperación prevista, con folio y tarea. Incluso si recupera todos los días, se debe verificar la ejecución. | Administración de obra |
 | Compromiso | Guarda el respaldo del proveedor y la fecha prometida. El material sigue pendiente. | Adquisiciones o administración de obra |
