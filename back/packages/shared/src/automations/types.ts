@@ -70,12 +70,13 @@ export interface SiteWorkingItem {
   projectId: string;
   projectName: string;
   wbsCode?: string;
+  constraintId?: string;
   title: string;
   subtitle: string;
   category4m?: Category4M;
-  amountClp: number;
-  slipDays: number;
-  isCriticalPath: boolean;
+  amountClp: string | number | null;
+  slipDays: number | null;
+  isCriticalPath: boolean | null;
   isHseCritical: boolean;
   shortageQty: number;
   unit?: string;

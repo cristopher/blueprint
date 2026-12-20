@@ -328,16 +328,16 @@ function StepTraceTray({ trace }: { trace?: StepExecutionTraceItem }) {
           {trace.sampleItems.map((item) => (
             <div
               key={item.id}
-              className="px-3.5 py-2.5 flex items-center justify-between gap-4"
+              className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1"
             >
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1 basis-52">
                 <div className="text-[13px] font-semibold text-[#17191C] truncate">
                   {item.title}
                 </div>
-                <div className="text-[12px] text-[#6B7280] truncate mt-0.5">{item.subtitle}</div>
+                <div className="text-[12px] text-[#6B7280] break-words mt-0.5">{item.subtitle}</div>
               </div>
               {item.badge && (
-                <div className="font-numeric text-[13px] font-semibold text-[#17191C] whitespace-nowrap shrink-0">
+                <div className="font-numeric text-[13px] font-semibold text-[#17191C] min-w-0 break-all">
                   {item.badge}
                 </div>
               )}
@@ -943,8 +943,8 @@ export function AutomationsPanel({
                     min={tok.min}
                     max={tok.max}
                     step={tok.step || 1}
-                    value={numVal}
-                    onChange={(e) => onChangeParam(tok.key, Number(e.target.value))}
+                    value={isMoney ? String(rawVal) : numVal}
+                    onChange={(e) => onChangeParam(tok.key, isMoney ? e.target.value : Number(e.target.value))}
                     className={`${isMoney ? 'w-24' : 'w-12'} bg-transparent text-center focus:outline-none`}
                   />
                   {displaySuffix && (

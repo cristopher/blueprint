@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sessionAllowed } from '../auth/demo-session';
-import { snapshot } from '@destraba/database';
-import { toPlan } from '../planning/projection';
+import { impactDetail, projectionInclude, siteProjection } from '../planning/site-projection';
 import {
   BadRequestException,
   ConflictException,
@@ -32,7 +31,6 @@ import {
   TEMPLATE_VARIABLES_HELP,
   evaluateAutomationPipeline,
   interpolateTemplate,
-  schedule,
   type AutomationActionStep,
   type AutomationConditionStep,
   type AutomationRuleDefinition,
@@ -84,6 +82,14 @@ const ConditionSchema = z.object({
     'IS_HSE_CRITICAL',
   ]),
   params: z.record(z.unknown()).default({}),
+}).superRefine(({ type, params }, ctx) => {
+  if (type !== 'MIN_FINANCIAL_IMPACT_CLP') return;
+  const amount = params.minAmountClp ?? 0;
+  if (!(typeof amount === 'string' && /^\d+$/.test(amount)) &&
+      !(typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['params', 'minAmountClp'],
+      message: 'Ingresa pesos enteros no negativos. Envía montos grandes como texto sin separadores.' });
+  }
 });
 
 const MissionParamsSchema = z.object({
@@ -538,24 +544,10 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       },
       include: {
         budgetAccounts: true,
-        resources: {
-          include: {
-            stocks: true,
-            purchaseOrders: { where: { status: 'OPEN' } },
-          },
-        },
+        ...projectionInclude,
         purchaseOrders: {
           where: { status: 'OPEN' },
           include: { resource: true },
-        },
-        planVersions: {
-          where: { kind: { in: ['BASE', 'REVISION'] } },
-          orderBy: { versionNumber: 'desc' },
-          include: { tasks: { orderBy: { wbsCode: 'asc' } } },
-        },
-        planningConstraints: {
-          where: { status: { in: ['OPEN', 'CONFIRMED'] } },
-          orderBy: { createdAt: 'desc' },
         },
         actionItems: {
           where: { status: 'PENDING' },
@@ -583,34 +575,41 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     const nowMs = Date.now();
 
     for (const proj of projects) {
-      const baseVer = proj.planVersions.find((v) => v.tasks.length > 0);
-      const criticalWbs = new Set<string>();
-      let defaultCriticalTaskLabel = 'Partida crítica de obra';
+      const projection = siteProjection(proj);
+      const constraints = projection.open.filter(c => c.supplyState !== 'RECEIVED' && c.supplyState !== 'VERIFIED');
+      const financials = (c?: typeof constraints[number]) => {
+        const impact = c && projection.impacts.get(c.id);
+        const amountClp = impact?.amountClp ?? null;
+        return {
+          fields: {
+            constraintId: c?.id,
+            amountClp,
+            slipDays: impact?.delayDays ?? null,
+            isCriticalPath: impact?.isCriticalPath ?? null,
+          },
+          vars: {
+            dias_atraso: impact?.delayDays ?? 'por confirmar',
+            monto_riesgo: amountClp == null ? 'por confirmar' : '$' + BigInt(amountClp).toLocaleString('es-CL'),
+            partida: c ? c.wbsCode + ' · ' + c.taskName : 'sin vínculo único con una partida',
+          },
+          detail: c ? impactDetail(projection, c) : 'Sin impacto CPM atribuible',
+        };
+      };
+      const lateDays = (date: Date | null) =>
+        date ? Math.max(0, Math.floor((nowMs - date.getTime()) / 86_400_000)) : 0;
 
-      if (baseVer && baseVer.tasks.length > 0) {
-        try {
-          const plan = snapshot(baseVer);
-          if (!plan) throw new Error('Plan sin fecha de inicio.');
-          const cpm = schedule(toPlan(proj.id, plan));
-          for (const w of cpm.criticalWbs) criticalWbs.add(w);
-          const firstCrit = baseVer.tasks.find((t) => criticalWbs.has(t.wbsCode)) || baseVer.tasks[0];
-          if (firstCrit) {
-            defaultCriticalTaskLabel = `${firstCrit.wbsCode} · ${firstCrit.name}`;
-          }
-        } catch {
-          // Ignore malformed graph on working item projection
-        }
-      }
-
-      // 1) Open Purchase Orders + Stock Shortages
+      // A purchase balance alone establishes neither a weekly shortage nor
+      // its impact. Only attribute CPM to an unambiguous material and order.
       for (const po of proj.purchaseOrders) {
         if (po.remainingQty <= 0) continue;
 
-        const delayDays = po.promisedDate
-          ? Math.max(0, Math.floor((nowMs - po.promisedDate.getTime()) / 86_400_000))
-          : !po.dispatchRequested
-            ? Math.max(1, Math.floor((nowMs - po.createdAt.getTime()) / 86_400_000) || 2)
-            : 0;
+        const delayDays = lateDays(po.promisedDate);
+        const linked = constraints.filter(c => {
+          const sku = c.supplySku ?? c.erpSku;
+          return c.erpPoNumber === po.poNumber && (sku ? sku === po.resource.sku : c.materialName === po.resource.name);
+        });
+        const constraint = linked.length === 1 ? linked[0] : undefined;
+        const impact = financials(constraint);
 
         const contact = await this.contactsService.resolveBestExternalContact({
           tenantId: params.tenantId,
@@ -620,23 +619,19 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           contactType: 'SUPPLIER',
         });
 
-        const estSlip = !po.dispatchRequested || delayDays > 0 ? Math.max(2, delayDays) : 0;
-        const estAmount = estSlip * proj.siteFixedDailyClp;
-
         items.push({
           id: `po_${po.id}`,
           entityType: 'PURCHASE_ORDER',
           entityId: po.id,
+          wbsCode: constraint?.wbsCode,
           projectId: proj.id,
           projectName: proj.name,
           title: `${po.poNumber} · ${po.resource.name}`,
-          subtitle: `${po.supplierName} · Saldo ${po.remainingQty.toLocaleString('es-CL')} ${po.resource.unit} (${po.dispatchRequested ? 'despacho pedido' : 'sin despacho solicitado'})`,
+          subtitle: `${po.supplierName} · Saldo ${po.remainingQty.toLocaleString('es-CL')} ${po.resource.unit} (${po.dispatchRequested ? 'despacho pedido' : 'sin despacho solicitado'}) · ${impact.detail}`,
           category4m: 'MATERIALES',
-          amountClp: estAmount,
-          slipDays: estSlip,
-          isCriticalPath: true,
+          ...impact.fields,
           isHseCritical: false,
-          shortageQty: po.remainingQty,
+          shortageQty: constraint?.shortageQty ?? 0,
           unit: po.resource.unit,
           materialName: po.resource.name,
           poNumber: po.poNumber,
@@ -655,63 +650,17 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: `${po.remainingQty.toLocaleString('es-CL')} ${po.resource.unit}`,
             oc: po.poNumber,
             proveedor: contact?.company || po.supplierName,
-            dias_atraso: estSlip,
-            partida: defaultCriticalTaskLabel,
-            monto_riesgo: `$${estAmount.toLocaleString('es-CL')}`,
+            ...impact.vars,
           },
         });
-
-        // Also surface stock gap when warehouse on-hand/available is below ordered requirement
-        const matchingRes = proj.resources.find((r) => r.id === po.resourceId);
-        const available = matchingRes
-          ? matchingRes.stocks.reduce((acc, s) => acc + s.availableQty, 0)
-          : 0;
-        if (available < po.orderedQty && !po.dispatchRequested) {
-          const gap = Number((po.orderedQty - available).toFixed(2));
-          items.push({
-            id: `shortage_po_${po.id}`,
-            entityType: 'STOCK_SHORTAGE',
-            entityId: po.id,
-            projectId: proj.id,
-            projectName: proj.name,
-            title: `Faltante en bodega: ${po.resource.name}`,
-            subtitle: `Disponible ${available} ${po.resource.unit} de ${po.orderedQty} requeridos · ${po.poNumber} sin despacho`,
-            category4m: 'MATERIALES',
-            amountClp: estAmount,
-            slipDays: estSlip,
-            isCriticalPath: true,
-            isHseCritical: false,
-            shortageQty: gap,
-            unit: po.resource.unit,
-            materialName: po.resource.name,
-            poNumber: po.poNumber,
-            supplierName: po.supplierName,
-            poDispatchRequested: po.dispatchRequested,
-            poDelayDays: delayDays,
-            overdueHours: delayDays * 24,
-            budgetUsagePct: 0,
-            matchedContactId: contact?.id,
-            matchedContactName: contact ? `${contact.name} (${contact.company || 'Proveedor'})` : po.supplierName,
-            matchedContactPhone: contact?.phone || undefined,
-            matchedContactEmail: contact?.email || undefined,
-            vars: {
-              obra: proj.name,
-              material: po.resource.name,
-              faltante: `${gap.toLocaleString('es-CL')} ${po.resource.unit}`,
-              oc: po.poNumber,
-              proveedor: contact?.company || po.supplierName,
-              dias_atraso: estSlip,
-              partida: defaultCriticalTaskLabel,
-              monto_riesgo: `$${estAmount.toLocaleString('es-CL')}`,
-            },
-          });
-        }
       }
 
-      // 2) Open Planning Constraints
-      for (const c of proj.planningConstraints) {
-        const isCrit = criticalWbs.size === 0 ? true : criticalWbs.has(c.wbsCode);
-        const riskClp = Math.max(1, c.slipDays) * proj.siteFixedDailyClp;
+      // Open planning constraints include the actual weekly supply gaps.
+      for (const c of constraints) {
+        const impact = financials(c);
+        const sku = c.supplySku ?? c.erpSku;
+        const po = proj.purchaseOrders.find(row => row.poNumber === c.erpPoNumber &&
+          (sku ? row.resource.sku === sku : c.materialName === row.resource.name));
         const contact = await this.contactsService.resolveBestExternalContact({
           tenantId: params.tenantId,
           projectId: proj.id,
@@ -727,21 +676,17 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           projectName: proj.name,
           wbsCode: c.wbsCode,
           title: `${c.wbsCode} · ${c.taskName}`,
-          subtitle: `${c.cause} (+${c.slipDays} días${isCrit ? ' · Ruta crítica' : ''})`,
+          subtitle: `${c.cause} · ${impact.detail}`,
           category4m: c.materialName ? 'MATERIALES' : 'MANO_DE_OBRA',
-          amountClp: riskClp,
-          slipDays: c.slipDays,
-          isCriticalPath: isCrit,
+          ...impact.fields,
           isHseCritical: false,
           shortageQty: c.shortageQty ?? 0,
           unit: c.unit ?? undefined,
           materialName: c.materialName ?? undefined,
           poNumber: c.erpPoNumber ?? undefined,
-          poDispatchRequested: !c.erpSku && c.erpSummary
-            ? !c.erpSummary.toLowerCase().includes('sin despacho')
-            : undefined,
-          poDelayDays: c.slipDays,
-          overdueHours: Math.max(1, Math.floor((nowMs - c.createdAt.getTime()) / 3_600_000)),
+          poDispatchRequested: po?.dispatchRequested,
+          poDelayDays: lateDays(po?.promisedDate ?? null),
+          overdueHours: Math.max(0, Math.floor((nowMs - c.createdAt.getTime()) / 3_600_000)),
           budgetUsagePct: 0,
           matchedContactId: contact?.id,
           matchedContactName: contact?.name,
@@ -753,9 +698,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: c.shortageQty ? `${c.shortageQty} ${c.unit || 'unid.'}` : 'restricción activa',
             oc: c.erpPoNumber || 'por emitir',
             proveedor: contact?.company || 'Proveedor de obra',
-            dias_atraso: c.slipDays,
-            partida: `${c.wbsCode} · ${c.taskName}`,
-            monto_riesgo: `$${riskClp.toLocaleString('es-CL')}`,
+            ...impact.vars,
           },
         });
       }
@@ -776,9 +719,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           title: `${ev.senderName || ev.senderRef} (${ev.channel})`,
           subtitle: ev.rawText.slice(0, 140),
           category4m: (ev.category4m as Category4M | null) || 'MANO_DE_OBRA',
-          amountClp: ev.isHseCritical ? proj.siteFixedDailyClp * 2 : 0,
-          slipDays: ev.isHseCritical ? 2 : 1,
-          isCriticalPath: ev.isHseCritical,
+          ...financials().fields,
           isHseCritical: ev.isHseCritical,
           shortageQty: 0,
           poDelayDays: 0,
@@ -791,17 +732,16 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: 'reporte en terreno',
             oc: 'N/A',
             proveedor: ev.senderName || ev.senderRef,
-            dias_atraso: ev.isHseCritical ? 2 : 1,
+            ...financials().vars,
             partida: ev.rawText.slice(0, 110),
-            monto_riesgo: `$${proj.siteFixedDailyClp.toLocaleString('es-CL')}`,
           },
         });
       }
 
       // 4) Budget Accounts (7 canonical accounts)
       for (const acc of proj.budgetAccounts) {
-        if (!acc.budgetClp || acc.budgetClp <= 0) continue;
-        const used = (acc.committedClp || 0) + (acc.spentClp || 0);
+        if (!acc.budgetClp || acc.budgetClp <= 0 || acc.committedClp == null || acc.spentClp == null) continue;
+        const used = acc.committedClp + acc.spentClp;
         const pct = Math.round((used / acc.budgetClp) * 100);
         const accLabel = ACCOUNT_LABELS[acc.accountType] || acc.accountType;
 
@@ -815,8 +755,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           subtitle: `${pct}% utilizado ($${used.toLocaleString('es-CL')} de $${acc.budgetClp.toLocaleString('es-CL')})`,
           category4m: acc.accountType === 'MATERIALES' ? 'MATERIALES' : 'METODO',
           amountClp: used,
-          slipDays: 0,
-          isCriticalPath: false,
+          slipDays: null,
+          isCriticalPath: null,
           isHseCritical: false,
           shortageQty: 0,
           materialName: accLabel,
@@ -829,7 +769,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: `${pct}% del presupuesto`,
             oc: acc.code,
             proveedor: proj.name,
-            dias_atraso: 0,
+            dias_atraso: 'por confirmar',
             partida: `Presupuesto ${accLabel}`,
             monto_riesgo: `$${used.toLocaleString('es-CL')}`,
           },
@@ -851,9 +791,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           title: ai.title,
           subtitle: `Responsable: ${ai.ownerRole} · Plazo ${ai.dueDate} (${ageHours}h abierta)`,
           category4m: 'METODO',
-          amountClp: proj.siteFixedDailyClp,
-          slipDays: 1,
-          isCriticalPath: false,
+          ...financials().fields,
           isHseCritical: false,
           shortageQty: 0,
           poDelayDays: 0,
@@ -865,9 +803,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: ai.title,
             oc: ai.dueDate,
             proveedor: ai.ownerRole,
-            dias_atraso: 1,
+            ...financials().vars,
             partida: ai.title,
-            monto_riesgo: `$${proj.siteFixedDailyClp.toLocaleString('es-CL')}`,
           },
         });
       }
@@ -1296,7 +1233,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           where: {
             tenantId: ctx.tenantId,
             projectId: item.projectId,
-            sourceRef: item.poNumber || item.entityId,
+            ...(item.constraintId ? { id: item.constraintId } : { sourceRef: item.poNumber || item.entityId }),
             status: { in: ['OPEN', 'CONFIRMED'] },
           },
         });
@@ -1311,7 +1248,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
               cause: item.subtitle,
               sourceRef: item.poNumber || item.entityId,
               sourceText: `Propuesta generada por regla "${params.ruleName}": ${title}`,
-              slipDays: Math.max(1, item.slipDays || 2),
+              slipDays: 0,
+              slipKnown: false,
               materialName: item.materialName ?? null,
               shortageQty: item.shortageQty || null,
               unit: item.unit ?? null,
