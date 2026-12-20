@@ -133,6 +133,7 @@ export function App() {
   const { projects, users } = workspaceData ?? EMPTY_WORKSPACE;
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
   const [assistantRevision, refreshView] = useState(0);
+  const [planningTab, setPlanningTab] = useState<'lookahead' | 'gantt'>('lookahead');
   const [liveToast, setLiveToast] = useState<{
     text: string;
     kind: 'constraint' | 'notification' | 'mission';
@@ -468,9 +469,26 @@ export function App() {
               />
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
               <Route path="/portafolio" element={
-                <div className="space-y-6">
-                  <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
-                  {planningRouteElement}
+                <div className="space-y-4">
+                  <div className="flex gap-1 border-b border-[#E2E0D8]">
+                    <button
+                      type="button"
+                      onClick={() => setPlanningTab('lookahead')}
+                      className={`px-4 py-2.5 text-[13px] font-medium border-b-2 -mb-px transition-colors ${planningTab === 'lookahead' ? 'border-[#132347] text-[#132347]' : 'border-transparent text-[#6B7280] hover:text-[#132347]'}`}
+                    >
+                      Partidas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPlanningTab('gantt')}
+                      className={`px-4 py-2.5 text-[13px] font-medium border-b-2 -mb-px transition-colors ${planningTab === 'gantt' ? 'border-[#132347] text-[#132347]' : 'border-transparent text-[#6B7280] hover:text-[#132347]'}`}
+                    >
+                      Gantt y presupuesto
+                    </button>
+                  </div>
+                  {planningTab === 'lookahead' ? (
+                    <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
+                  ) : planningRouteElement}
                 </div>
               } />
               <Route path="/trabas" element={planningRouteElement} />

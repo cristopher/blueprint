@@ -6,7 +6,7 @@ import type { AuthUser, LookaheadTask } from '../lib/api';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { reveal } from '../industrial/motion';
-import { Jump, jumpTo } from './PlanNavigation';
+import { jumpTo } from './PlanNavigation';
 
 import {
   AlertTriangle,
@@ -15,7 +15,6 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  ChartGantt,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -581,10 +580,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
         </div>
       </div>
 
-      <div className="dx-jumps md:w-fit" role="group" aria-label="Ir a una sección de planificación">
-        {plan && <Jump id="partidas"><List size={17} /> Partidas ({plan.tasks.length})</Jump>}
-        <Jump id="portafolio-obras"><ChartGantt size={17} /> Gantt y presupuesto</Jump>
-      </div>
+
 
       {showUploadModal ? (
         <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Analizar nueva planificación" onClick={() => { if (busyKey === null) setShowUploadModal(false); }}>
