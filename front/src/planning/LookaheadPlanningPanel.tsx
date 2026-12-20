@@ -11,7 +11,6 @@ import { jumpTo } from './PlanNavigation';
 import {
   AlertTriangle,
   Bot,
-  Building2,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -157,9 +156,10 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   const params = new URLSearchParams(search);
   const requestedProject = projects.find(p => p.id === params.get('projectId'))?.id;
   const requestedTask = params.get('task');
+  const requestedBuilding = params.get('buildingId') || '';
   const [projectId, setProjectId] = useState(requestedProject || projects[0]?.id || '');
-  const [buildingId, setBuildingId] = useState('');
-  const [week, setWeek] = useState('');
+  const [buildingId, setBuildingId] = useState(requestedBuilding);
+  const [week, setWeek] = useState('1');
   const [status, setStatus] = useState('');
   const [owner, setOwner] = useState('');
   const [query, setQuery] = useState('');
@@ -181,7 +181,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
   function clearFilters() {
     setQuery('');
-    setWeek('');
+    setWeek('1');
     setStatus('');
     setOwner('');
   }
@@ -274,10 +274,11 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     };
   }, [projectId, buildingId, loadData]);
 
-  const visibleTasks = (plan?.tasks ?? []).filter(t =>
-    (!week || t.weekNumber === Number(week)) && (!status || state(t) === status) && (!owner || responsible(t) === owner)
+  const baseTasks = (plan?.tasks ?? []).filter(t =>
+    (!status || state(t) === status) && (!owner || responsible(t) === owner)
     && matchesQuery(query, [t.wbsCode, t.name, t.zone, responsible(t)]))
     .sort((a, b) => a.weekNumber - b.weekNumber);
+  const visibleTasks = baseTasks.filter(t => !week || t.weekNumber === Number(week));
   const selectedTask = visibleTasks.find(t => t.id === selectedTaskId) || visibleTasks[0] || null;
   const taskIndex = selectedTask ? visibleTasks.indexOf(selectedTask) : -1;
 
@@ -525,59 +526,16 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
   return (
     <div id="plan-tres-semanas" tabIndex={-1} className="space-y-6 min-w-0 [overflow-wrap:break-word]">
-      <div className="bg-white border border-[#E2E0D8] rounded-[10px] px-4 py-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 min-w-0 max-w-full">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Obra</span>
-            <div className="flex items-center gap-2 min-w-0 max-w-full">
-              <Building2 className="w-4 h-4 text-[#6B7280] shrink-0" />
-              <select
-                aria-label="Seleccionar obra"
-                value={projectId}
-                disabled={!!busyKey}
-                onChange={(e) => switchProject(e.target.value)}
-                className="min-h-10 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} · {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </label>
-
-          <label className="flex flex-col gap-1 min-w-0 max-w-full">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Edificio</span>
-            <select
-              aria-label="Seleccionar edificio"
-              value={buildingId}
-              disabled={!!busyKey || buildings.length === 0}
-              onChange={(e) => setBuildingId(e.target.value)}
-              className="min-h-10 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[220px] max-w-full"
-            >
-              {buildings.length === 0 ? (
-                <option value="">Sin edificios registrados</option>
-              ) : (
-                buildings.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.code} · {b.name}
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
-
-          <button
-            type="button"
-            disabled={!projectId || !buildingId || !!plan?.hseBlocks?.length}
-            onClick={() => setShowUploadModal(true)}
-            className="min-h-10 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors sm:ml-auto"
-          >
-            <Upload className="w-4 h-4" />
-            <span>Analizar nueva planificación</span>
-          </button>
-        </div>
+      <div className="flex justify-end">
+        <button
+          type="button"
+          disabled={!projectId || !buildingId || !!plan?.hseBlocks?.length}
+          onClick={() => setShowUploadModal(true)}
+          className="min-h-10 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
+        >
+          <Upload className="w-4 h-4" />
+          <span>Analizar nueva planificación</span>
+        </button>
       </div>
 
 
@@ -810,10 +768,6 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             </div>
             <div className="dx-plan-filters">
               <FilterField label="Buscar partida, zona o código" value={query} onChange={setQuery} />
-              <select aria-label="Semana" className="max-w-full min-h-11 rounded border bg-white px-2" value={week} onChange={e => setWeek(e.target.value)}>
-                <option value="">Todas las semanas</option>
-                {[1,2,3].map(n => <option key={n} value={n}>Semana {n}</option>)}
-              </select>
               <select aria-label="Estado de partida" className="max-w-full min-h-11 rounded border bg-white px-2" value={status} onChange={e => setStatus(e.target.value)}>
                 <option value="">Todos los estados</option>
                 {['Lista','Pendiente','Bloqueada'].map(v => <option key={v}>{v}</option>)}
@@ -830,29 +784,35 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left column: 3-Week Lookahead Tasks */}
             <div className="lg:col-span-4 min-w-0 space-y-4">
-              {([1, 2, 3] as const).map((weekNum) => {
-                const weekTasks = visibleTasks.filter((t) => t.weekNumber === weekNum);
-                if (weekTasks.length === 0) return null;
+              {(() => {
+                const weekTab = ([1, 2, 3].includes(Number(week) as 1 | 2 | 3) ? Number(week) : 1) as 1 | 2 | 3;
+                const weekTasks = baseTasks.filter((t) => t.weekNumber === weekTab);
                 return (
-                  <div
-                    key={weekNum}
-                    className="bg-white border border-[#E2E0D8] rounded-[10px] overflow-hidden"
-                  >
-                    <div className="dx-week px-4 py-2.5 border-b flex items-center justify-between">
-                      <span className="text-[12.5px] font-semibold uppercase tracking-wide text-[#132347]">
-                        Semana {weekNum}
-                      </span>
-                      <span className="text-[11.5px] text-[#6B7280]">
-                        {weekNum === 1
-                          ? 'Inicio próximo lunes'
-                          : weekNum === 2
-                            ? 'Preparación intermedia'
-                            : 'Anticipación compras'}
-                      </span>
+                  <div className="bg-white border border-[#E2E0D8] rounded-[10px] overflow-hidden">
+                    <div className="flex border-b border-[#E2E0D8] bg-[#FAF9F6]">
+                      {([1, 2, 3] as const).map((weekNum) => {
+                        const count = baseTasks.filter((t) => t.weekNumber === weekNum).length;
+                        const active = weekTab === weekNum;
+                        return (
+                          <button
+                            key={weekNum}
+                            type="button"
+                            onClick={() => setWeek(String(weekNum))}
+                            className={`flex-1 min-h-10 px-2 py-2.5 text-[12.5px] font-semibold uppercase tracking-wide border-b-2 -mb-px transition-colors ${active ? 'border-[#132347] text-[#132347] bg-white' : 'border-transparent text-[#6B7280] hover:text-[#132347]'}`}
+                          >
+                            Semana {weekNum}{count ? ` (${count})` : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="px-4 py-2 border-b bg-[#F8FAFC] text-[11.5px] text-[#6B7280]">
+                      {weekTab === 1 ? 'Inicio próximo lunes' : weekTab === 2 ? 'Preparación intermedia' : 'Anticipación compras'}
                     </div>
 
                     <div className="divide-y divide-[#ECEAE2]">
-                      {weekTasks.map((task) => {
+                      {weekTasks.length === 0 ? (
+                        <p className="p-4 text-[13px] text-[#6B7280]">Sin partidas para esta semana.</p>
+                      ) : weekTasks.map((task) => {
                         const approved = task.constraints.filter(
                           (c) => c.approvalStatus === 'APPROVED',
                         );
@@ -949,7 +909,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                     </div>
                   </div>
                 );
-              })}
+              })()}
             </div>
 
             {/* Right column: Selected Task Restrictions Checklist */}
