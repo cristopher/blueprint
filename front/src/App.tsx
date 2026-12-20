@@ -468,8 +468,63 @@ export function App() {
                 }
               />
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
-              <Route path="/portafolio" element={
+              <Route path="/portafolio" element={(() => {
+                const planningParams = new URLSearchParams(location.search);
+                const planningProjectId = projects.find((p) => p.id === planningParams.get('projectId'))?.id || projects[0]?.id || '';
+                const planningProject = projects.find((p) => p.id === planningProjectId) ?? projects[0];
+                const planningBuildings = planningProject?.buildings ?? [];
+                const planningBuildingId = planningBuildings.find((b) => b.id === planningParams.get('buildingId'))?.id || planningBuildings[0]?.id || '';
+                const setPlanningSelection = (nextProjectId: string, nextBuildingId?: string) => {
+                  const next = new URLSearchParams(location.search);
+                  next.set('projectId', nextProjectId);
+                  if (nextBuildingId) next.set('buildingId', nextBuildingId); else next.delete('buildingId');
+                  next.delete('task');
+                  routerNavigate(`/portafolio?${next.toString()}`);
+                };
+                return (
                 <div className="space-y-4">
+                  <div className="bg-white border border-[#E2E0D8] rounded-[10px] px-4 py-3">
+                    <div className="flex flex-wrap items-end gap-3">
+                      <label className="flex flex-col gap-1 min-w-0 max-w-full">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Obra</span>
+                        <div className="flex items-center gap-2 min-w-0 max-w-full">
+                          <Building2 className="w-4 h-4 text-[#6B7280] shrink-0" />
+                          <select
+                            aria-label="Seleccionar obra"
+                            value={planningProjectId}
+                            onChange={(e) => {
+                              const nextProject = projects.find((p) => p.id === e.target.value);
+                              setPlanningSelection(e.target.value, nextProject?.buildings?.[0]?.id);
+                            }}
+                            className="min-h-10 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
+                          >
+                            {projects.map((p) => (
+                              <option key={p.id} value={p.id}>{p.code} · {p.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </label>
+                      <label className="flex flex-col gap-1 min-w-0 max-w-full">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Edificio</span>
+                        <select
+                          aria-label="Seleccionar edificio"
+                          value={planningBuildingId}
+                          disabled={planningBuildings.length === 0}
+                          onChange={(e) => setPlanningSelection(planningProjectId, e.target.value)}
+                          className="min-h-10 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[220px] max-w-full"
+                        >
+                          {planningBuildings.length === 0 ? (
+                            <option value="">Sin edificios registrados</option>
+                          ) : (
+                            planningBuildings.map((b) => (
+                              <option key={b.id} value={b.id}>{b.code} · {b.name}</option>
+                            ))
+                          )}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
                   <div className="flex gap-1 border-b border-[#E2E0D8]">
                     <button
                       type="button"
@@ -490,7 +545,8 @@ export function App() {
                     <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
                   ) : planningRouteElement}
                 </div>
-              } />
+                );
+              })()} />
               <Route path="/trabas" element={planningRouteElement} />
               <Route path={PROJECT_ROUTE} element={planningRouteElement} />
               <Route path={DECISION_ROUTE} element={planningRouteElement} />

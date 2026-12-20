@@ -9,7 +9,6 @@ import { useLocation, useMatch, useParams } from 'react-router';
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUp,
   CalendarDays,
   ChartGantt,
   Check,
@@ -1003,7 +1002,6 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
     <div id="portafolio-obras" tabIndex={-1} className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Gantt y presupuesto por obra</h2>
-        <Jump id="plan-tres-semanas"><ArrowUp size={16} /> Volver al plan de 3 semanas</Jump>
       </div>
       <section className="bg-white border border-[#E2E0D8] rounded-[8px] overflow-hidden">
         <div className="hidden sm:grid px-4 py-3 bg-[#F6F5F1] border-b border-[#E2E0D8] grid-cols-12 text-[12px] font-medium text-[#4B525E]">
