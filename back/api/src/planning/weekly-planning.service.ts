@@ -295,25 +295,35 @@ export class WeeklyPlanningService {
           });
         }
       };
+
+      // Use the catalog identity regardless of how the file describes the item.
+      // Older uploads may still be keyed by the submitted or catalog name.
+      const keysFor = (row: WeeklyPlanRow, materialName: string, sku?: string) => [...new Set([
+        demandKey(row, !!supply, sku), demandKey(row, !!supply), demandKey(row, !!supply, materialName),
+      ])];
       const cases = await tx.planningConstraint.findMany({
         where: { ...scope, requiredQty: { not: null }, OR: [
           { status: { in: ['OPEN', 'CONFIRMED'] } },
-          { status: 'DISMISSED', supplyKey: { in: shortages.map(b => demandKey(b.row, !!supply)) } },
+          { status: 'DISMISSED', supplyKey: { in: shortages.flatMap(b => keysFor(b.row, b.materialName, b.matchedSku)) } },
         ] },
         include: { tasks: { select: { id: true } },
           decisions: { where: { status: 'APPROVED' }, select: { id: true }, take: 1 } },
         orderBy: { updatedAt: 'desc' },
       });
       const active = cases.filter(c => c.status !== 'DISMISSED');
-      const findDemand = (row: WeeklyPlanRow, materialName: string, sku?: string) =>
-        active.find(c => c.supplyKey === demandKey(row, !!supply) && (!c.supplySku || c.supplySku === sku))
-        ?? active.find(c => !c.supplyKey && c.sourceRef === row.wbsCode && c.materialName === materialName &&
-          c.erpSku === (supply ? sku : null));
+      const findDemand = (row: WeeklyPlanRow, materialName: string, sku?: string) => {
+        const keys = keysFor(row, materialName, sku);
+        return active.find(c => c.supplyKey && keys.includes(c.supplyKey) && (!c.supplySku || c.supplySku === sku))
+          ?? active.find(c => !c.supplyKey && c.sourceRef === row.wbsCode && c.materialName === materialName &&
+            c.erpSku === (supply ? sku : null));
+      };
       for (const b of balances) {
         if (!b.matchedSku || b.shortageQty) continue;
         const candidate = findDemand(b.row, b.materialName, b.matchedSku);
         if (!candidate || candidate.supplyState === 'RECEIVED') continue;
         await guardReimport(candidate);
+        // A balance for a different work front cannot close this demand.
+        if (b.row.ganttRef && b.row.ganttRef !== candidate.wbsCode && !candidate.estimateEvidence) continue;
         await receiveDemand(tx, scope, candidate, b.availableQty, b.requiredQty,
           (supply?.check.source ?? 'Bodega local') + ' confirmó existencias suficientes en v' + versionNumber + '.',
           blocks.some(g => blocksTarget(g, { constraintId: candidate.id, wbsCode: candidate.wbsCode })));
@@ -341,7 +351,8 @@ export class WeeklyPlanningService {
         if (existingConstraint && row.ganttRef && row.ganttRef !== existingConstraint.wbsCode) {
           await guardReimport(existingConstraint);
         }
-        const supplyKey = demandKey(row, !!supply);
+        const keys = keysFor(row, materialName, matchedSku);
+        const supplyKey = keys[0];
         const supplySku = matchedSku ?? row.sku ?? null;
         const pinned = existingConstraint && (existingConstraint.estimateEvidence || existingConstraint.decisions.length ||
           blocks.some(b => blocksTarget(b, { constraintId: existingConstraint.id, wbsCode: existingConstraint.wbsCode })));
@@ -350,7 +361,7 @@ export class WeeklyPlanningService {
         const managed = existingConstraint?.status === 'CONFIRMED';
         // A discarded observation stays discarded on identical uploads. A
         // different balance, order or scheduled activity needs a new review.
-        const dismissed = !existingConstraint && cases.find(c => c.status === 'DISMISSED' && c.supplyKey === supplyKey &&
+        const dismissed = !existingConstraint && cases.find(c => c.status === 'DISMISSED' && c.supplyKey && keys.includes(c.supplyKey) &&
           c.supplySku === supplySku && c.wbsCode === targetWbs && c.taskName === row.taskName &&
           c.requiredQty === requiredQty && c.shortageQty === shortageQty && c.unit === unit &&
           c.erpPoNumber === (openPo?.poNumber ?? null));
@@ -648,14 +659,23 @@ export class WeeklyPlanningService {
             constraintId: alert.constraintId, wbsCode,
           });
           if (!alert.constraintId) return this.persistAlert(alert, tx);
+          // A manual estimate can link the latest shortage to another task.
+          // Earlier snapshots must still match the live WBS after reimport.
+          const superseded = await tx.weeklyUpload.findFirst({
+            where: {
+              tenantId: ctx.tenantId, projectId: alert.projectId,
+              planVersionNumber: { gt: alert.planVersionNumber },
+              payload: { path: ['alerts'], array_contains: [{ constraintId: alert.constraintId }] },
+            },
+            select: { id: true },
+          });
           const updated = await tx.planningConstraint.updateMany({
             where: {
               id: alert.constraintId, tenantId: ctx.tenantId, projectId: alert.projectId,
               // Reimporting the same WBS updates one constraint. An older tab must
               // never authorize a different shortage using that shared identifier.
               sourceRef: alert.wbsCode,
-              // A manual estimate pins the live WBS across imports. Its HSE check above uses that mapping.
-              OR: [{ wbsCode }, { estimateEvidence: { not: null } }],
+              OR: superseded ? [{ wbsCode }] : [{ wbsCode }, { estimateEvidence: { not: null } }],
               taskName: alert.taskName, materialName: alert.materialName, unit: alert.unit,
               requiredQty: alert.requiredQty, shortageQty: alert.shortageQty,
               erpPoNumber: alert.erpCheck.poNumber ?? null,

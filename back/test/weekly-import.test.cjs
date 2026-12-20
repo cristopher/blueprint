@@ -6,6 +6,18 @@ const { snapshot } = require('@destraba/database');
 const { projectScenario } = require('../api/dist/planning/projection');
 const { parseWeeklyPlan, weeklyShortages } = require('../api/dist/planning/weekly-import');
 
+test('la identidad de la demanda sigue al SKU resuelto por catálogo, aunque cambien las columnas del archivo', () => {
+  const { demandKey } = require('../api/dist/planning/supply-lifecycle');
+  const row = { wbsCode: 'SEM-01', materialName: 'WC Cerámico Completo', plannedStart: '2026-12-21' };
+  for (const connected of [false, true]) {
+    const key = demandKey(row, connected, 'SAN-WC-01');
+    assert.equal(key, demandKey({ ...row, sku: 'san-wc-01' }, connected, 'SAN-WC-01'));
+    assert.notEqual(key, demandKey(row, connected, 'SAN-WC-02'));
+    assert.notEqual(key, demandKey({ ...row, shift: 'B' }, connected, 'SAN-WC-01'));
+    assert.notEqual(key, demandKey(row, !connected, 'SAN-WC-01'));
+  }
+});
+
 const header = 'WBS,Partida,Fecha_Inicio,Material,Cantidad,Unidad';
 const parse = (...lines) => parseWeeklyPlan(Buffer.from([header, ...lines].join('\n')), 'test.csv');
 const resources = [{

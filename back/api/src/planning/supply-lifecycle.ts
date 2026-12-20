@@ -6,9 +6,9 @@ import type { WeeklyPlanRow } from './weekly-import';
 type Scope = { tenantId: string; projectId: string };
 type Demand = PlanningConstraint & { tasks: { id: string }[] };
 
-export function demandKey(row: WeeklyPlanRow, connected: boolean) {
+export function demandKey(row: WeeklyPlanRow, connected: boolean, matchedSku?: string) {
   // Quantity, slip and Gantt mapping can be corrected without losing the case.
-  return JSON.stringify([connected, row.wbsCode, normalized(row.sku || row.materialName || ''),
+  return JSON.stringify([connected, row.wbsCode, normalized(matchedSku || row.sku || row.materialName || ''),
     row.plannedStart, row.front || '', row.shift || '']);
 }
 

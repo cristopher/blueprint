@@ -68,7 +68,11 @@ test('linked sign-off rechecks current membership under the project lock and aud
   const { restart, seen, audits, tx } = setup();
   tx.planningConstraint.findFirst = async () => ({ id: 'barrier' });
   tx.planningConstraint.findMany = async () => [{ id: 'barrier', wbsCode: 'A-01' }];
-  tx.planningConstraint.updateManyAndReturn = async () => [];
+  tx.planningConstraint.updateManyAndReturn = async ({ where }) => {
+    assert.equal(where.wbsCode, 'A-01');
+    assert.equal(where.supplyState, 'RECEIVED');
+    return [{ id: 'covered' }];
+  };
   const hse = restart();
   const { id, folio } = await hse.publish(reporter, { ...body, constraintId: 'barrier' });
   const steps = [];
@@ -99,6 +103,7 @@ test('linked sign-off rechecks current membership under the project lock and aud
   authorized = true;
   assert.equal((await close()).status, 'RESOLVED');
   assert.equal(audits.at(-1).action, 'HSE_RESOLVED');
+  assert.deepEqual(audits.at(-1).payload.covered, ['covered']);
 });
 
 test('an assigned recipient may acknowledge, but only administration or HSE may close', async () => {

@@ -42,14 +42,17 @@ try {
     tasks: [{ wbs: task.wbsCode, name: task.name, durationDays: 4, predecessors: [] }],
   };
   await api(admin, gantt + '/plans', publication);
-  const upload = (source, target, expected = 201) => {
+  const upload = (source, target, expected = 201, material = 'WC') => {
     const form = new FormData();
     form.set('projectId', projectId);
     form.set('autoDispatch', 'false');
     form.set('file', new Blob(['WBS,Partida,Fecha_Inicio,Material,Cantidad,Unidad,atraso_dias,gantt_ref\n' +
-      source + ',Baño,2026-12-10,WC,5,unidad,3,' + target + '\n']), 'semana.csv');
+      source + ',Baño,2026-12-10,' + material + ',5,unidad,3,' + target + '\n']), 'semana.csv');
     return api(admin, 'planning/weekly/upload', form, expected);
   };
+  await api(admin, 'projects/' + projectId + '/material-receipts', {
+    material: { kind: 'new', sku: 'SAN-WC-01', name: 'WC', unit: 'unidad' }, quantity: 1,
+  });
   const week = await upload('SEM-01', task.wbsCode);
   const { constraintId, id } = week.alerts[0];
   const weeklyAction = id => 'planning/weekly/alerts/' + id + '/action';
@@ -61,6 +64,8 @@ try {
     const count = await db.planVersion.count({ where: scope });
     const rejected = await upload('SEM-01', otherWbs, 409);
     assert.ok(rejected.message.includes(hazard.folio), 'expected the active safety folio');
+    const bySku = await upload('SEM-01', otherWbs, 409, 'SAN-WC-01');
+    assert.ok(bySku.message.includes(hazard.folio), 'using the SKU instead of the name cannot bypass the hold');
     assert.equal(await db.planVersion.count({ where: scope }), count, 'denied upload must roll back');
     const saved = (await api(admin, gantt)).constraints.find(c => c.id === constraintId);
     assert.equal(saved.wbsCode, task.wbsCode);
@@ -153,6 +158,12 @@ try {
   await ack(shifted);
   await resolve(shifted);
   assert.equal((await weeklyAlert(moved)).isHardGate, false);
+  await api(admin, weeklyAction(moved.alerts[0].id), { action: 'approve' }, 409);
+  // Recording a manual estimate must not make an obsolete mapping valid again.
+  const current = (await api(admin, gantt)).constraints.find(c => c.id === constraintId);
+  await api(admin, gantt + '/constraints/' + constraintId + '/estimate', {
+    wbsCode: task.wbsCode, slipDays: 2, evidence: 'Revisión en terreno', expectedUpdatedAt: current.updatedAt,
+  });
   await api(admin, weeklyAction(moved.alerts[0].id), { action: 'approve' }, 409);
   await api(admin, weeklyAction(returned.alerts[0].id), { action: 'approve' });
   const denials = await db.auditLog.findMany({ where: {
