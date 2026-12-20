@@ -44,6 +44,7 @@ const suggestions: Record<NavTab, string> = {
   decisions: 'Lista las alertas de seguridad',
   contacts: 'Lista contactos',
   automations: 'Lista automatizaciones',
+  templates: 'Muéstrame las plantillas de planificación',
   calls: 'Lista llamadas',
   whatsapp: 'Lee los mensajes de WhatsApp',
   users: 'Lista usuarios',

@@ -273,22 +273,3 @@ function TemplateItemForm({
     </div>
   );
 }
-
-export function LookaheadTemplatesPage({ user }: { user: AuthUser }) {
-  return (
-    <div className="space-y-6">
-      <div>
-        <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
-          <ClipboardCheck className="w-4 h-4" />
-          <span>Gestión · IA de planificación</span>
-        </div>
-        <h2 className="text-[20px] font-semibold text-[#132347] mt-1">Plantillas de restricciones IA</h2>
-        <p className="text-[13.5px] text-[#4B525E] mt-0.5 max-w-[740px]">
-          Estas plantillas son la base que usa dextraba para identificar restricciones al subir una planificación.
-          Puedes revisar las aprendidas y ajustarlas manualmente para mejorar las decisiones de la IA.
-        </p>
-      </div>
-      <LookaheadTemplatesPanel user={user} />
-    </div>
-  );
-}
