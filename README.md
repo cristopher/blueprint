@@ -77,7 +77,7 @@ En **Obras y Edificios**, elige **Conjunto Cordillera** (`CORD-01`). Los dos edi
 
 ### 2. Sube el plan semanal
 
-En **Trabas y Decisiones**, elige Cordillera. Haz clic en **Adjuntar Excel o CSV**, selecciona [`docs/ejemplos/sanitarios-cordillera.csv`](docs/ejemplos/sanitarios-cordillera.csv) del repo y pulsa **Subir plan**.
+En **Trabas y Decisiones**, elige Cordillera. Haz clic en **Adjuntar Excel o CSV**, selecciona [`docs/ejemplos/sanitarios-cordillera.csv`](docs/ejemplos/sanitarios-cordillera.csv) del repo y pulsa **Revisar archivo**. Esta vista previa consulta la disponibilidad sin publicar. Pulsa **Subir plan** para guardar la semana. Los avisos y las automatizaciones empiezan desactivados. Para probarlos, revisa las reglas y los destinatarios y autoriza esa carga con la cuenta de administración de obra.
 
 La cuadrilla necesita 20 WC para el cuarto piso. Deberías ver **Faltan 15 unidades** junto a la OC pendiente. El pedido por sí solo no aumenta el stock. Con la configuración de la demo, los avisos al equipo son simulados. Deja el despacho pendiente para probar el siguiente paso.
 
@@ -87,7 +87,7 @@ La cuadrilla necesita 20 WC para el cuarto piso. Deberías ver **Faltan 15 unida
 
 En **Planificación → Gantt y presupuesto**, abre **Conjunto Cordillera**. La columna `gantt_ref` de la planilla vincula la tarea semanal `SEM-01` con la partida `B` de la carta Gantt. Si el código no coincide con una partida publicada, la traba queda visible, pero fuera del pronóstico.
 
-En este ejemplo, la instalación se atrasa tres días. Como tiene dos días de holgura, la entrega se corre solo un día, del 22 al 23 de diciembre. Ese día extra suma **$1.200.000** en gastos fijos de obra.
+En este ejemplo, la columna `Atraso_Dias` declara tres días de atraso. Si falta el plazo o la referencia, usa **Vincular partida y ajustar atraso** en la traba para registrar el supuesto y su fundamento. Como tiene dos días de holgura, la entrega se corre solo un día, del 22 al 23 de diciembre. Ese día extra suma **$1.200.000** en gastos fijos de obra.
 
 ![La Gantt compara la línea base y la fecha prevista. La ruta crítica se marca en rojo y la entrega se atrasa un día](docs/imagenes/gantt.png)
 
@@ -98,6 +98,14 @@ Vuelve a **Trabas y Decisiones → Bloqueos** y pulsa **Evaluar destrabe**. Escr
 En la simulación, la obra vuelve a su fecha original. El flete cuesta $400.000 y evita $1.200.000 de gasto fijo. El **beneficio neto proyectado es de $800.000**. Puedes comparar montos sin aprobar la medida. **Aprobar y registrar folio** deja la decisión en la bitácora.
 
 ![Simulador de Cordillera con el costo del flete, los días recuperados y el beneficio neto proyectado de $800.000](docs/imagenes/flete.png)
+
+### 5. Comprueba que el material llegó
+
+En **Trabas y Decisiones**, autoriza el despacho o aprueba la medida del simulador. Abre **Ver seguimiento** y registra el compromiso con fecha y respaldo. La autorización de despacho conserva el faltante y los días en riesgo. Una medida aprobada en el simulador ajusta la proyección según los días que se espera recuperar.
+
+En una obra con inventario local, abre **Obras y Edificios** y registra la entrada del material existente. Selecciona la OC y agrega la guía. Para probar una recepción parcial de la OC-412, registra 6 WC y luego los otros 9 con otra guía. Si usas el ERP conectado, registra la recepción en el simulador del ERP y vuelve a subir el plan para consultar el nuevo saldo.
+
+En **Seguimiento**, completa la tarea con el comprobante y verifica la entrega con el rol de jefatura o administración de obra. [Consulta los estados, permisos y pruebas de cierre](docs/seguimiento-de-obra.md).
 
 ## Qué más puedes probar
 
