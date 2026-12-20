@@ -568,6 +568,16 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               )}
             </select>
           </label>
+
+          <button
+            type="button"
+            disabled={!projectId || !buildingId || !!plan?.hseBlocks?.length}
+            onClick={() => setShowUploadModal(true)}
+            className="min-h-10 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors sm:ml-auto"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Analizar nueva planificación</span>
+          </button>
         </div>
       </div>
 
@@ -575,84 +585,20 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
         {plan && <Jump id="partidas"><List size={17} /> Partidas ({plan.tasks.length})</Jump>}
         <Jump id="portafolio-obras"><ChartGantt size={17} /> Gantt y presupuesto</Jump>
       </div>
-      {/* Header & Controls Bar */}
-      <div className="dx-lookahead bg-white border border-[#E2E0D8] rounded-[10px] p-4 lg:p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
-              <ClipboardCheck className="w-4 h-4" />
-              <span>Last Planner System · Horizonte 3 Semanas</span>
-            </div>
-            <h2 className="text-[20px] font-semibold text-[#132347] mt-1">
-              Planificación a corto plazo y chequeo de restricciones
-            </h2>
-            <p className="text-[13.5px] text-[#4B525E] mt-0.5 max-w-[740px]">
-              Al subir el plan, dextraba genera el checklist y compara los materiales con bodega.
-              Las restricciones afectan el cálculo CPM al vincularlas con partidas de la Gantt.
-            </p>
-          </div>
-
-          {plan?.erpSummary ? (
-            <div className="px-3.5 py-2.5 rounded-[8px] bg-[#F8FAFC] border border-[#CBD5E1] text-[12px] min-w-0 max-w-full">
-              <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
-                <Database className="w-3.5 h-3.5 text-[#059669]" />
-                <span>{plan.erpSummary.systemName}</span>
-                <span className="ml-auto inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10.5px] font-semibold">
-                  {plan.erpSummary.connected ? 'Conectado' : 'Local'}
-                </span>
-              </div>
-              <div className="mt-1.5 text-[#475569] flex flex-wrap gap-x-3 gap-y-0.5">
-                <span>
-                  Presupuesto Mat.:{' '}
-                  <strong className="text-[#0F172A]">
-                    {formatClp(plan.erpSummary.materialsAvailableClp)}
-                  </strong>
-                </span>
-                <span>
-                  Bodega: <strong className="text-[#0F172A]">{plan.erpSummary.skuCount} SKUs</strong>
-                </span>
-                <span>
-                  OC abiertas:{' '}
-                  <strong className="text-[#0F172A]">{plan.erpSummary.openPoCount}</strong>
-                </span>
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-end gap-2.5 pt-3 border-t border-[#ECEAE2]">
-          <button
-            type="button"
-            disabled={!projectId || !buildingId || !!plan?.hseBlocks?.length}
-            onClick={() => setShowUploadModal(true)}
-            className="min-h-11 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
-          >
-            <Upload className="w-4 h-4" />
-            <span>Subir nueva planificación</span>
-          </button>
-
-          <div className={`ml-auto text-[12px] text-[#6B7280] flex items-center gap-2 ${loading && !plan && !templates.length ? 'invisible' : ''}`}>
-            <Layers className="w-3.5 h-3.5" />
-            <span>
-              {templates.length} plantillas base ·{' '}
-              <strong className="text-[#132347]">{learnedTotal}</strong>{' '}
-              {learnedTotal === 1 ? 'aprendizaje guardado' : 'aprendizajes guardados'}
-            </span>
-          </div>
-        </div>
-      </div>
 
       {showUploadModal ? (
-        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Subir nueva planificación" onClick={() => { if (busyKey === null) setShowUploadModal(false); }}>
-          <div className="w-full max-w-[640px] bg-white border border-[#E2E0D8] rounded-[10px] shadow-xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-start justify-between gap-3">
+        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Analizar nueva planificación" onClick={() => { if (busyKey === null) setShowUploadModal(false); }}>
+          <div className="w-full max-w-[760px] bg-white border border-[#E2E0D8] rounded-[10px] shadow-xl p-5 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
+                <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
                   <ClipboardCheck className="w-4 h-4" />
                   <span>Last Planner System · Horizonte 3 Semanas</span>
                 </div>
-                <h3 className="text-[18px] font-semibold text-[#132347] mt-1">Subir nueva planificación</h3>
-                <p className="text-[13px] text-[#4B525E] mt-1">
+                <h3 className="text-[20px] font-semibold text-[#132347] mt-1">
+                  Planificación a corto plazo y chequeo de restricciones
+                </h3>
+                <p className="text-[13.5px] text-[#4B525E] mt-1 max-w-[740px]">
                   Al subir el plan, dextraba genera el checklist y compara los materiales con bodega.
                   Las restricciones afectan el cálculo CPM al vincularlas con partidas de la Gantt.
                 </p>
@@ -662,28 +608,49 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               </button>
             </div>
 
+            {plan?.erpSummary ? (
+              <div className="px-3.5 py-2.5 rounded-[8px] bg-[#F8FAFC] border border-[#CBD5E1] text-[12px] min-w-0 max-w-full">
+                <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                  <Database className="w-3.5 h-3.5 text-[#059669]" />
+                  <span>{plan.erpSummary.systemName}</span>
+                  <span className="ml-auto inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10.5px] font-semibold">
+                    {plan.erpSummary.connected ? 'Conectado' : 'Local'}
+                  </span>
+                </div>
+                <div className="mt-1.5 text-[#475569] flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span>
+                    Presupuesto Mat.:{' '}
+                    <strong className="text-[#0F172A]">
+                      {formatClp(plan.erpSummary.materialsAvailableClp)}
+                    </strong>
+                  </span>
+                  <span>
+                    Bodega: <strong className="text-[#0F172A]">{plan.erpSummary.skuCount} SKUs</strong>
+                  </span>
+                  <span>
+                    OC abiertas:{' '}
+                    <strong className="text-[#0F172A]">{plan.erpSummary.openPoCount}</strong>
+                  </span>
+                </div>
+              </div>
+            ) : null}
+
             <div className="px-3 py-2.5 rounded-[8px] bg-[#F8FAFC] border border-[#D4D2C9] text-[13px] text-[#334155]">
               <div><strong>Obra:</strong> {selectedProject?.code} · {selectedProject?.name}</div>
               <div><strong>Edificio:</strong> {buildings.find((b) => b.id === buildingId)?.code} · {buildings.find((b) => b.id === buildingId)?.name || 'Sin edificio seleccionado'}</div>
               {plan ? <div className="mt-1 text-[#6B7280]">Plan actual: v{plan.version} · {plan.tasks.length} partidas · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}</div> : <div className="mt-1 text-[#6B7280]">Este edificio aún no tiene planificación cargada.</div>}
             </div>
 
-            {plan?.hseBlocks?.length ? (
-              <p role="status" className="p-3 rounded-md bg-red-50 text-red-800 text-[13px]">
-                No puedes reemplazar el plan mientras haya urgencias de seguridad vinculadas · {plan.hseBlocks.join(', ')}
-              </p>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <input
+                ref={fileInputRef}
+                type="file"
+                aria-label="Archivo Lookahead" accept=".xlsx,.csv"
+                disabled={!!plan?.hseBlocks?.length}
+                className="hidden"
+                onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
+              />
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              aria-label="Archivo Lookahead" accept=".xlsx,.csv"
-              disabled={!!plan?.hseBlocks?.length}
-              className="hidden"
-              onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
-            />
-
-            <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
                 disabled={busyKey !== null || !projectId || !buildingId || !!plan?.hseBlocks?.length}
@@ -703,7 +670,22 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                 {busyKey === 'demo' ? <LoadingDots /> : <Sparkles className="w-4 h-4 text-[#1C3D8C]" />}
                 <span>Cargar demo: Baño (3 semanas)</span>
               </button>
+
+              <div className={`ml-auto text-[12px] text-[#6B7280] flex items-center gap-2 ${loading && !plan && !templates.length ? 'invisible' : ''}`}>
+                <Layers className="w-3.5 h-3.5" />
+                <span>
+                  {templates.length} plantillas base ·{' '}
+                  <strong className="text-[#132347]">{learnedTotal}</strong>{' '}
+                  {learnedTotal === 1 ? 'aprendizaje guardado' : 'aprendizajes guardados'}
+                </span>
+              </div>
             </div>
+
+            {plan?.hseBlocks?.length ? (
+              <p role="status" className="p-3 rounded-md bg-red-50 text-red-800 text-[13px]">
+                No puedes reemplazar el plan mientras haya urgencias de seguridad vinculadas · {plan.hseBlocks.join(', ')}
+              </p>
+            ) : null}
 
             <p className="text-[12px] text-[#6B7280]">
               Formato esperado: <code>semana</code>, <code>wbs</code>, <code>tarea</code>, <code>zona</code>, <code>fecha_inicio</code>, <code>fecha_fin</code>, <code>modalidad</code>, <code>material</code>, <code>cantidad</code>, <code>unidad</code>.
@@ -751,7 +733,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               Aún no hay una planificación a 3 semanas cargada para este edificio
             </h3>
             <p className="text-[13.5px] text-[#4B525E] mt-1">
-              Usa <strong>“Subir nueva planificación”</strong> para cargar tu Excel/CSV de las próximas 3 semanas
+              Usa <strong>“Analizar nueva planificación”</strong> para cargar tu Excel/CSV de las próximas 3 semanas
               (o el caso de ejemplo <strong>Terminación de Baño</strong>) para el edificio seleccionado.
             </p>
           </div>
