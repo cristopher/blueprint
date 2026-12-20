@@ -42,6 +42,9 @@ function createInitialState() {
   return {
     outage: false,
     nextOrderNumber: 413,
+    warehouses: [
+      { businessCenterId: center, code: storage, name: `Bodega ${center}`, createdAt: now },
+    ],
     suppliers: [
       {
         id: 'sup-sanitarios',
@@ -156,9 +159,18 @@ function hydrateState(raw) {
     }),
   }));
   const maxOrderNum = orders.reduce((max, o) => Math.max(max, o.number || 412), 412);
+  const warehouses = Array.isArray(raw.warehouses) && raw.warehouses.length
+    ? raw.warehouses.map((w) => ({
+        businessCenterId: String(w.businessCenterId || '').trim().toUpperCase(),
+        code: String(w.code || `BOD-${w.businessCenterId || ''}`).trim().toUpperCase(),
+        name: String(w.name || `Bodega ${w.businessCenterId || ''}`).trim(),
+        createdAt: w.createdAt || new Date().toISOString(),
+      })).filter((w) => w.businessCenterId)
+    : base.warehouses;
   return {
     outage: Boolean(raw.outage),
     nextOrderNumber: Math.max(Number(raw.nextOrderNumber) || 413, maxOrderNum + 1),
+    warehouses,
     suppliers: Array.isArray(raw.suppliers) && raw.suppliers.length ? raw.suppliers : base.suppliers,
     products,
     orders,
@@ -303,6 +315,19 @@ function createErp({ file, env = process.env } = {}) {
 
     const input = method === 'DELETE' ? {} : await readBody(req);
     if (input === null) return fail(res, 400, 'Cuerpo JSON inválido.');
+
+    // Create a warehouse for a business center (used when a project/obra is created).
+    if (method === 'POST' && pathname === '/console/warehouses') {
+      const businessCenterId = String(input.businessCenterId || '').trim().toUpperCase();
+      if (!businessCenterId) return fail(res, 400, 'Indica el centro de negocio.');
+      const name = String(input.name || `Bodega ${businessCenterId}`).trim();
+      const code = String(input.code || `BOD-${businessCenterId}`).trim().toUpperCase();
+      const existing = (state.warehouses || []).find((w) => w.businessCenterId === businessCenterId);
+      if (existing) return send(res, 200, { ok: true, warehouse: existing, existed: true });
+      const warehouse = { businessCenterId, code, name, createdAt: new Date().toISOString() };
+      save({ ...state, warehouses: [...(state.warehouses || []), warehouse] });
+      return send(res, 201, { ok: true, warehouse: state.warehouses.find((w) => w.businessCenterId === businessCenterId), existed: false });
+    }
 
     // Toggle or update outage independently
     if (method === 'PATCH' && pathname === '/console/outage') {
@@ -994,8 +1019,11 @@ function createErp({ file, env = process.env } = {}) {
         });
       }
       case '/api/Construction/Units': {
-        if (searchParams.get('businessCenterId') !== center) return send(res, 404);
-        return send(res, 200, { success: true, businessCenterId: center, units: snap.units });
+        const requested = String(searchParams.get('businessCenterId') || '').trim().toUpperCase();
+        const known = (snap.warehouses || []).some((w) => w.businessCenterId === requested) || requested === center;
+        if (!known) return send(res, 404);
+        const units = requested === center ? snap.units : [];
+        return send(res, 200, { success: true, businessCenterId: requested, units });
       }
       default:
         return send(res, 404);

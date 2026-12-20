@@ -50,4 +50,20 @@ export class ErpService {
     const data = await previewSupply(new DefontanaProvider(binding.connection), binding.ref, rows);
     return { projectId, source: binding.name, queriedAt: new Date().toISOString(), ...data };
   }
+
+  async ensureWarehouse(project: { code: string; name: string }) {
+    const baseUrl = process.env.ERP_BASE_URL || process.env.ERP_SIM_URL;
+    if (!baseUrl) return;
+    try {
+      const url = new URL('/console/warehouses', baseUrl);
+      await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-erp-console': '1' },
+        body: JSON.stringify({ businessCenterId: project.code, name: `Bodega ${project.name}` }),
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      // Best effort: project creation must not fail if simulated ERP is unavailable.
+    }
+  }
 }

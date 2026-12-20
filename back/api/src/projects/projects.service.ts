@@ -12,6 +12,7 @@ import { GovernanceService } from '../governance/governance.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 import { erpBinding, projectErpBinding } from '../integrations/erp/config';
+import { ErpService } from '../integrations/erp/erp.service';
 import { requireWarehouse, warehousePermissions } from '../common/guards/project.guard';
 import { lockProject, validateMaterialUnit, warehouseQuantity } from './warehouse.service';
 
@@ -84,6 +85,7 @@ export class ProjectsService {
     private readonly prisma: PrismaService,
     private readonly whatsapp: WhatsappService,
     private readonly governance: GovernanceService,
+    private readonly erp: ErpService,
   ) {}
 
   private audit(tx: Prisma.TransactionClient, ctx: AuthUserContext, projectId: string, action: string, payload: Prisma.InputJsonObject) {
@@ -158,6 +160,7 @@ export class ProjectsService {
       return p;
     });
 
+    await this.erp.ensureWarehouse(project);
     return project;
   }
 
