@@ -14,7 +14,7 @@ export function addDays(isoDate: string, delta: number): string {
 
 export function projectScenario(
   projectId: string, baseline: SavedPlan, current: SavedPlan,
-  constraints: Pick<PlanningConstraint, 'id' | 'status' | 'wbsCode' | 'slipDays' | 'planVersion'>[],
+  constraints: (Pick<PlanningConstraint, 'id' | 'status' | 'wbsCode' | 'slipDays' | 'planVersion'> & { isHardGate?: boolean })[],
   decisions: Pick<PlanningDecision, 'id' | 'status' | 'costClp'>[],
   intervention?: { constraintId: string; costClp: string; recoverDays: number },
   citedPlans: SavedPlan[] = [],
@@ -52,7 +52,7 @@ export function projectScenario(
         wbs: targetWbs,
         earliestStart: !baseStart ? null : slip > 0 ? addDays(baseStart, slip) : baseStart,
         state: 'OPEN' as const,
-        isHardGate: false,
+        isHardGate: !!c.isHardGate && targetWbs !== null,
       };
     });
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { api, type PreventiveAlert } from '../lib/api';
-import { canReportHse, hseApi, type HseAlert } from '../lib/hse';
-import { findOne, requirePermission, tool, type Context, type Tool } from './tools';
+import { canReportHse, canResolveHse, hseApi, type HseAlert } from '../lib/hse';
+import { findOne, normalize, requirePermission, tool, type Context, type Tool } from './tools';
 import { attachment, canPublish, channel, constraint, lookaheadTask, project, ref, task, traba, wbs, writable } from './planning-common';
 
 const path = '/trabas';
@@ -14,13 +14,16 @@ const weekly = {
 };
 function shortage(a: PreventiveAlert) {
   return [a.wbsCode, a.taskName, a.materialName, 'faltan ' + a.shortageQty + ' ' + a.unit, a.erpCheck.poNumber,
-  a.resolutionStatus, a.notificationNote].filter(Boolean).join(' · ');
+  a.isHardGate && 'Bloqueada por seguridad', a.resolutionStatus, a.notificationNote].filter(Boolean).join(' · ');
 }
 
 const urgency = z.object({ project, folio: ref.describe('Folio de seguridad, por ejemplo HSE-001') });
 const statuses = { OPEN: 'Abierta', ACKNOWLEDGED: 'Recibida', RESOLVED: 'Resuelta' };
 function describe(h: HseAlert) {
-  return [h.folio, statuses[h.status], h.projectName, h.front, h.description, h.assigneeName, h.resolution].filter(Boolean).join(' · ');
+  const link = h.constraintId ? 'Gantt' : h.lookaheadConstraintId ? 'Checklist' : undefined;
+  return [h.folio, statuses[h.status], h.projectName, h.front, h.description, h.assigneeName, h.resolution,
+    link || 'Sin vínculo a una partida', link && h.status !== 'RESOLVED' && 'Partida bloqueada por seguridad',
+  ].filter(Boolean).join(' · ');
 }
 
 async function alerts(ctx: Context, name?: string) {
@@ -35,7 +38,7 @@ async function transition(ctx: Context, a: z.infer<typeof urgency>, reason?: str
   ], 'urgencia');
   const assigned = alert.assigneeId === ctx.user.id && ctx.user.projectRoles.some(r =>
     r.projectId === alert.projectId && r.role !== 'AUDITOR_ITO');
-  requirePermission(canReportHse(ctx.user, alert.projectId) || (!reason && assigned));
+  requirePermission(reason ? canResolveHse(ctx.user, alert) : canReportHse(ctx.user, alert.projectId) || assigned);
   if (alert.status === 'RESOLVED') throw new Error('Esta urgencia ya está resuelta.');
   if (reason && alert.status !== 'ACKNOWLEDGED') throw new Error('Primero acusa recibo de esta urgencia.');
   if (!reason && alert.status !== 'OPEN') throw new Error('Esta urgencia ya tiene acuse de recibo.');
@@ -96,6 +99,12 @@ export const alertTools: Tool[] = [
       item.wbsCode, item.id, item.materialName, item.taskName, item.erpCheck.poNumber,
     ], 'alerta semanal');
     if (alert.resolutionStatus && alert.resolutionStatus !== 'PENDING_APPROVAL') throw new Error('Esta alerta ya fue gestionada.');
+    if (resolve && alert.isHardGate) throw new Error('Partida bloqueada por seguridad · ' + (alert.ganttWbs || alert.wbsCode));
+    if (resolve && alert.isHardGate === undefined && alert.constraintId) {
+      const plan = await api.planningProject(p.id);
+      const target = plan.constraints.find(c => c.id === alert.constraintId);
+      if (target?.isHardGate) throw new Error('Partida bloqueada por seguridad · ' + target.wbsCode);
+    }
     const transport = !resolve ? await channel(a.action.startsWith('call')) : undefined;
     const text = [p.name + ' · plan semanal v' + latest.planVersionNumber, shortage(alert), weekly[a.action],
     transport && transport.label + ' al contacto vigente de la obra.'].filter(Boolean).join('\n');
@@ -136,14 +145,27 @@ export const alertTools: Tool[] = [
 
   tool('hse_report', 'Reportar una urgencia HSE real en una obra, frente y responsable concretos. Puede vincular una traba Gantt o una restricción de seguridad del checklist.', z.object({
     project, front: ref.max(160), description: ref.max(2000), assignee: ref.describe('Nombre o correo del responsable'),
-    constraint: constraint.optional(), task: task.optional(), restriction: ref.optional(),
+    constraint: constraint.describe('Solo Gantt, referencia de la traba').optional(),
+    task: task.describe('Solo checklist, WBS o nombre de la partida').optional(),
+    restriction: ref.describe('Solo checklist, título de la restricción de seguridad').optional(),
   }), async (ctx, a) => {
     const p = ctx.project(a.project);
     requirePermission(canReportHse(ctx.user, p.id));
     const eligible = ctx.users.filter(u => u.isActive && u.projectRoles.some(r => r.projectId === p.id && r.role !== 'AUDITOR_ITO'));
     const lead = findOne(eligible, a.assignee, u => [u.email, u.fullName, u.id], 'responsable activo de la obra');
     const body = { projectId: p.id, front: a.front, description: a.description, assigneeId: lead.id, requestId: crypto.randomUUID() };
-    if ((a.constraint && (a.task || a.restriction)) || !!a.task !== !!a.restriction) {
+    // A provider or the offline matcher can leave a requested link in the
+    // description. An unlinked report would silently leave the task open.
+    const message = normalize(ctx.message ?? '');
+    const unlinked = /\b(?:sin (?:vincul|asoci|enlaz)|no (?:la |lo )?(?:vincul|asoci|enlaz))/.test(message);
+    const wantsChecklist = /\b(?:checklist|lookahead|plan(?:ificacion)? (?:de )?(?:tres|3) semanas)\b/.test(message);
+    const wantsGantt = /\bgantt\b/.test(message);
+    const wantsLink = wantsChecklist || wantsGantt ||
+      /\b(?:vincula|asocia|enlaza)(?:r|la|lo|rla|rlo)?\b/.test(message) ||
+      /\b(?:vinculad|asociad|enlazad)[ao] (?:a|con) (?:la |una )?(?:traba|restriccion|partida)\b/.test(message);
+    if ((a.constraint && (a.task || a.restriction)) || !!a.task !== !!a.restriction ||
+      (unlinked && (a.task || a.constraint)) ||
+      (!unlinked && wantsLink && ((!a.task && !a.constraint) || (wantsChecklist && !a.task) || (wantsGantt && !a.constraint)))) {
       throw new Error('Indica una traba de la Gantt, o una partida y su restricción de seguridad del checklist.');
     }
     const gantt = a.constraint ? traba(await api.planningProject(p.id), a.constraint) : undefined;
@@ -151,8 +173,10 @@ export const alertTools: Tool[] = [
     const safety = checklist && findOne(checklist.task.constraints.filter(c =>
       c.category === 'SEGURIDAD' && c.approvalStatus === 'APPROVED'), a.restriction, c => [c.title, c.id], 'restricción de seguridad aprobada');
     const text = ['Publicar urgencia de seguridad en ' + p.name, 'Frente · ' + a.front, a.description,
-    'Responsable · ' + lead.fullName + ' (' + lead.email + ')', gantt && gantt.wbsCode + ' · ' + gantt.cause,
-    safety && checklist && checklist.task.wbsCode + ' · ' + safety.title].filter(Boolean).join('\n');
+    'Responsable · ' + lead.fullName + ' (' + lead.email + ')', gantt && 'Gantt · ' + gantt.wbsCode + ' · ' + gantt.cause,
+    safety && checklist && 'Checklist · ' + checklist.task.wbsCode + ' · ' + safety.title,
+    gantt || safety ? 'La partida quedará bloqueada hasta el cierre por Prevención o Administración de la obra.'
+      : 'Sin vínculo a una partida. Esta urgencia no bloqueará la planificación.'].filter(Boolean).join('\n');
     return {
       text, animation: 'alert', execute: async () => {
         const saved = await hseApi.publish({ ...body, constraintId: gantt?.id, lookaheadConstraintId: safety?.id });
@@ -174,6 +198,6 @@ export const alertTools: Tool[] = [
     reason: ref.max(1000),
   }), (ctx, a) => transition(ctx, a, a.reason), raw => {
     const m = /^(?:resuelve|cierra) (?:la )?(?:urgencia )?(hse-\d+)(?: (?:de|en) (?:la obra )?(.+?))?(?:\s*[:,]| por| con motivo)\s*(.+)$/iu.exec(raw);
-    if (m) return { folio: m[1], project: m[2], reason: m[3] };
+    if (m && !/^favor\b/i.test(m[3])) return { folio: m[1], project: m[2], reason: m[3] };
   }),
 ];

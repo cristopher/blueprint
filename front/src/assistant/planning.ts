@@ -13,9 +13,11 @@ const summary = (p: RealPlanningProject) => [
   p.scenario?.forecast ? p.scenario.delayDays + ' días de atraso, ' + money(p.scenario.totalClp) +
     (p.scenario.totalUf ? ' (' + p.scenario.totalUf + ' UF)' : '') : p.planError || 'sin proyección',
   active(p).length + ' trabas activas',
-].join(' · ');
+  p.hseBlocks?.length && 'Publicación bloqueada por seguridad · ' + p.hseBlocks.join(', '),
+].filter(Boolean).join(' · ');
 const blocks = (p: RealPlanningProject) => active(p).map(c => [
   c.wbsCode, c.taskName, c.cause, c.erpPoNumber, c.slipDays + ' días',
+  c.isHardGate && 'Bloqueo HSE',
 ].filter(Boolean).join(' · '));
 const path = (p: RealPlanningProject) => '/obras/' + encodeURIComponent(p.id);
 const views = z.enum(['resumen', 'gantt', 'ruta_critica', 'trabas', 'decisiones', 'seguimiento', 'presupuesto', 'bitacora']);
@@ -28,10 +30,12 @@ function details(p: RealPlanningProject, view: z.infer<typeof views>, item?: str
       if (!plan) return ['No hay plan publicado.'];
       const tasks = view === 'ruta_critica' ? plan.tasks.filter(t => p.scenario?.forecast?.criticalWbs.includes(t.wbs)) : plan.tasks;
       const selected = item ? [findOne(tasks, item, t => [t.wbs, t.name], 'partida')] : tasks;
+      const gated = new Set(p.hseBlockedWbs ?? p.constraints.filter(c => c.isHardGate).map(c => c.wbsCode));
       return selected.map(t => {
         const timing = p.scenario?.forecast?.tasks.find(r => r.wbs === t.wbs);
         return [
           t.wbs + ' · ' + t.name, t.durationDays + ' días',
+          gated.has(t.wbs) && 'Partida bloqueada por seguridad',
           timing && 'inicio ' + timing.earlyStart, timing && 'holgura ' + timing.floatDays,
           timing?.critical && 'crítica', t.predecessors.length && 'depende de ' + t.predecessors.join(', '),
         ].filter(Boolean).join(' · ');
@@ -68,6 +72,7 @@ async function simulate(ctx: Context, args: z.infer<typeof intervention>, decidi
   const p = await api.planningProject(id);
   if (deciding) requirePermission(p.canDecide === true);
   const c = traba(p, args.constraint);
+  if (c.isHardGate) throw new Error('Partida bloqueada por seguridad · ' + c.wbsCode + '. Resuelve la urgencia antes de simular una recuperación.');
   const payload = { constraintId: c.id, costClp: args.costClp, recoverDays: args.recoverDays };
   const { scenario: s, revision } = await api.planningSimulate(id, payload);
   if (p.revision !== revision) throw new Error('La obra cambió. Vuelve a simular antes de decidir.');
@@ -227,6 +232,7 @@ export const planningTools: Tool[] = [
     requirePermission(canPublish(ctx.user, p.id));
     const current = await api.planningProject(p.id);
     requirePermission(current.canPublish);
+    if (current.hseBlocks?.length) throw new Error('Publicación bloqueada por seguridad · ' + current.hseBlocks.join(', '));
     const { text, payload } = publishDraft(current, a);
     return {
       text, animation: 'blueprint', execute: async () => {

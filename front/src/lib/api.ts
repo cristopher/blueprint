@@ -1172,6 +1172,7 @@ export interface RealScenario {
 }
 
 export interface RealPlanningConstraint {
+  isHardGate?: boolean;
   id: string;
   projectId: string;
   wbsCode: string;
@@ -1192,6 +1193,8 @@ export interface RealPlanningConstraint {
 }
 
 export interface RealPlanningProject {
+  hseBlocks?: string[];
+  hseBlockedWbs?: string[];
   revision: string;
   planError: string | null;
   canPublish: boolean;
@@ -1262,6 +1265,9 @@ export interface AlertActionLog {
 }
 
 export interface PreventiveAlert {
+  isHardGate?: boolean;
+  constraintId?: string;
+  ganttWbs?: string;
   notificationNote?: string;
   id: string;
   projectId: string;
@@ -1411,6 +1417,7 @@ export interface LookaheadConstraintItem {
 }
 
 export interface LookaheadTask {
+  hseBlocks?: string[];
   owner?: string;
   id: string;
   wbsCode: string;
@@ -1439,6 +1446,7 @@ export interface LookaheadErpProjectSummary {
 }
 
 export interface LookaheadPlanRecord {
+  hseBlocks?: string[];
   version?: number;
   updatedBy?: string;
   updatedAt?: string;

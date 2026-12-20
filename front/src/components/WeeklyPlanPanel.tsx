@@ -92,6 +92,19 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
     return () => { active = false; };
   }, [loadAlerts, onReady]);
 
+  useEffect(() => {
+    const onSse = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.type === 'hse_alert' && detail.projectId === projectId) void loadAlerts();
+    };
+    window.addEventListener('destraba:sse-event', onSse);
+    window.addEventListener('destraba:stream-open', loadAlerts);
+    return () => {
+      window.removeEventListener('destraba:sse-event', onSse);
+      window.removeEventListener('destraba:stream-open', loadAlerts);
+    };
+  }, [loadAlerts, projectId]);
+
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
     if (!file || busy) return;
@@ -367,6 +380,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
 
                       {/* Human-in-the-loop single decision */}
                       <div className="flex items-center gap-2 flex-wrap">
+                        {alert.isHardGate && <span className="text-[13px] font-semibold text-[#991B1B]">Gestión bloqueada por seguridad</span>}
                         {status === 'APPROVED' ? (
                           <span className="px-3 py-1.5 rounded-[6px] bg-[#DCFCE7] text-[#166534] text-[12.5px] font-semibold inline-flex items-center gap-1.5">
                             <CheckCircle2 className="w-4 h-4" />
@@ -382,7 +396,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                           <>
                             <button
                               type="button"
-                              disabled={busy}
+                              disabled={busy || alert.isHardGate}
                               onClick={() => void handleDecision(alert.id, 'dismiss')}
                               className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] hover:bg-[#F3F4F6] text-[#4B525E] text-[12.5px] font-medium inline-flex items-center gap-1"
                             >
@@ -391,7 +405,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                             </button>
                             <button
                               type="button"
-                              disabled={busy}
+                              disabled={busy || alert.isHardGate}
                               onClick={() => void handleDecision(alert.id, 'approve')}
                               className="min-h-11 px-3.5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
                             >

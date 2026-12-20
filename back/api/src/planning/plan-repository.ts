@@ -6,6 +6,7 @@ import { LocalDateSchema } from '@destraba/shared/dist/planning/calendar';
 import { TaskSchema } from '@destraba/shared/dist/planning/contracts';
 import { schedule } from '@destraba/shared/dist/planning/cpm';
 import { GovernanceService } from '../governance/governance.service';
+import { activeHse, assertHseClear, auditHseDenial, withHseGates } from '../governance/hse-gates';
 import { ProjectGuard } from '../auth/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
 import { validationMessages } from '../common/validation';
@@ -36,7 +37,7 @@ const conflict = () => new ConflictException('Ya existe otra versión. Actualiza
 export class PlanRepository {
   private readonly db;
 
-  constructor(prisma: PrismaService, private readonly guard: ProjectGuard, private readonly governance: GovernanceService) {
+  constructor(private readonly prisma: PrismaService, private readonly guard: ProjectGuard, private readonly governance: GovernanceService) {
     this.db = scopedClient(prisma);
   }
 
@@ -50,7 +51,12 @@ export class PlanRepository {
       const byDate = { orderBy: { createdAt: 'desc' as const } };
       const baseline = first && snapshot(first);
       const current = last && snapshot(last);
-      const planningConstraints = await tx.planningConstraint.findMany(byDate);
+      const alerts = await activeHse(tx, ctx.tenantId, projectId);
+      const lookahead = alerts.some(a => a.lookaheadConstraintId)
+        ? await tx.lookaheadState.findFirst({ select: { payload: true } }) : null;
+      const { blocks, constraints: planningConstraints } = withHseGates(
+        await tx.planningConstraint.findMany(byDate), alerts, lookahead?.payload,
+      );
       const versions = [...new Set(planningConstraints
         .filter(c => c.status === 'OPEN' || c.status === 'CONFIRMED')
         .map(c => c.planVersion)
@@ -67,7 +73,8 @@ export class PlanRepository {
           ? 'Plan incompleto. Revisa las partidas y la fecha de inicio del plan importado.' : null,
         buildingsCount: await tx.projectBuilding.count(),
         budgetAccounts: await tx.budgetAccount.findMany({ orderBy: { code: 'asc' } }),
-        planningConstraints,
+        planningConstraints, hseBlocks: alerts.map(a => a.folio),
+        hseBlockedWbs: [...new Set(blocks.flatMap(b => b.wbsCode ? [b.wbsCode] : []))],
         planningDecisions: decisions.map(d => ({ ...d, actionItems: actionItems.filter(a => a.decisionId === d.id) })),
         actionItems, auditLogs: await tx.auditLog.findMany({ ...byDate, take: 15 }),
       };
@@ -96,6 +103,7 @@ export class PlanRepository {
         if (!project) throw new ForbiddenException('No se puede publicar en esta obra.');
         const latest = await tx.planVersion.aggregate({ where: published, _max: { versionNumber: true } });
         if ((latest._max.versionNumber ?? 0) !== expectedVersion) throw conflict();
+        await assertHseClear(tx, user, projectId, 'PLAN_PUBLISH', {});
         // Weekly imports share the sequence but never replace a published plan.
         const all = await tx.planVersion.aggregate({ _max: { versionNumber: true } });
         const versionNumber = (all._max.versionNumber ?? 0) + 1;
@@ -126,7 +134,7 @@ export class PlanRepository {
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002','P2034'].includes(error.code)) {
         throw conflict();
       }
-      throw error;
+      return auditHseDenial(error, this.prisma, this.governance);
     }
   }
 }

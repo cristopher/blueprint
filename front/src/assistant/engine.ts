@@ -192,6 +192,8 @@ export async function prepareCommand(c: Command): Promise<Outcome> {
       'list_contacts',
       'whatsapp_messages',
       'hse_alerts',
+      'hse_acknowledge',
+      'hse_resolve',
       'list_calls',
       'download_whatsapp',
       'list_automations',

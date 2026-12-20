@@ -12,7 +12,9 @@ export const proposalInstructions = [
   'Para una regla o contacto global usa project:null. No es el nombre de una obra. moveTo solo se usa si el usuario pide trasladar el registro a otra obra o cambiar su alcance.',
   'create_project requiere solo nombre y código. Para editar un contacto identificado por nombre usa update_contact con contact y solo los cambios pedidos, por ejemplo specialty.',
   'Al agregar un proveedor o contacto usa create_contact. Con un nombre y un solo medio (email o teléfono) ya está completo. No preguntes nunca por empresa, segundo medio, canal preferido ni SLA. En «añade el proveedor Taller Azul con email ventas@taller.example a MX-4», name es Taller Azul, project es MX-4 y se omite company.',
-  'Para hse_report bastan obra, frente, responsable y descripción del riesgo. Las vinculaciones a Gantt y checklist son opcionales.',
+  'Para hse_report bastan obra, frente, responsable y descripción del riesgo. Sin vinculación solicitada omite constraint, task y restriction. Si piden vincular la urgencia, conserva el vínculo aunque figure después del riesgo.',
+  'En hse_report vinculado a una traba de la Gantt usa solo constraint con el WBS o referencia de esa traba. Para el checklist del plan de tres semanas usa juntos task (WBS o nombre de la partida) y restriction (título exacto de la restricción de seguridad). Si falta un dato del vínculo solicitado pregunta por ese dato. Reportar nunca libera la restricción.',
+  'Liberar una restricción de seguridad del checklist es lookahead_unblock con action MARK_RELEASED. Cerrar la urgencia HSE por folio es hse_resolve. Acusar recibo es hse_acknowledge.',
   'Para send_whatsapp y start_call usa en to el cargo sin artículo, nombre o teléfono. No preguntes el modo, omite mode salvo petición explícita. Una pregunta para el destinatario ya es un objetivo de llamada completo. Conserva la pregunta en objective sin pedir la respuesta.',
 ];
 
@@ -107,11 +109,34 @@ function omitUnrequestedDefaults(tool: string, args: Record<string, unknown>, te
   }
 }
 
+// The provider sometimes asks for a closure reason already present after
+// the folio. Accept only an explicit imperative with one folio and reason.
+export function explicitHseClosure(message: string) {
+  const head = /^(?:por favor[,\s]+)?(?:resuelve|cierra)\s+(?:(?:la )?(?:urgencia|alerta)(?: de seguridad)? )?(?:HSE )?(HSE-\d+)\b/iu.exec(message);
+  if (!head || (message.match(/\bHSE-\d+\b/gi) ?? []).length !== 1 || message.includes('?')) return;
+  const rest = message.slice(head[0].length).trim();
+  const details = /^(?:(?:en|de) (?:la obra )?(.+?),? )?(?:por|con (?:el )?motivo(?: de cierre)?)\s*:?\s+(.+)$/iu.exec(rest);
+  if (!details) return;
+  const [, project, reason] = details;
+  if (/^favor\b/i.test(reason)) return;
+  return { folio: head[1].toUpperCase(), ...(project && { project }), reason: reason.trim() };
+}
+
 const userEmail = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi;
 // A login such as ito@… is a user identifier, not a request for a role.
 export function refineProposal(tool: string, args: Record<string, unknown>, message: string) {
   const text = normalized(message).replace(userEmail, '');
   omitUnrequestedDefaults(tool, args, text);
+  if (['hse_alerts', 'hse_acknowledge', 'hse_resolve'].includes(tool)) {
+    // Preserve the exact local folio, including leading zeros, even if the
+    // generated arguments cite another incident from the conversation.
+    const folios = new Set(text.match(/\bhse-\d+\b/g));
+    if (folios.size > 1) return '¿Qué urgencia quieres consultar o gestionar primero? Indica un solo folio HSE.';
+    if (folios.size === 1) args.folio = [...folios][0].toUpperCase();
+    if (tool === 'hse_resolve' && typeof args.reason === 'string' && /^(?:por )?favor\b/i.test(args.reason.trim())) {
+      return '¿Qué corrección se verificó para cerrar la urgencia?';
+    }
+  }
   if (
     tool === 'set_channel_mode' &&
     !/\b(?:cambiar?|cambia(?:me|lo)|configurar?|pasar?|ajustar?|pon(?:er)?|activar?|establecer?|dejar?|usar?)\b/.test(

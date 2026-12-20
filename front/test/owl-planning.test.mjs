@@ -133,12 +133,98 @@ test('HSE assignee can acknowledge but only an authorized manager can close', as
   assert.equal(calls.filter(c => c.method !== 'GET').length, 1);
 });
 
+test('HSE gates block publication, simulation and decisions before preview, including weekly dismissals', async t => {
+  const gated = { ...project, hseBlocks: ['HSE-008'], constraints: [{ ...project.constraints[0], isHardGate: true }] };
+  const weekly = { alerts: [{ id: 'a', wbsCode: 'SEM-01', constraintId: 'block', ganttWbs: 'L-03', erpCheck: {} }] };
+  const calls = requests(t, ({ url }) => url.includes('/weekly/') ? [weekly] : gated);
+  const summary = await prepare('planning_detail', context('AUDITOR_ITO'), { view: 'trabas' });
+  assert.match(summary.text, /HSE-008/);
+  assert.match(summary.text, /L-03.*[Bb]loqueo/);
+  for (const [name, args] of [
+    ['planning_publish', { tasks: [{ wbs: 'B', name: 'Muros', durationDays: 5 }] }],
+    ['planning_simulate', option],
+    ['planning_decide', { ...option, status: 'APPROVED' }],
+    ['weekly_action', { alert: 'SEM-01', action: 'approve' }],
+    ['weekly_action', { alert: 'SEM-01', action: 'dismiss' }],
+  ]) await assert.rejects(prepare(name, context(), args), /bloque.*seguridad/i);
+  weekly.alerts[0].constraintId = 'free';
+  weekly.alerts[0].ganttWbs = 'B';
+  gated.constraints.push({ id: 'free', wbsCode: 'B', isHardGate: false });
+  assert.ok((await prepare('weekly_action', context(), { alert: 'SEM-01', action: 'approve' })).execute);
+  assert.ok(calls.every(c => c.method === 'GET'));
+});
+
+test('a checklist-only incident identifies the affected Gantt task without a material shortage', async t => {
+  const tasks = ['L-03', 'R-02'].map(wbs => ({ wbs, name: wbs, predecessors: [], durationDays: 2 }));
+  requests(t, () => ({ ...project, current: { tasks }, constraints: [],
+    hseBlocks: ['HSE-006'], hseBlockedWbs: ['R-02'] }));
+  const read = await prepare('planning_detail', context('AUDITOR_ITO'), { view: 'gantt' });
+  assert.match(read.text, /R-02.*bloqueada por seguridad/);
+  assert.doesNotMatch(read.text, /L-03.*bloqueada/);
+});
+
+test('HSE report previews and confirmed payloads distinguish Gantt, checklist and unlinked reports', async t => {
+  const item = { category: 'SEGURIDAD', approvalStatus: 'APPROVED', title: 'Andamio', id: 'check' };
+  const plan = { projectId: p.id, tasks: [{ wbsCode: 'R', constraints: [item] }] };
+  const calls = requests(t, ({ url, method, body }) => method === 'POST' ? { ...body, status: 'OPEN', folio: 'HSE-001' }
+    : url.includes('/lookahead/') ? [plan] : project);
+  const ctx = context('HSE_OFFICER');
+  const base = { front: 'Norte', assignee: 'Alba', description: 'Riesgo' };
+  for (const [link, label, constraintId, lookaheadConstraintId] of [
+    [{ constraint: 'L-03' }, /Gantt.*L-03/, 'block', undefined],
+    [{ task: 'R', restriction: 'Andamio' }, /[Cc]hecklist.*R.*Andamio/, undefined, 'check'],
+    [{}, /Sin vínculo/, undefined, undefined],
+  ]) {
+    const draft = await prepare('hse_report', ctx, { ...base, ...link });
+    assert.match(draft.text, label);
+    const result = await draft.execute();
+    assert.match(result.text, constraintId || lookaheadConstraintId ? /bloqueada/i : /Sin vínculo/);
+    assert.equal(calls.at(-1).body.constraintId, constraintId);
+    assert.equal(calls.at(-1).body.lookaheadConstraintId, lookaheadConstraintId);
+  }
+  await assert.rejects(prepare('hse_report', { ...ctx, message: 'Vincula la urgencia a la traba de Gantt L-03' }, base), /Gantt/);
+  await assert.rejects(prepare('hse_report', { ...ctx, message: 'Vincúlala al checklist de R' }, { ...base, constraint: 'R' }), /checklist/);
+  const hazard = 'Reporta riesgo asociado a una excavación sin protección desde hace tres semanas';
+  assert.match((await prepare('hse_report', { ...ctx, message: hazard }, base)).text, /Sin vínculo/);
+});
+
+test('a linked urgency needs a site signer even for operations management', async t => {
+  const alert = { id: 'a', folio: 'HSE-002', projectId: p.id, status: 'ACKNOWLEDGED', constraintId: 'block' };
+  requests(t, () => [alert]);
+  const args = { folio: alert.folio, reason: 'Se verificaron las barandas' };
+  const manager = context('SITE_CHIEF', 'OPERATIONS_MANAGER');
+  for (const role of [manager, context('AUDITOR_ITO', 'TENANT_ADMIN'), context('SITE_CHIEF')]) {
+    await assert.rejects(prepare('hse_resolve', role, args), /permiso/);
+  }
+  for (const role of [context('HSE_OFFICER'), context('SITE_ADMIN')]) assert.ok((await prepare('hse_resolve', role, args)).execute);
+  alert.constraintId = null;
+  assert.ok((await prepare('hse_resolve', manager, args)).execute);
+});
+
+test('a renewed HSE lock takes precedence over a past release in the checklist', async t => {
+  const item = { id: 'i', category: 'SEGURIDAD', title: 'Andamio', approvalStatus: 'APPROVED', releaseStatus: 'BLOQUEADA',
+    automationLogs: [{ action: 'MARK_RELEASED', detail: 'Restricción marcada como liberada' }] };
+  const task = { id: 't', wbsCode: 'R', name: 'Radier', constraints: [item], hseBlocks: ['HSE-008'] };
+  const plan = { id: 'l', projectId: p.id, tasks: [task], hseBlocks: task.hseBlocks };
+  requests(t, () => [plan]);
+  const args = { task: 'R', restriction: item.title, action: 'MARK_RELEASED' };
+  const read = await prepare('lookahead_list', context(), { task: 'R', status: 'bloqueada' });
+  assert.match(read.text, /HSE-008/);
+  assert.doesNotMatch(read.text, /marcada como liberada/);
+  await assert.rejects(prepare('lookahead_demo', context(), {}), /HSE-008/);
+  await assert.rejects(prepare('lookahead_unblock', context(), args), /HSE-008/);
+  task.hseBlocks.length = 0;
+  await assert.rejects(prepare('lookahead_unblock', context('SITE_CHIEF'), args), /Prevención/);
+  assert.ok((await prepare('lookahead_unblock', context('HSE_OFFICER'), args)).execute);
+});
+
 test('offline planning commands retain money, WBS and literal incident text', () => {
   const match = (name, text) => byName.get(name).match(text, text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
   assert.deepEqual(match('planning_simulate', 'Simula traba L-03 por $160.000 para recuperar 2 días'), { ...option, constraint: 'l-03' });
   assert.equal(match('planning_simulate', 'Simula traba L-03 por 2 días con costo de $160.000').costClp, '160000');
   assert.equal(match('planning_decide', 'Aprueba traba L-03 por 2 días'), undefined);
   assert.equal(match('planning_decide', 'Aprueba traba L-03 por 2 días con costo de 450 UF'), undefined);
+  assert.equal(match('hse_resolve', 'Cierra HSE-001 por favor'), undefined);
   assert.deepEqual(match('hse_report', 'Reporta urgencia en P-01, frente Nivel 4, responsable Alba Sol: Riesgo de caída'), {
     project: 'P-01', front: 'Nivel 4', assignee: 'Alba Sol', description: 'Riesgo de caída',
   });

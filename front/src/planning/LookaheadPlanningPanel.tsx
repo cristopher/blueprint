@@ -1,7 +1,7 @@
 import { FilterField, matchesQuery } from '../industrial/FilterField';
 import { LoadingDots } from '../industrial/LoadingDots';
 import { ViewSkeleton } from '../industrial/ViewSkeleton';
-import { canReportHse, openHseReport } from '../lib/hse';
+import { canReportHse, canSignHse, openHseReport } from '../lib/hse';
 import type { AuthUser, LookaheadTask } from '../lib/api';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
@@ -136,6 +136,7 @@ function getQuickActions(
 }
 
 function state(task: LookaheadTask) {
+  if (task.hseBlocks?.length) return 'Bloqueada';
   const active = task.constraints.filter(c => c.approvalStatus === 'APPROVED');
   if (active.some(c => c.releaseStatus === 'BLOQUEADA')) return 'Bloqueada';
   return active.length && active.every(c => c.releaseStatus === 'LIBERADA') ? 'Lista' : 'Pendiente';
@@ -257,7 +258,18 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
   useEffect(() => {
     void loadData(projectId);
-    return () => { generation.current++; };
+    const refresh = () => { void loadData(projectId); };
+    const onSse = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.type === 'hse_alert' && detail.projectId === projectId) refresh();
+    };
+    window.addEventListener('destraba:sse-event', onSse);
+    window.addEventListener('destraba:stream-open', refresh);
+    return () => {
+      generation.current++;
+      window.removeEventListener('destraba:sse-event', onSse);
+      window.removeEventListener('destraba:stream-open', refresh);
+    };
   }, [projectId, loadData]);
 
   const visibleTasks = (plan?.tasks ?? []).filter(t =>
@@ -604,12 +616,13 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             ref={fileInputRef}
             type="file"
             aria-label="Archivo Lookahead" accept=".xlsx,.csv"
+            disabled={!!plan?.hseBlocks?.length}
             className="hidden"
             onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
           />
           <button
             type="button"
-            disabled={busy || !projectId}
+            disabled={busy || !projectId || !!plan?.hseBlocks?.length}
             onClick={() => fileInputRef.current?.click()}
             className="min-h-11 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
@@ -623,7 +636,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
           <button
             type="button"
-            disabled={busy || !projectId}
+            disabled={busy || !projectId || !!plan?.hseBlocks?.length}
             onClick={() => void handleLoadBathroomDemo()}
             className="min-h-11 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#132347] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
@@ -693,6 +706,9 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
         </div>
       ) : (
         <>
+          {!!plan.hseBlocks?.length && <p role="status" className="p-3 rounded-md bg-red-50 text-red-800">
+            No puedes reemplazar el plan mientras haya urgencias de seguridad vinculadas · {plan.hseBlocks.join(', ')}
+          </p>}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
             <span>{plan.projectName} · v{plan.version} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
             <button type="button" className="dx-plan-jump" disabled={busy} onClick={() => void loadData(projectId)}>
@@ -942,6 +958,9 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                       <h3 aria-live="polite" className="text-[19px] font-semibold text-[#132347] mt-1.5">
                         {selectedTask.name}
                       </h3>
+                      {!!selectedTask.hseBlocks?.length && <p role="status" className="font-semibold text-[#991B1B]">
+                        Partida bloqueada por seguridad · {selectedTask.hseBlocks.join(', ')}
+                      </p>}
                     </div>
 
                     {/* Execution mode toggle: Por la casa vs Subcontratista */}
@@ -1238,6 +1257,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                               Reportar urgencia HSE
                             </button>}
                           {/* Unblock Automation Actions */}
+                          {item.category === 'SEGURIDAD' && item.releaseStatus !== 'LIBERADA' && !canSignHse(user, projectId) &&
+                            <p className="text-[13px] text-[#92400E]">Requiere la firma de Prevención o Administración de la obra.</p>}
                           {item.releaseStatus !== 'LIBERADA' ? (
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                               {actions.map((act) => {
@@ -1256,7 +1277,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                                   <button
                                     key={act}
                                     type="button"
-                                    disabled={busy}
+                                    disabled={busy || (act === 'MARK_RELEASED' && (!!selectedTask.hseBlocks?.length ||
+                                      (item.category === 'SEGURIDAD' && !canSignHse(user, projectId))))}
                                     onClick={() => void handleUnblock(item.id, act)}
                                     className={`h-8 px-3 rounded-[6px] text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors ${
                                       act === 'MARK_RELEASED'

@@ -179,6 +179,59 @@ test('a request to show a resolved safety alert can only read it', async () => {
   });
 });
 
+test('the requested HSE folio survives a mistaken model selection and a lookup stays read-only', async () => {
+  for (const tool of ['hse_acknowledge', 'hse_resolve', 'hse_report', 'hse_alerts']) {
+    for (const message of [
+      'Muestra la urgencia HSE-001',
+      'Por favor, muéstrame el estado de hse-001',
+      '¿Está resuelta la urgencia HSE-001?',
+    ]) {
+      const result = await planCommand(
+        { ...request, message },
+        provider(proposal(tool, { folio: 'HSE-002', reason: 'Otra urgencia' })),
+      );
+      assert.equal(result.tool, 'hse_alerts');
+      assert.equal(result.args.folio, 'HSE-001');
+      assert.equal(result.args.reason, undefined);
+      assert.equal(result.args.status, undefined);
+    }
+  }
+  for (const tool of ['hse_acknowledge', 'hse_resolve']) {
+    const message = tool === 'hse_acknowledge' ? 'Acusa recibo de HSE-007' : 'Resuelve hse-007 por barandas reparadas';
+    const result = await planCommand({ ...request, message }, provider(proposal(tool, { folio: 'HSE-001' })));
+    assert.equal(result.tool, tool);
+    assert.equal(result.args.folio, 'HSE-007');
+    const ambiguous = await planCommand(
+      { ...request, message: message + ' y HSE-013' },
+      provider(proposal(tool, { folio: 'HSE-007' })),
+    );
+    assert.equal(ambiguous.tool, 'clarify');
+  }
+});
+
+test('a complete HSE closure keeps the literal reason when the planner asks for it again', async () => {
+  const reason = 'andamios reparados e inspeccionados en terreno';
+  for (const message of [
+    'Resuelve la urgencia HSE HSE-001 en CORD-01 por ' + reason,
+    'Cierra la alerta de seguridad hse-001 en la obra CORD-01 con motivo de cierre: ' + reason,
+    'Cierra HSE-001 en CORD-01 con motivo ' + reason,
+  ]) {
+    for (const result of [proposal('clarify', {}), proposal('hse_resolve', { folio: 'HSE-002', reason: 'Otro' })]) {
+      const answer = await planCommand({ ...request, message }, provider(result));
+      assert.deepEqual(answer, { tool: 'hse_resolve', args: { project: 'CORD-01', folio: 'HSE-001', reason } });
+    }
+  }
+  for (const message of ['Cierra HSE-001', 'Cierra HSE-001 por', 'Cierra HSE-001 por favor', '¿Puedo cerrar HSE-001 por reparación?']) {
+    const answer = await planCommand({ ...request, message }, provider(proposal('clarify', {})));
+    assert.equal(answer.tool, 'clarify');
+  }
+  const polite = await planCommand(
+    { ...request, message: 'Cierra HSE-001 por favor' },
+    provider(proposal('hse_resolve', { folio: 'HSE-001', reason: 'favor' })),
+  );
+  assert.equal(polite.tool, 'clarify');
+});
+
 test('an unambiguous user email in an instruction cannot be truncated by the model', async () => {
   const result = await planCommand(
     { ...request, message: 'Activa los avisos de stock para operadoraabc123@example.invalid por WhatsApp' },

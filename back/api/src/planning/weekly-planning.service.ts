@@ -17,6 +17,7 @@ import { parseWeeklyPlan, weeklyBalances, type WeeklyPlanRow } from './weekly-im
 import { PrismaService } from '../prisma/prisma.service';
 import { ErpService } from '../integrations/erp/erp.service';
 import { GovernanceService } from '../governance/governance.service';
+import { assertHseClear, auditHseDenial, blocksTarget, lockHse, projectHseBlocks } from '../governance/hse-gates';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
 import { AutomationsService } from '../automations/automations.service';
 import { VoiceService } from '../voice/voice.service';
@@ -38,6 +39,7 @@ export interface AlertActionLog {
 }
 
 export interface PreventiveAlert {
+  isHardGate?: boolean;
   id: string;
   constraintId?: string;
   ganttWbs?: string;
@@ -190,6 +192,17 @@ export class WeeklyPlanningService {
       }));
       const shortages = supply ? supply.shortages : balances.filter(b => b.shortageQty > 0);
       const { warehouseContact, managerContact } = await this.contacts(ctx.tenantId, projectId, tx);
+      // Lock before touching any constraint, in the same order as decisions
+      // and linked HSE reports. New shortages do not release a work front.
+      await lockHse(tx, projectId);
+      const blocks = await projectHseBlocks(tx, scope);
+      const guardReimport = async (constraint: { id: string; wbsCode: string }) => {
+        if (blocks.some(b => blocksTarget(b, { constraintId: constraint.id, wbsCode: constraint.wbsCode }))) {
+          await assertHseClear(tx, ctx, projectId, 'WEEKLY_REIMPORT', {
+            constraintId: constraint.id, wbsCode: constraint.wbsCode,
+          });
+        }
+      };
       const versionNumber = (latest._max.versionNumber ?? 0) + 1;
       const plan = await tx.planVersion.create({ data: {
         ...scope, versionNumber, authorId: ctx.userId, kind: 'WEEKLY_UPLOAD',
@@ -220,6 +233,7 @@ export class WeeklyPlanningService {
           const match = covered.get(candidate.sourceRef);
           if (!match || match.matchedSku !== candidate.erpSku ||
               (match.row.ganttRef || match.row.wbsCode) !== candidate.wbsCode) continue;
+          await guardReimport(candidate);
           await tx.planningConstraint.update({
             where: { id: candidate.id, ...scope },
             data: {
@@ -264,6 +278,11 @@ export class WeeklyPlanningService {
           },
         });
 
+        // A linked alert follows its constraint ID. Moving that constraint
+        // must not silently remove the gate from its original Gantt task.
+        if (existingConstraint && existingConstraint.wbsCode !== targetWbs) {
+          await guardReimport(existingConstraint);
+        }
         const fields = {
           wbsCode: targetWbs,
           taskName: row.taskName,
@@ -351,12 +370,15 @@ export class WeeklyPlanningService {
         },
       });
 
+      for (const a of alerts) a.isHardGate = blocks.some(b => blocksTarget(b, {
+        constraintId: a.constraintId, wbsCode: a.ganttWbs || a.wbsCode,
+      }));
       return record;
     }, { isolationLevel: 'RepeatableRead', timeout: 30_000 }).catch(error => {
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
         throw new ConflictException('La obra cambió durante la importación. Actualiza la vista y vuelve a intentarlo.');
       }
-      throw error;
+      return auditHseDenial(error, this.prisma, this.governance);
     });
 
     // Do not expose an upload or dispatch external work until the tasks, constraints and audit commit.
@@ -439,20 +461,26 @@ export class WeeklyPlanningService {
     });
     if (projectId && !projects.length) throw new NotFoundException('Obra no disponible.');
     const allowed = new Set(projects.map(p => p.id));
-    const list = this.uploads.filter(u => u.tenantId === ctx.tenantId && allowed.has(u.projectId));
+    const list = this.uploads.filter(u => u.tenantId === ctx.tenantId && allowed.has(u.projectId))
+      .map(u => ({ ...u, alerts: u.alerts.map(a => ({ ...a })) }));
+    const gates = new Map(await Promise.all([...new Set(list.filter(u => u.alerts.length).map(u => u.projectId))]
+      .map(async id => [id, await projectHseBlocks(this.prisma, { tenantId: ctx.tenantId, projectId: id })] as const)));
 
     const constraintIds = list.flatMap((u) =>
       u.alerts.map((a) => a.constraintId).filter((id): id is string => Boolean(id)),
     );
-    if (constraintIds.length > 0) {
+    if (gates.size > 0) {
       const dbConstraints = await this.prisma.planningConstraint.findMany({
         where: { tenantId: ctx.tenantId, id: { in: constraintIds } },
-        select: { id: true, status: true, erpSku: true, shortageQty: true },
+        select: { id: true, status: true, erpSku: true, shortageQty: true, wbsCode: true },
       });
       const statusMap = new Map(dbConstraints.map((c) => [c.id, c]));
       for (const u of list) {
         for (const a of u.alerts) {
           const constraint = a.constraintId ? statusMap.get(a.constraintId) : undefined;
+          a.isHardGate = gates.get(u.projectId)?.some(b => blocksTarget(b, {
+            constraintId: a.constraintId, wbsCode: constraint?.wbsCode || a.ganttWbs || a.wbsCode,
+          })) ?? false;
           if (constraint?.status === 'RESOLVED') {
             a.resolutionStatus = constraint.erpSku && constraint.shortageQty === 0 ? 'COVERED' : 'APPROVED';
           } else if (constraint?.status === 'DISMISSED') a.resolutionStatus = 'DISMISSED';
@@ -502,14 +530,20 @@ export class WeeklyPlanningService {
     if (action === 'approve' || action === 'dismiss') {
       projectContext(ctx, alert.projectId, 'plan.publish');
 
-      if (alert.constraintId) {
+      const wbsCode = alert.ganttWbs || alert.wbsCode;
+      if (alert.constraintId || wbsCode) {
         await this.prisma.$transaction(async (tx) => {
+          await assertHseClear(tx, ctx, alert.projectId, 'WEEKLY_ACTION', {
+            constraintId: alert.constraintId, wbsCode,
+          });
+          // Legacy history may identify only a task, without a persisted constraint.
+          if (!alert.constraintId) return;
           const updated = await tx.planningConstraint.updateMany({
             where: {
               id: alert.constraintId, tenantId: ctx.tenantId, projectId: alert.projectId,
               // Reimporting the same WBS updates one constraint. An older tab must
               // never authorize a different shortage using that shared identifier.
-              sourceRef: alert.wbsCode, wbsCode: alert.ganttWbs || alert.wbsCode,
+              sourceRef: alert.wbsCode, wbsCode,
               taskName: alert.taskName, materialName: alert.materialName, unit: alert.unit,
               requiredQty: alert.requiredQty, shortageQty: alert.shortageQty,
               erpPoNumber: alert.erpCheck.poNumber ?? null,
@@ -556,7 +590,7 @@ export class WeeklyPlanningService {
               poNumber: alert.erpCheck.poNumber || null,
             },
           });
-        });
+        }).catch(error => auditHseDenial(error, this.prisma, this.governance));
       }
 
       alert.resolutionStatus = action === 'approve' ? 'APPROVED' : 'DISMISSED';

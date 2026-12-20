@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { assertHseClear, auditHseDenial } from '../governance/hse-gates';
 import { PlanRepository } from './plan-repository';
 import { projectScenario, addDays } from './projection';
 import {
@@ -125,6 +126,8 @@ export class PlanningApiService {
       scenario,
       accounts,
       constraints: project.planningConstraints,
+      hseBlocks: project.hseBlocks,
+      hseBlockedWbs: project.hseBlockedWbs,
       revision: revision(current?.version, project.planningConstraints, project.planningDecisions),
       decisions: project.planningDecisions.map(({ idempotencyKey, requestFingerprint, ...d }) => d),
       actionItems: project.actionItems,
@@ -188,11 +191,11 @@ export class PlanningApiService {
       );
     }
 
-    const detail = await this.loadAndComputeProject(ctx, projectId, {
-      constraintId: parsed.data.constraintId,
-      costClp: parsed.data.costClp,
-      recoverDays: parsed.data.recoverDays,
-    });
+    const project = await this.plans.read(ctx, projectId);
+    if (project.planningConstraints.some(c => c.id === parsed.data.constraintId && c.isHardGate)) {
+      throw new ConflictException('Partida bloqueada por seguridad. Resuelve la urgencia antes de simular.');
+    }
+    const detail = this.computeProject(project, parsed.data);
 
     if (!detail.scenario) throw new BadRequestException('La obra no tiene una planificación base publicada.');
     return {
@@ -262,6 +265,9 @@ export class PlanningApiService {
       if ((expectedRevision && current !== expectedRevision) ||
           current !== revision(project.current?.version, project.planningConstraints, project.planningDecisions)) throw stale();
 
+      if (status === 'APPROVED') {
+        await assertHseClear(tx, ctx, projectId, 'DECISION', { constraintId, wbsCode: constraint.wbsCode });
+      }
       const simulated = this.computeProject(project, { constraintId, costClp, recoverDays });
       if (!simulated.scenario) throw new BadRequestException('La obra no tiene una planificación base publicada.');
       const projectedBenefitClp = simulated.scenario.projectedBenefitClp ?? '0';
@@ -296,7 +302,7 @@ export class PlanningApiService {
         });
       }
       return { receipt, created: true, title };
-    });
+    }).catch(error => auditHseDenial(error, this.prisma, this.governance));
 
     if (result.created && status === 'APPROVED') {
       const { title, receipt: { folio: savedFolio } } = result;

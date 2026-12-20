@@ -552,12 +552,16 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
     void loadPortfolio();
     const onSse = (ev: Event) => {
       const detail = (ev as CustomEvent<{ type?: string }>).detail;
-      if (detail?.type === 'constraint_created') {
+      if (detail?.type === 'constraint_created' || detail?.type === 'hse_alert') {
         void loadPortfolio();
       }
     };
     window.addEventListener('destraba:sse-event', onSse);
-    return () => window.removeEventListener('destraba:sse-event', onSse);
+    window.addEventListener('destraba:stream-open', loadPortfolio);
+    return () => {
+      window.removeEventListener('destraba:sse-event', onSse);
+      window.removeEventListener('destraba:stream-open', loadPortfolio);
+    };
   }, [loadPortfolio, pathname]);
 
   const projectById = useMemo(
@@ -600,11 +604,12 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
   if (projectId && constraintId) {
     const proj = projectById.get(projectId);
     const constraint = proj?.constraints.find((c) => c.id === constraintId);
-    if (!proj || !constraint || !proj.scenario || proj.scenario.unmodeledConstraintIds.includes(constraint.id)) {
+    if (!proj || !constraint || constraint.isHardGate || !proj.scenario || proj.scenario.unmodeledConstraintIds.includes(constraint.id)) {
       return (
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
           <div className="font-semibold text-[#17191C]">
-            {constraint ? 'Falta vincular la traba a una partida del plan.' : 'Traba no encontrada'}
+            {constraint?.isHardGate ? 'Partida bloqueada por seguridad. Resuelve la urgencia antes de simular la recuperación.'
+              : constraint ? 'Falta vincular la traba a una partida del plan.' : 'Traba no encontrada'}
           </div>
           <button
             type="button"
@@ -746,7 +751,9 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
                       Reportar urgencia HSE
                     </button>
                   )}
-                  {!project.scenario || project.scenario.unmodeledConstraintIds.includes(constraint.id) ? (
+                  {constraint.isHardGate ? (
+                    <span className="text-[13px] font-semibold text-[#991B1B]">Partida bloqueada por seguridad</span>
+                  ) : !project.scenario || project.scenario.unmodeledConstraintIds.includes(constraint.id) ? (
                     <span className="text-[13px] text-[#92400E]">Sin partida vinculada · fuera del pronóstico</span>
                   ) : <button
                     type="button"
@@ -1009,6 +1016,9 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
                 <div className="text-[12px] text-[#6B7280]">
                   {p.location || 'Chile'} · Fijo diario {formatClpString(p.siteFixedDailyClp)}
                 </div>
+                {!!p.hseBlocks?.length && <div className="text-[13px] font-semibold text-[#991B1B]">
+                  Bloqueo HSE · {p.hseBlocks.join(', ')}{p.scenario && ' · Pronóstico provisional'}
+                </div>}
               </div>
               {p.scenario ? (
                 <>
@@ -1066,6 +1076,9 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
+            {!!p.hseBlocks?.length && <p className="text-[13px] font-semibold text-[#991B1B]">
+              Pronóstico provisional hasta el cierre de seguridad · {p.hseBlocks.join(', ')}
+            </p>}
             <RealGantt scenario={p.scenario!} taskNames={p.taskNames} />
           </div>
         ))}

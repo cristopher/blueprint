@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
 import type { AuthUser, ProjectItem, TenantUserItem } from '../lib/api';
-import { canReportHse, hseApi, type HseAlert, type HseDraft } from '../lib/hse';
+import { canReportHse, canResolveHse, hseApi, type HseAlert, type HseDraft } from '../lib/hse';
 
 const time = new Intl.DateTimeFormat('es-CL', {
   timeZone: 'America/Santiago', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -114,6 +114,7 @@ function AlertCard({ item, user, onChange }: { item: HseAlert; user: AuthUser; o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const manager = canReportHse(user, item.projectId);
+  const linked = Boolean(item.constraintId || item.lookaheadConstraintId);
   const assigned = item.assigneeId === user.id && user.projectRoles.some(
     r => r.projectId === item.projectId && r.role !== 'AUDITOR_ITO');
 
@@ -144,6 +145,8 @@ function AlertCard({ item, user, onChange }: { item: HseAlert; user: AuthUser; o
         </span>
       </div>
       <p className="font-semibold">{item.front}</p>
+      {linked && item.status !== 'RESOLVED' &&
+        <p className="font-semibold text-[#991B1B]">Partida bloqueada hasta el cierre por Prevención o Administración de la obra.</p>}
       <p className="whitespace-pre-wrap">{item.description}</p>
       <p>Responsable · {item.assigneeName ?? 'Administración'}</p>
       <div className="text-[13px] text-[#4B525E] space-y-1">
@@ -153,13 +156,14 @@ function AlertCard({ item, user, onChange }: { item: HseAlert; user: AuthUser; o
       </div>
       {item.status === 'OPEN' && (manager || assigned) &&
         <button type="button" className={secondary} disabled={busy} onClick={() => void change()}>Acusar recibo</button>}
-      {item.status === 'ACKNOWLEDGED' && manager && (closing ? (
+      {item.status === 'ACKNOWLEDGED' && canResolveHse(user, item) && (closing ? (
         <form className="space-y-2" onSubmit={event => {
           event.preventDefault();
           void change(String(new FormData(event.currentTarget).get('reason')));
         }}>
           <label>Motivo de cierre
-            <textarea name="reason" required maxLength={1000} rows={2} className={field} />
+            <textarea name="reason" required maxLength={1000} rows={2} className={field}
+              placeholder={linked ? 'Describe la corrección y cómo verificaste la seguridad de la partida.' : undefined} />
           </label>
           <div className="flex gap-2 flex-wrap">
             <button type="submit" disabled={busy} className={primary}>Confirmar cierre</button>
